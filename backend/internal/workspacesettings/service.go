@@ -37,6 +37,7 @@ type Preferences struct {
 	VideoDefaultAudio         string `json:"videoDefaultAudio"`
 	AutoDownloadEnabled       bool   `json:"autoDownloadEnabled"`
 	AutoDownloadCustomDir     string `json:"autoDownloadCustomDir,omitempty"`
+	AutoDownloadUpdates       bool   `json:"autoDownloadUpdates"`
 	CanvasMinimap             bool   `json:"canvasMinimap"`
 	CanvasSnapToGrid          bool   `json:"canvasSnapToGrid"`
 	CanvasShowConnections     bool   `json:"canvasShowConnections"`
@@ -92,6 +93,7 @@ func DefaultPreferences() Preferences {
 		VideoDefaultAudio:         "model",
 		AutoDownloadEnabled:       false,
 		AutoDownloadCustomDir:     "",
+		AutoDownloadUpdates:       true,
 		CanvasMinimap:             false,
 		CanvasSnapToGrid:          false,
 		CanvasShowConnections:     true,
@@ -112,6 +114,7 @@ type Patch struct {
 	VideoDefaultAudio         *string `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool   `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadCustomDir     *string `json:"autoDownloadCustomDir,omitempty"`
+	AutoDownloadUpdates       *bool   `json:"autoDownloadUpdates,omitempty"`
 	CanvasMinimap             *bool   `json:"canvasMinimap,omitempty"`
 	CanvasSnapToGrid          *bool   `json:"canvasSnapToGrid,omitempty"`
 	CanvasShowConnections     *bool   `json:"canvasShowConnections,omitempty"`
@@ -571,6 +574,7 @@ func normalizePreferences(in Preferences) Preferences {
 	}
 	out.AutoDownloadEnabled = in.AutoDownloadEnabled
 	out.AutoDownloadCustomDir = strings.TrimSpace(in.AutoDownloadCustomDir)
+	out.AutoDownloadUpdates = in.AutoDownloadUpdates
 	out.CanvasMinimap = in.CanvasMinimap
 	out.CanvasSnapToGrid = in.CanvasSnapToGrid
 	out.CanvasShowConnections = in.CanvasShowConnections
@@ -650,6 +654,9 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 			}
 			next.AutoDownloadCustomDir = validated
 		}
+	}
+	if patch.AutoDownloadUpdates != nil {
+		next.AutoDownloadUpdates = *patch.AutoDownloadUpdates
 	}
 	if patch.CanvasMinimap != nil {
 		next.CanvasMinimap = *patch.CanvasMinimap

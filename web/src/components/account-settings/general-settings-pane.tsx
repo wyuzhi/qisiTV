@@ -3,7 +3,14 @@ import { App, Button, Input, InputNumber, Segmented, Select, Slider, Switch } fr
 import { Volume2 } from "lucide-react";
 
 import { AppChangelogButton, APP_VERSION, formatAppVersionLabel } from "@/components/layout/app-changelog-modal";
+import { requestDesktopUpdateRestart, requestDesktopUpdateSaveWarning } from "@/components/layout/desktop-update-ready-toast";
 import { useDesktopUpdate } from "@/hooks/use-desktop-update";
+import {
+    desktopUpdateDetailLabel,
+    desktopUpdateProgressPercent,
+    formatDesktopVersionLabel,
+    userFacingDesktopUpdateError,
+} from "@/services/desktop-update";
 import { useNetworkProxySetting } from "@/hooks/use-network-proxy-setting";
 import {
     getTaskCompletionSoundEnabled,
@@ -41,6 +48,7 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     );
     const [taskWorkerConcurrencyDraft, setTaskWorkerConcurrencyDraft] = useState<number | null>(savedTaskWorkerConcurrency);
     const savedWhisperUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
+    const autoDownloadUpdates = useWorkspaceSettingsStore((state) => state.preferences.autoDownloadUpdates !== false);
     const [whisperUrlDraft, setWhisperUrlDraft] = useState(savedWhisperUrl);
     const [whisperSaving, setWhisperSaving] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(savedWhisperUrl));
@@ -89,8 +97,89 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
             setWhisperSaving(false);
         }
     };
-    const { state: updateState } = useDesktopUpdate();
+    const updater = useDesktopUpdate();
+    const {
+        state: updateState,
+        runtime: updateRuntime,
+        persistBusy: updatePersistBusy,
+        actionBusy: updateActionBusy,
+        backgroundDownload,
+        backgroundDownloadError,
+    } = updater;
     const installedVersion = formatAppVersionLabel(updateState.currentVersion || APP_VERSION);
+    const latestVersion = formatDesktopVersionLabel(updateState.latestVersion);
+    const updateEnabled = updateRuntime === "desktop" && updateState.status !== "disabled";
+    const updateBusy = updatePersistBusy || updateActionBusy || updateState.status === "checking" || updateState.status === "downloading" || updateState.status === "installing";
+    const updatePercent = desktopUpdateProgressPercent(updateState);
+    const updateStatusSummary = (() => {
+        if (!updateEnabled) {
+            return installedVersion ? `当前版本 ${installedVersion}，查看版本记录与第三方许可` : "查看版本记录与第三方许可";
+        }
+        if (updatePersistBusy) return `当前版本 ${installedVersion} · 正在保存工作区，完成后自动安装`;
+        switch (updateState.status) {
+            case "checking":
+                return `当前版本 ${installedVersion} · 正在检查新版本…`;
+            case "downloading": {
+                const detail = desktopUpdateDetailLabel(updateState);
+                const pct = updatePercent !== null ? `（${updatePercent}%）` : "";
+                const prefix = backgroundDownload ? "正在后台下载" : "正在下载";
+                return `当前版本 ${installedVersion} · ${prefix} ${latestVersion || "新版本"}${pct}${detail ? ` · ${detail}` : ""}`;
+            }
+            case "ready":
+                return `当前版本 ${installedVersion} · 新版本 ${latestVersion} 已下载就绪，重启即可完成更新`;
+            case "available":
+                return backgroundDownloadError
+                    ? `当前版本 ${installedVersion} · 发现新版本 ${latestVersion}（后台下载暂未完成：${backgroundDownloadError}）`
+                    : `当前版本 ${installedVersion} · 发现新版本 ${latestVersion}`;
+            case "installing":
+                return `当前版本 ${installedVersion} · 正在准备更新，请保持应用开启`;
+            case "error":
+                return `当前版本 ${installedVersion} · ${userFacingDesktopUpdateError(updateState.error)}`;
+            case "idle":
+                if (latestVersion && latestVersion === installedVersion) {
+                    return `当前版本 ${installedVersion} · 已是最新版本`;
+                }
+                return installedVersion ? `当前版本 ${installedVersion}，查看版本记录与第三方许可` : "查看版本记录与第三方许可";
+            default:
+                return installedVersion ? `当前版本 ${installedVersion}，查看版本记录与第三方许可` : "查看版本记录与第三方许可";
+        }
+    })();
+
+    const handleDesktopUpdateAction = () => {
+        if (!updateEnabled || updateBusy) return;
+        if (updateState.status === "ready") {
+            requestDesktopUpdateRestart(updater.install);
+            return;
+        }
+        if (updateState.status === "available") {
+            void updater.download();
+            return;
+        }
+        if (updateState.status === "error") {
+            if (updater.canForceInstall && requestDesktopUpdateSaveWarning()) {
+                return;
+            }
+            void updater.retry();
+            return;
+        }
+        void updater.check();
+    };
+
+    const updateActionText = updatePersistBusy
+        ? "正在保存"
+        : updateState.status === "ready"
+            ? "重启并更新"
+            : updateState.status === "available"
+                ? "下载更新"
+                : updateState.status === "downloading"
+                    ? "正在下载"
+                    : updateState.status === "checking"
+                        ? "检查中"
+                        : updateState.status === "installing"
+                            ? "正在安装"
+                            : updateState.status === "error"
+                                ? "重试更新"
+                                : "检查更新";
     const {
         status: proxyStatus,
         loading: proxyLoading,
@@ -359,15 +448,37 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
             <AccountWebSearchRow enabled={active} />
             <div className="account-setting-row">
                 <div>
+                    <h3>自动下载更新</h3>
+                    <p>发现新版本时在后台静默下载，下载校验完成后提示重启更新</p>
+                </div>
+                <Switch
+                    checked={autoDownloadUpdates}
+                    aria-label="自动下载更新"
+                    onChange={(checked) => {
+                        void updateWorkspaceSettings({ autoDownloadUpdates: checked }).then((saved) => {
+                            if (!saved) {
+                                message.error("自动下载更新设置保存失败，请重试");
+                            }
+                        });
+                    }}
+                />
+            </div>
+            <div className="account-setting-row">
+                <div>
                     <h3>版本与更新日志</h3>
-                    <p>
-                        {installedVersion
-                            ? `当前版本 ${installedVersion}，查看版本记录与第三方许可`
-                            : "查看版本记录与第三方许可"}
-                    </p>
+                    <p>{updateStatusSummary}</p>
                 </div>
                 <div className="account-setting-row-actions">
-                    <AppChangelogButton appearance="button" version={installedVersion} label="查看" />
+                    {updateEnabled ? (
+                        <Button
+                            type={updateState.status === "ready" ? "primary" : "default"}
+                            loading={updateBusy}
+                            onClick={handleDesktopUpdateAction}
+                        >
+                            {updateActionText}
+                        </Button>
+                    ) : null}
+                    <AppChangelogButton appearance="button" version={installedVersion} label="更新日志" />
                 </div>
             </div>
             <details

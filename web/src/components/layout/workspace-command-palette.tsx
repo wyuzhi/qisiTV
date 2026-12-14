@@ -9,6 +9,7 @@ import {
     Home,
     Plug,
     Plus,
+    ScrollText,
     Search,
     SlidersHorizontal,
     Sparkles,
@@ -27,6 +28,7 @@ import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-nav
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useChangelogModalStore } from "@/stores/use-changelog-modal-store";
 import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
 import {
@@ -195,6 +197,13 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                 Activity,
                 ["diagnostics", "log", "bug", "error", "诊断", "日志", "报错", "导出"],
             ),
+            {
+                id: "changelog",
+                title: "更新日志与新版亮点",
+                keywords: ["changelog", "whats new", "release", "version", "更新日志", "新功能", "版本", "亮点"],
+                icon: ScrollText,
+                run: () => useChangelogModalStore.getState().openChangelog(),
+            },
             ...pluginEntries,
         ];
     }, [activeTasksByCanvas, localFolders, localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);

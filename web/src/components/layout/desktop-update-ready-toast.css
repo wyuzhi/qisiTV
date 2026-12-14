@@ -1,0 +1,196 @@
+.desktop-update-ready-toast {
+    position: fixed;
+    right: 22px;
+    bottom: 22px;
+    z-index: var(--z-toast, 500);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: min(440px, calc(100vw - 32px));
+    padding: 10px 12px 10px 14px;
+    border: 1px solid var(--user-border-strong, var(--border));
+    border-radius: var(--r-lg, 12px);
+    background: var(--ws-glass-menu, var(--user-surface, var(--popover)));
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    box-shadow: var(--ws-glass-menu-shadow, var(--elevation-overlay));
+    color: var(--ws-glass-ink, var(--user-ink, var(--foreground)));
+    animation: desktopUpdateToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.desktop-update-ready-toast.is-canvas {
+    top: 62px;
+    right: auto;
+    bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    animation: desktopUpdateToastTopIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.desktop-update-ready-toast-icon {
+    display: inline-flex;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-md, 8px);
+    background: color-mix(in srgb, var(--user-accent, var(--primary)) 14%, transparent);
+    color: var(--user-accent, var(--primary));
+}
+
+.desktop-update-ready-toast-copy {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.desktop-update-ready-toast-title {
+    color: var(--ws-glass-ink, var(--user-ink, var(--foreground)));
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 19px;
+    white-space: nowrap;
+}
+
+.desktop-update-ready-toast-detail {
+    color: var(--ws-glass-muted, var(--user-ink-muted, var(--muted-foreground)));
+    font-size: 12px;
+    line-height: 17px;
+    white-space: nowrap;
+}
+
+.desktop-update-ready-toast-actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+}
+
+.desktop-update-ready-toast-link {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--ws-glass-muted, var(--user-ink-muted, var(--muted-foreground)));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.desktop-update-ready-toast-link:hover,
+.desktop-update-ready-toast-link:focus-visible {
+    background: var(--ws-row-action-hover, var(--user-surface-hover));
+    color: var(--ws-glass-ink, var(--user-ink, var(--foreground)));
+}
+
+.desktop-update-ready-toast-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: var(--btn-solid-bg, var(--user-accent, var(--primary)));
+    color: var(--btn-solid-fg, var(--user-action-foreground, #ffffff));
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.desktop-update-ready-toast-primary:hover:not(:disabled),
+.desktop-update-ready-toast-primary:focus-visible {
+    background: var(--btn-solid-hover-bg, var(--user-accent, var(--primary)));
+    opacity: 0.92;
+}
+
+.desktop-update-ready-toast-primary:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.desktop-update-ready-toast-close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--r-full, 999px);
+    padding: 0;
+    background: transparent;
+    color: var(--ws-glass-soft, var(--user-ink-soft, var(--muted-foreground)));
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.desktop-update-ready-toast-close:hover,
+.desktop-update-ready-toast-close:focus-visible {
+    background: var(--ws-row-action-hover, var(--user-surface-hover));
+    color: var(--ws-glass-ink, var(--user-ink, var(--foreground)));
+}
+
+.desktop-update-ready-toast-link:focus-visible,
+.desktop-update-ready-toast-primary:focus-visible,
+.desktop-update-ready-toast-close:focus-visible {
+    outline: 2px solid var(--user-accent, var(--ring));
+    outline-offset: 2px;
+}
+
+@keyframes desktopUpdateToastIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes desktopUpdateToastTopIn {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -8px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+    }
+}
+
+@media (max-width: 560px) {
+    .desktop-update-ready-toast {
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .desktop-update-ready-toast.is-canvas {
+        top: 58px;
+        left: 12px;
+        right: 12px;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .desktop-update-ready-toast,
+    .desktop-update-ready-toast.is-canvas {
+        animation: none;
+    }
+}

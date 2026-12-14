@@ -142,6 +142,7 @@ func TestPreferencesSyncAllowlistNeverLeaksSecretsOrLocalPaths(t *testing.T) {
 		"127.0.0.1:9876",
 		"autoDownloadEnabled",
 		"autoDownloadCustomDir",
+		"autoDownloadUpdates",
 		"localWhisperBaseUrl",
 		"taskWorkerConcurrency",
 		"cloudSyncConcurrency",

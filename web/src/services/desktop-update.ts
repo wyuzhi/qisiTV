@@ -6,6 +6,8 @@ export type { DesktopUpdateState, DesktopUpdateStatus };
 
 export const DESKTOP_UPDATE_POLL_INTERVAL_MS = 400;
 export const DESKTOP_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+export const DESKTOP_UPDATE_RESUME_COOLDOWN_MS = 15 * 60 * 1000;
+export const DESKTOP_UPDATE_FRESH_CHECK_MS = 2 * 60 * 1000;
 
 const POLLED_STATUSES = new Set<DesktopUpdateStatus>(["checking", "downloading", "installing"]);
 
@@ -17,6 +19,8 @@ export type DesktopUpdateSnapshot = {
     actionBusy: boolean;
     runtime: DesktopUpdateRuntimeKind;
     canForceInstall: boolean;
+    backgroundDownload: boolean;
+    backgroundDownloadError: string;
 };
 
 export type DesktopUpdateScheduler = {
@@ -28,10 +32,13 @@ export type DesktopUpdateControllerOptions = {
 	persistTimeoutMs?: number;
     getBinding?: () => DesktopRuntimeBinding | undefined;
     isDesktopRuntime?: () => boolean;
+    isAutoDownloadEnabled?: () => boolean;
     persistWorkspace?: () => Promise<void>;
     assertNoActiveSaves?: () => Promise<void>;
     fallbackVersion?: string;
     pollIntervalMs?: number;
+    freshCheckMs?: number;
+    now?: () => number;
     scheduler?: DesktopUpdateScheduler;
 };
 
@@ -44,6 +51,7 @@ export type DesktopUpdateController = {
     install: () => Promise<void>;
     forceInstall: () => Promise<void>;
     downloadAndInstall: () => Promise<void>;
+    syncAutoDownload: () => void;
     retry: () => Promise<void>;
     dispose: () => void;
 };
@@ -281,16 +289,27 @@ const defaultScheduler: DesktopUpdateScheduler = {
 export function createDesktopUpdateController(options: DesktopUpdateControllerOptions = {}): DesktopUpdateController {
     const getBinding = options.getBinding ?? getDesktopAppBinding;
     const isDesktopRuntime = options.isDesktopRuntime ?? (() => isDesktopUpdateRuntime(getBinding()));
+    const isAutoDownloadEnabled = options.isAutoDownloadEnabled ?? (() => false);
     const persistWorkspace = options.persistWorkspace ?? persistWorkspaceBeforeDesktopInstall;
     const assertNoActiveSaves = options.assertNoActiveSaves ?? assertNoActiveDesktopSaves;
     const fallbackVersion = options.fallbackVersion ?? readBuildVersion();
     const pollIntervalMs = options.pollIntervalMs ?? DESKTOP_UPDATE_POLL_INTERVAL_MS;
+    const freshCheckMs = options.freshCheckMs ?? DESKTOP_UPDATE_FRESH_CHECK_MS;
+    const now = options.now ?? (() => Date.now());
     const scheduler = options.scheduler ?? defaultScheduler;
 
     let state = emptyDesktopUpdateState(fallbackVersion);
     let persistBusy = false;
     let canForceInstall = false;
     let actionBusy = false;
+    let backgroundDownload = false;
+    let backgroundDownloadError = "";
+    let lastBackgroundFailedVersion = "";
+    let lastCheckedAt = 0;
+    let inFlightCheck: Promise<void> | null = null;
+    let inFlightDownload: Promise<void> | null = null;
+    let inFlightManualDownload: Promise<void> | null = null;
+    let awaitingCheckForInstall = false;
     let lastAction: InternalPhase = "none";
     let stagedReady = false;
     let pendingPersistence: Promise<void> | null = null;
@@ -309,6 +328,8 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
         actionBusy,
         runtime: runtimeKind(),
         canForceInstall,
+        backgroundDownload,
+        backgroundDownloadError,
     });
 
     const emit = () => {
@@ -353,6 +374,7 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
         try {
             const next = parseDesktopUpdateState(await binding.UpdateStatus(), state.currentVersion || fallbackVersion);
             if (disposed || revision !== stateRevision) return;
+            if (backgroundDownload && next.status === "error") return;
             apply(next);
         } catch {
             // Polling is best-effort; keep the last known snapshot until a user action finishes.
@@ -363,6 +385,15 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
         if (startPromise) return startPromise;
         startPromise = runStartup();
         return startPromise;
+    };
+
+    const runTrackedCheck = (fn: () => Promise<void>): Promise<void> => {
+        let task: Promise<void> | null = null;
+        task = fn().finally(() => {
+            if (inFlightCheck === task) inFlightCheck = null;
+        });
+        inFlightCheck = task;
+        return task;
     };
 
     const runStartup = async () => {
@@ -380,56 +411,212 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
             if (disposed) return;
             const quietInitial = initial.status === "error" ? { ...initial, status: "idle" as const, error: "" } : initial;
             apply(quietInitial);
-            if (quietInitial.status === "disabled" || quietInitial.status === "downloading" || quietInitial.status === "ready" || quietInitial.status === "installing") {
+            if (quietInitial.status === "disabled" || quietInitial.status === "downloading" || quietInitial.status === "installing") {
+                return;
+            }
+            if (quietInitial.status === "ready") {
+                // Keep the ready state visible while checking whether a newer release has superseded it.
+                await runTrackedCheck(async () => {
+                    try {
+                        const next = parseDesktopUpdateState(await binding.CheckForUpdate(), quietInitial.currentVersion || fallbackVersion);
+                        if (disposed || state.status === "installing") return;
+                        lastCheckedAt = now();
+                        apply(next);
+                        maybeAutoDownload();
+                    } catch {
+                        // Offline refresh failure preserves the already-staged ready update.
+                    }
+                });
                 return;
             }
             lastAction = "check";
             apply({ ...quietInitial, status: "checking", error: "" });
-            try {
-                const next = parseDesktopUpdateState(await binding.CheckForUpdate(), quietInitial.currentVersion || fallbackVersion);
-                if (disposed) return;
-                apply(next);
-            } catch (error) {
-                if (disposed) return;
-                apply({ ...quietInitial, status: "error", error: bindingErrorMessage(error) || "无法检查更新，请检查网络后重试。" });
-            }
+            await runTrackedCheck(async () => {
+                try {
+                    const next = parseDesktopUpdateState(await binding.CheckForUpdate(), quietInitial.currentVersion || fallbackVersion);
+                    if (disposed || state.status === "installing") return;
+                    lastCheckedAt = now();
+                    apply(next);
+                    maybeAutoDownload();
+                } catch (error) {
+                    if (disposed || state.status === "installing") return;
+                    apply({ ...quietInitial, status: "error", error: bindingErrorMessage(error) || "无法检查更新，请检查网络后重试。" });
+                }
+            });
         } catch {
             if (disposed) return;
             apply({ ...emptyDesktopUpdateState(fallbackVersion), status: "error", error: "无法检查更新，请重试。" });
         }
     };
 
-    const download = async () => {
+    const runDownload = async (silentBackground: boolean) => {
+        if (inFlightDownload) {
+            if (!silentBackground && backgroundDownload) {
+                backgroundDownload = false;
+                emit();
+            }
+            return inFlightDownload;
+        }
         if (actionBusy || persistBusy) return;
         const binding = getBinding();
         if (!hasDesktopUpdateBinding(binding) || runtimeKind() !== "desktop") return;
         if (state.status !== "available" && !(state.status === "error" && (lastAction === "download" || Boolean(state.latestVersion)))) return;
+        const targetVersion = state.latestVersion;
+        const beforeState = { ...state };
         lastAction = "download";
         actionBusy = true;
-        apply({ ...state, status: "downloading", error: "" }, { actionBusy: true });
-        try {
-            const next = parseDesktopUpdateState(await binding.DownloadUpdate(), state.currentVersion || fallbackVersion);
-            if (disposed) return;
-            apply(next, { actionBusy: false });
-        } catch (error) {
-            if (disposed) return;
-            apply(
-                {
-                    ...state,
-                    status: "error",
-                    error: bindingErrorMessage(error),
-                },
-                { actionBusy: false },
-            );
+        backgroundDownload = silentBackground;
+        if (!silentBackground) {
+            backgroundDownloadError = "";
         }
+        apply({ ...state, status: "downloading", error: "" }, { actionBusy: true });
+        const task = (async () => {
+            try {
+                const next = parseDesktopUpdateState(await binding.DownloadUpdate(), state.currentVersion || fallbackVersion);
+                if (disposed) return;
+                if (next.status === "error" && backgroundDownload) {
+                    lastBackgroundFailedVersion = targetVersion || next.latestVersion;
+                    backgroundDownloadError = userFacingDesktopUpdateError(next.error);
+                    backgroundDownload = false;
+                    apply(
+                        {
+                            ...beforeState,
+                            status: "available",
+                            latestVersion: next.latestVersion || beforeState.latestVersion,
+                            releaseNotes: next.releaseNotes || beforeState.releaseNotes,
+                            downloadedBytes: next.downloadedBytes,
+                            totalBytes: next.totalBytes || beforeState.totalBytes,
+                            bytesPerSecond: 0,
+                            reconnecting: false,
+                            error: "",
+                        },
+                        { actionBusy: false },
+                    );
+                    return;
+                }
+                if (next.status === "ready") {
+                    lastBackgroundFailedVersion = "";
+                    backgroundDownloadError = "";
+                }
+                backgroundDownload = false;
+                apply(next, { actionBusy: false });
+            } catch (error) {
+                if (disposed) return;
+                const message = bindingErrorMessage(error);
+                if (backgroundDownload) {
+                    lastBackgroundFailedVersion = targetVersion;
+                    backgroundDownloadError = userFacingDesktopUpdateError(message);
+                    backgroundDownload = false;
+                    apply(
+                        {
+                            ...beforeState,
+                            status: "available",
+                            bytesPerSecond: 0,
+                            reconnecting: false,
+                            error: "",
+                        },
+                        { actionBusy: false },
+                    );
+                    return;
+                }
+                backgroundDownload = false;
+                apply(
+                    {
+                        ...state,
+                        status: "error",
+                        error: message,
+                    },
+                    { actionBusy: false },
+                );
+            } finally {
+                inFlightDownload = null;
+            }
+        })();
+        inFlightDownload = task;
+        return task;
+    };
+
+    const maybeAutoDownload = () => {
+        if (disposed || actionBusy || persistBusy || inFlightDownload) return;
+        if (runtimeKind() !== "desktop" || state.status !== "available") return;
+        if (!isAutoDownloadEnabled()) return;
+        if (state.latestVersion && lastBackgroundFailedVersion === state.latestVersion) return;
+        void runDownload(true);
+    };
+
+    const refreshIfStaleBeforeManualDownload = async () => {
+        if (lastCheckedAt > 0 && now() - lastCheckedAt < freshCheckMs) return;
+        if (inFlightCheck) {
+            await inFlightCheck;
+            return;
+        }
+        const binding = getBinding();
+        if (!hasDesktopUpdateBinding(binding) || runtimeKind() !== "desktop") return;
+        await runTrackedCheck(async () => {
+            try {
+                const next = parseDesktopUpdateState(await binding.CheckForUpdate(), state.currentVersion || fallbackVersion);
+                if (disposed || state.status === "installing") return;
+                lastCheckedAt = now();
+                apply(next);
+            } catch {
+                // Keep existing verified/staged release when quick refresh cannot reach the feed.
+            }
+        });
+    };
+
+    const download = (): Promise<void> => {
+        if (inFlightDownload) {
+            return runDownload(false);
+        }
+        if (inFlightManualDownload) {
+            return inFlightManualDownload;
+        }
+        if (actionBusy || persistBusy) {
+            return Promise.resolve();
+        }
+        const needsFreshCheck = state.status === "available"
+            && (lastCheckedAt === 0 || now() - lastCheckedAt >= freshCheckMs);
+        if (!needsFreshCheck) {
+            return runDownload(false);
+        }
+        actionBusy = true;
+        emit();
+        let task: Promise<void> | null = null;
+        task = (async () => {
+            try {
+                await refreshIfStaleBeforeManualDownload();
+            } finally {
+                actionBusy = false;
+            }
+            if (disposed) return;
+            if (state.status === "available" || (state.status === "error" && (lastAction === "download" || Boolean(state.latestVersion)))) {
+                await runDownload(false);
+            } else {
+                emit();
+            }
+        })().finally(() => {
+            if (inFlightManualDownload === task) inFlightManualDownload = null;
+        });
+        inFlightManualDownload = task;
+        return task;
     };
 
     const install = async (force = false) => {
-        if (actionBusy || persistBusy) return;
+        if (actionBusy || persistBusy || awaitingCheckForInstall) return;
         if (force && !canForceInstall) return;
         const binding = getBinding();
         if (!hasDesktopUpdateBinding(binding) || runtimeKind() !== "desktop") return;
         if (state.status !== "ready" && !(state.status === "error" && stagedReady)) return;
+        if (inFlightCheck) {
+            awaitingCheckForInstall = true;
+            try {
+                await inFlightCheck;
+            } finally {
+                awaitingCheckForInstall = false;
+            }
+            if (disposed || actionBusy || persistBusy) return;
+            if (state.status !== "ready" && !(state.status === "error" && stagedReady)) return;
+        }
         if (pendingPersistence) {
             apply({ ...state, status: "error", error: "上次保存仍未结束，请稍后重试。" });
             return;
@@ -478,6 +665,11 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
             clearTimeout(saveTimer);
         }
         if (disposed) return;
+        if (state.status !== "ready" && !(state.status === "error" && stagedReady)) {
+            persistBusy = false;
+            emit();
+            return;
+        }
         persistBusy = false;
         actionBusy = true;
         apply({ ...state, status: "installing", phase: "verifying", completedFiles: 0, totalFiles: 0, installPrepared: false, error: "" }, { persistBusy: false, actionBusy: true });
@@ -492,12 +684,19 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
             } catch { /* The application may already be exiting; polling remains the fallback. */ }
         } catch (error) {
             if (disposed) return;
-            stagedReady = true;
+            const message = bindingErrorMessage(error);
+            const notReady = message.includes("更新尚未准备好安装") || /\bnot ready\b/i.test(message);
+            if (notReady) {
+                stagedReady = false;
+                lastAction = "check";
+            } else {
+                stagedReady = true;
+            }
             apply(
                 {
                     ...state,
                     status: "error",
-                    error: bindingErrorMessage(error),
+                    error: message,
                 },
                 { actionBusy: false },
             );
@@ -519,20 +718,51 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
     };
 
     const check = async () => {
-        if (actionBusy || persistBusy || !(
+        if (actionBusy || persistBusy || awaitingCheckForInstall) return;
+        if (inFlightCheck) return inFlightCheck;
+        if (state.status === "ready") {
+            const binding = getBinding();
+            if (!hasDesktopUpdateBinding(binding) || runtimeKind() !== "desktop") return;
+            lastBackgroundFailedVersion = "";
+            await runTrackedCheck(async () => {
+                try {
+                    const next = parseDesktopUpdateState(await binding.CheckForUpdate(), state.currentVersion || fallbackVersion);
+                    if (disposed || state.status === "installing") return;
+                    lastCheckedAt = now();
+                    apply(next);
+                    maybeAutoDownload();
+                } catch {
+                    // Keep the already-downloaded ready update intact if refresh fails transiently.
+                }
+            });
+            return;
+        }
+        if (!(
             state.status === "idle" ||
             state.status === "available" ||
             (state.status === "error" && (lastAction === "check" || lastAction === "none"))
         )) return;
+        lastBackgroundFailedVersion = "";
         startPromise = null;
         lastAction = "check";
         await start();
     };
 
+    const syncAutoDownload = () => {
+        if (!isAutoDownloadEnabled()) return;
+        lastBackgroundFailedVersion = "";
+        maybeAutoDownload();
+    };
+
     const downloadAndInstall = async () => {
-        if (actionBusy || persistBusy) return;
-        if (state.status === "error" && lastAction === "check") await check();
-        if (state.status === "available" || (state.status === "error" && lastAction === "download" && !stagedReady)) await download();
+        if (persistBusy) return;
+        if (inFlightDownload) {
+            await runDownload(false);
+        } else {
+            if (actionBusy) return;
+            if (state.status === "error" && lastAction === "check") await check();
+            if (state.status === "available" || (state.status === "error" && lastAction === "download" && !stagedReady)) await download();
+        }
         if (state.status === "ready" || (state.status === "error" && stagedReady)) await install();
     };
 
@@ -554,6 +784,7 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
         install,
         forceInstall: () => install(true),
         downloadAndInstall,
+        syncAutoDownload,
         retry,
         dispose: () => {
             disposed = true;
@@ -566,10 +797,17 @@ export function createDesktopUpdateController(options: DesktopUpdateControllerOp
 }
 
 let sharedController: DesktopUpdateController | null = null;
+let sharedAutoDownloadReader: () => boolean = () => true;
+
+export function configureSharedDesktopUpdateAutoDownload(reader: () => boolean) {
+    sharedAutoDownloadReader = reader;
+}
 
 export function getSharedDesktopUpdateController(): DesktopUpdateController {
     if (!sharedController) {
-        sharedController = createDesktopUpdateController();
+        sharedController = createDesktopUpdateController({
+            isAutoDownloadEnabled: () => sharedAutoDownloadReader(),
+        });
     }
     return sharedController;
 }
@@ -577,4 +815,5 @@ export function getSharedDesktopUpdateController(): DesktopUpdateController {
 export function resetSharedDesktopUpdateController() {
     sharedController?.dispose();
     sharedController = null;
+    sharedAutoDownloadReader = () => true;
 }

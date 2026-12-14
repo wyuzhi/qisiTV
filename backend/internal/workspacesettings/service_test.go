@@ -341,3 +341,36 @@ func TestServiceCloudSyncConcurrencyDefaultValidationAndPersistence(t *testing.T
 		t.Fatalf("reloaded CloudSyncConcurrency = %d, want 10", got)
 	}
 }
+
+func TestServiceAutoDownloadUpdatesDefaultAndPersistence(t *testing.T) {
+	dataDir := t.TempDir()
+	// Legacy preference files missing autoDownloadUpdates must inherit default true.
+	raw := `{"revision":3,"preferences":{"theme":"dark","taskCompletionSound":false}}`
+	if err := os.WriteFile(filepath.Join(dataDir, PreferencesFileName), []byte(raw), 0o600); err != nil {
+		t.Fatalf("write legacy prefs: %v", err)
+	}
+	svc := NewService(dataDir)
+	snap, err := svc.Get()
+	if err != nil {
+		t.Fatalf("Get() err = %v", err)
+	}
+	if !snap.Preferences.AutoDownloadUpdates {
+		t.Fatal("expected missing autoDownloadUpdates to inherit default true")
+	}
+
+	off := false
+	updated, err := svc.Update(Patch{AutoDownloadUpdates: &off})
+	if err != nil {
+		t.Fatalf("Update(AutoDownloadUpdates=false) err = %v", err)
+	}
+	if updated.Preferences.AutoDownloadUpdates {
+		t.Fatal("expected AutoDownloadUpdates to persist false")
+	}
+	reloaded, err := NewService(dataDir).Get()
+	if err != nil {
+		t.Fatalf("reloaded Get() err = %v", err)
+	}
+	if reloaded.Preferences.AutoDownloadUpdates {
+		t.Fatal("expected reloaded AutoDownloadUpdates to remain false")
+	}
+}

@@ -77,6 +77,7 @@ type FullUpdate struct {
 	VideoDefaultAudio         *string             `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool               `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadDirectory     *string             `json:"autoDownloadDirectory,omitempty"`
+	AutoDownloadUpdates       *bool               `json:"autoDownloadUpdates,omitempty"`
 	CanvasMinimap             *bool               `json:"canvasMinimap,omitempty"`
 	CanvasSnapToGrid          *bool               `json:"canvasSnapToGrid,omitempty"`
 	CanvasShowConnections     *bool               `json:"canvasShowConnections,omitempty"`
@@ -100,6 +101,7 @@ func (u FullUpdate) HasPreferencePatch() bool {
 		u.VideoDefaultAudio != nil ||
 		u.AutoDownloadEnabled != nil ||
 		u.AutoDownloadDirectory != nil ||
+		u.AutoDownloadUpdates != nil ||
 		u.CanvasMinimap != nil ||
 		u.CanvasSnapToGrid != nil ||
 		u.CanvasShowConnections != nil ||
@@ -121,6 +123,7 @@ func (u FullUpdate) PreferencePatch() Patch {
 		VideoDefaultAudio:         u.VideoDefaultAudio,
 		AutoDownloadEnabled:       u.AutoDownloadEnabled,
 		AutoDownloadCustomDir:     u.AutoDownloadDirectory,
+		AutoDownloadUpdates:       u.AutoDownloadUpdates,
 		CanvasMinimap:             u.CanvasMinimap,
 		CanvasSnapToGrid:          u.CanvasSnapToGrid,
 		CanvasShowConnections:     u.CanvasShowConnections,

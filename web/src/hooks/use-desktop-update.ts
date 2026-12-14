@@ -1,13 +1,48 @@
 import { useEffect, useState } from "react";
 
-import { DESKTOP_UPDATE_CHECK_INTERVAL_MS, getSharedDesktopUpdateController, type DesktopUpdateController, type DesktopUpdateSnapshot } from "@/services/desktop-update";
+import { subscribeWorkspaceResume } from "@/lib/workspace-resume";
+import {
+    configureSharedDesktopUpdateAutoDownload,
+    DESKTOP_UPDATE_CHECK_INTERVAL_MS,
+    DESKTOP_UPDATE_RESUME_COOLDOWN_MS,
+    getSharedDesktopUpdateController,
+    type DesktopUpdateController,
+    type DesktopUpdateSnapshot,
+} from "@/services/desktop-update";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
+
+configureSharedDesktopUpdateAutoDownload(
+    () => useWorkspaceSettingsStore.getState().preferences.autoDownloadUpdates !== false,
+);
 
 export function useDesktopUpdateBootstrap(controller: DesktopUpdateController = getSharedDesktopUpdateController()) {
+    const autoDownloadUpdates = useWorkspaceSettingsStore(
+        (state) => state.preferences.autoDownloadUpdates !== false,
+    );
+
     useEffect(() => {
+        let lastCheckedAt = Date.now();
         void controller.start();
-        const id = window.setInterval(() => void controller.check(), DESKTOP_UPDATE_CHECK_INTERVAL_MS);
-        return () => window.clearInterval(id);
+        const id = window.setInterval(() => {
+            lastCheckedAt = Date.now();
+            void controller.check();
+        }, DESKTOP_UPDATE_CHECK_INTERVAL_MS);
+        const unsubscribeResume = subscribeWorkspaceResume(() => {
+            if (document.hidden || Date.now() - lastCheckedAt < DESKTOP_UPDATE_RESUME_COOLDOWN_MS) return;
+            lastCheckedAt = Date.now();
+            void controller.check();
+        });
+        return () => {
+            window.clearInterval(id);
+            unsubscribeResume();
+        };
     }, [controller]);
+
+    useEffect(() => {
+        if (autoDownloadUpdates) {
+            controller.syncAutoDownload();
+        }
+    }, [autoDownloadUpdates, controller]);
 }
 
 export function useDesktopUpdate(controller: DesktopUpdateController = getSharedDesktopUpdateController()) {
@@ -25,12 +60,15 @@ export function useDesktopUpdate(controller: DesktopUpdateController = getShared
         persistBusy: snapshot.persistBusy,
         actionBusy: snapshot.actionBusy,
         canForceInstall: snapshot.canForceInstall,
+        backgroundDownload: snapshot.backgroundDownload,
+        backgroundDownloadError: snapshot.backgroundDownloadError,
         runtime: snapshot.runtime,
         check: controller.check,
         download: controller.download,
         install: controller.install,
         forceInstall: controller.forceInstall,
         downloadAndInstall: controller.downloadAndInstall,
+        syncAutoDownload: controller.syncAutoDownload,
         retry: controller.retry,
     };
 }

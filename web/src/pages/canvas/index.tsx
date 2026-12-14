@@ -16,6 +16,9 @@ import { CanvasLibraryFolderTile } from "@/components/canvas/canvas-library-fold
 import { ImportExistingCanvasesModal } from "@/components/canvas/import-existing-canvases-modal";
 import { RecycleBinDialog } from "@/components/canvas/recycle-bin-dialog";
 import { CloudSyncModal, useCloudSyncAvailable } from "@/components/cloud-sync/CloudSyncModal";
+import { resolveCloudSyncAvailability, useCloudSyncAccountKey } from "@/components/cloud-sync/use-cloud-sync-available";
+import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import { CreationConversationArchiveDrawer } from "@/pages/create/creation-conversation-archive-drawer";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
@@ -156,7 +159,41 @@ export default function CanvasPage() {
     const [historyOpen, setHistoryOpen] = useState(() => searchParams.get("history") === "all" || searchParams.get("history") === "deleted");
     const [legacyArchiveOpen, setLegacyArchiveOpen] = useState(false);
     const [cloudSyncOpen, setCloudSyncOpen] = useState(false);
+    const beeftvConn = useOptionalBeefTVConnection();
+    const cloudSyncAccountKey = useCloudSyncAccountKey();
     const cloudSyncAvailable = useCloudSyncAvailable();
+
+    useEffect(() => {
+        if (!hydrated || searchParams.get("panel") !== "cloud-sync") return;
+        if (beeftvConn?.loading) return;
+        const clearPanelParam = () => {
+            setSearchParams((prev) => {
+                if (prev.get("panel") !== "cloud-sync") return prev;
+                const next = new URLSearchParams(prev);
+                next.delete("panel");
+                return next;
+            }, { replace: true });
+        };
+        if (!cloudSyncAccountKey) {
+            clearPanelParam();
+            navigateToSettings({ section: "account" });
+            message.info("登录 BeefTV 账号即可免费启用画布云同步");
+            return;
+        }
+        let cancelled = false;
+        void resolveCloudSyncAvailability(cloudSyncAccountKey).then((enabled) => {
+            if (cancelled) return;
+            clearPanelParam();
+            if (enabled) {
+                setCloudSyncOpen(true);
+            } else {
+                message.info("当前账号暂未开通画布云同步");
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [beeftvConn?.loading, cloudSyncAccountKey, hydrated, message, searchParams, setSearchParams]);
 
     const mode = searchParams.get("mode");
     const agentMode = mode === "new" || mode === "recent" || mode === "choose";

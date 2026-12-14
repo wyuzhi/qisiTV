@@ -58,6 +58,7 @@ export type WorkspacePreferences = {
     videoDefaultAudio: VideoDefaultAudioPreference;
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
+    autoDownloadUpdates?: boolean;
     canvasMinimap: boolean;
     canvasSnapToGrid: boolean;
     canvasShowConnections: boolean;
@@ -116,6 +117,7 @@ export type WorkspaceSettingsPatch = {
     videoDefaultAudio?: VideoDefaultAudioPreference;
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;
+    autoDownloadUpdates?: boolean;
     canvasMinimap?: boolean;
     canvasSnapToGrid?: boolean;
     canvasShowConnections?: boolean;

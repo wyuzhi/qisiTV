@@ -74,6 +74,8 @@ func (e *Engine) getBytes(ctx context.Context, rawURL string, maxBytes int64, ti
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "BeefTV-Desktop-Updater/"+e.currentVersion)
+	req.Header.Set("Cache-Control", "no-cache, no-store")
+	req.Header.Set("Pragma", "no-cache")
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, classifyTransportError(err, false)

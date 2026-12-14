@@ -5,6 +5,8 @@ import { PanelLeftOpen, Plus } from "lucide-react";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceSettingsModalHost } from "@/components/account-settings/account-settings-modal";
+import { AppChangelogHost } from "@/components/layout/app-changelog-modal";
+import { DesktopUpdateReadyToastHost, requestDesktopUpdateRestart } from "@/components/layout/desktop-update-ready-toast";
 import { WorkspaceArchiveToastHost } from "@/components/layout/workspace-archive-toast";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import { WorkspaceSidebarToggle } from "@/components/layout/workspace-sidebar-toggle";
@@ -330,6 +332,8 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
                 {paletteOpen ? <Suspense fallback={null}><WorkspaceCommandPalette open onClose={() => setPaletteOpen(false)} /></Suspense> : null}
                 <WorkspaceSettingsModalHost />
+                <AppChangelogHost onRestartUpdate={() => requestDesktopUpdateRestart()} />
+                <DesktopUpdateReadyToastHost />
                 <WorkspaceArchiveToastHost />
             </div>
         </>

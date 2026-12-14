@@ -47,7 +47,7 @@ export function openAccountSettingsModal(section: AccountSettingsModalSection = 
     navigateToSettings({ section });
 }
 
-function navigateWorkspacePath(to: string) {
+export function navigateWorkspacePath(to: string) {
     const event = new CustomEvent<{ to: string }>("workspace:navigate", { detail: { to }, cancelable: true });
     if (window.dispatchEvent(event)) window.location.assign(appHref(to));
 }

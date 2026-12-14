@@ -748,6 +748,315 @@ describe("desktop update controller", () => {
         expect(mock.calls.install).toBe(1);
         controller.dispose();
     });
+
+    test("auto-download silently fetches available updates in background until ready", async () => {
+        const mock = mockBinding(state({ status: "available", latestVersion: "v2.10.1", releaseNotes: "后台更新测试" }));
+        mock.holdDownload();
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => true,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.10.0",
+            scheduler: { interval: () => () => {} },
+        });
+        const view = collect(controller);
+        try {
+            await controller.start();
+            expect(mock.calls.check).toBe(1);
+            expect(mock.calls.download).toBe(1);
+            expect(view.latest().state.status).toBe("downloading");
+            expect(view.latest().backgroundDownload).toBe(true);
+
+            mock.finishDownload(state({ status: "ready", latestVersion: "v2.10.1", releaseNotes: "后台更新测试" }));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(view.latest().state.status).toBe("ready");
+            expect(view.latest().backgroundDownload).toBe(false);
+            expect(view.latest().backgroundDownloadError).toBe("");
+        } finally {
+            view.stop();
+            controller.dispose();
+        }
+    });
+
+    test("silent background download failure stays quietly at available without red error loop", async () => {
+        const mock = mockBinding(state({ status: "available", latestVersion: "v2.10.1" }));
+        mock.holdDownload();
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => true,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.10.0",
+            scheduler: { interval: () => () => {} },
+        });
+        const view = collect(controller);
+        try {
+            await controller.start();
+            expect(mock.calls.download).toBe(1);
+            mock.failDownload(new Error("网络波动"));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(view.latest().state.status).toBe("available");
+            expect(view.latest().backgroundDownload).toBe(false);
+            expect(view.latest().backgroundDownloadError).toBe("网络波动");
+
+            // Manual download still works and transitions to ready.
+            mock.setState(state({ status: "ready", latestVersion: "v2.10.1" }));
+            await controller.download();
+            expect(mock.calls.download).toBe(2);
+            expect(view.latest().state.status).toBe("ready");
+            expect(view.latest().backgroundDownloadError).toBe("");
+        } finally {
+            view.stop();
+            controller.dispose();
+        }
+    });
+
+    test("manual downloadAndInstall promotes in-flight background download without duplicating DownloadUpdate", async () => {
+        const mock = mockBinding(state({ status: "available", latestVersion: "v2.10.1" }));
+        mock.holdDownload();
+        let persistCalls = 0;
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => true,
+            persistWorkspace: async () => { persistCalls += 1; },
+            fallbackVersion: "v2.10.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            expect(mock.calls.download).toBe(1);
+            expect(controller.getSnapshot().backgroundDownload).toBe(true);
+
+            const installFlow = controller.downloadAndInstall();
+            expect(controller.getSnapshot().backgroundDownload).toBe(false);
+            expect(mock.calls.download).toBe(1);
+
+            mock.finishDownload(state({ status: "ready", latestVersion: "v2.10.1" }));
+            await installFlow;
+            expect(persistCalls).toBe(1);
+            expect(mock.calls.install).toBe(1);
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("syncAutoDownload triggers background download after user turns preference on", async () => {
+        let autoEnabled = false;
+        const mock = mockBinding(state({ status: "available", latestVersion: "v2.10.1" }));
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => autoEnabled,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.10.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            expect(mock.calls.download).toBe(0);
+            expect(controller.getSnapshot().state.status).toBe("available");
+
+            autoEnabled = true;
+            mock.setState(state({ status: "ready", latestVersion: "v2.10.1" }));
+            controller.syncAutoDownload();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(mock.calls.download).toBe(1);
+            expect(controller.getSnapshot().state.status).toBe("ready");
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("periodic check supersedes an older ready release and auto-downloads the latest version directly", async () => {
+        const mock = mockBinding(state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.9.5" }));
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => true,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.9.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            expect(controller.getSnapshot().state.status).toBe("ready");
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.9.5");
+
+            // A newer release ships while the app stayed open with v2.9.5 ready.
+            mock.binding.CheckForUpdate = async () => {
+                mock.calls.check += 1;
+                return state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+            mock.binding.DownloadUpdate = async () => {
+                mock.calls.download += 1;
+                return state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+
+            await controller.check();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(mock.calls.download).toBe(1);
+            expect(controller.getSnapshot().state.status).toBe("ready");
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.10.0");
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("manual download refreshes stale available release so users always jump straight to latest", async () => {
+        let clock = 1_000_000;
+        const mock = mockBinding(state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.9.5" }));
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => false,
+            now: () => clock,
+            freshCheckMs: 60_000,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.9.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.9.5");
+
+            // Hours pass and v2.10.0 ships before user clicks manual Download.
+            clock += 10 * 60_000;
+            mock.binding.CheckForUpdate = async () => {
+                mock.calls.check += 1;
+                return state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+            mock.binding.DownloadUpdate = async () => {
+                mock.calls.download += 1;
+                return state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+
+            await controller.download();
+            expect(mock.calls.check).toBe(2);
+            expect(mock.calls.download).toBe(1);
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.10.0");
+            expect(controller.getSnapshot().state.status).toBe("ready");
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("install waits for an in-flight ready check and aborts cleanly if a newer version superseded staged", async () => {
+        const mock = mockBinding(state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.9.5" }));
+        let persistCalls = 0;
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => false,
+            persistWorkspace: async () => { persistCalls += 1; },
+            fallbackVersion: "v2.9.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            expect(controller.getSnapshot().state.status).toBe("ready");
+
+            const gate = deferred<DesktopUpdateState>();
+            mock.binding.CheckForUpdate = () => {
+                mock.calls.check += 1;
+                return gate.promise;
+            };
+            const checkRun = controller.check();
+            const installRun = controller.install();
+
+            gate.resolve(state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.10.0" }));
+            await Promise.all([checkRun, installRun]);
+
+            expect(persistCalls).toBe(0);
+            expect(mock.calls.install).toBe(0);
+            expect(controller.getSnapshot().state.status).toBe("available");
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.10.0");
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("ErrNotReady from InstallUpdate clears stagedReady so retry re-checks instead of looping", async () => {
+        const mock = mockBinding(state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.9.5" }));
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.9.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            mock.binding.InstallUpdate = async () => {
+                mock.calls.install += 1;
+                throw new Error("更新尚未准备好安装");
+            };
+            await controller.install();
+            expect(mock.calls.install).toBe(1);
+            expect(controller.getSnapshot().state.status).toBe("error");
+
+            mock.binding.UpdateStatus = async () => state({ status: "idle", currentVersion: "v2.9.0" });
+            mock.binding.CheckForUpdate = async () => {
+                mock.calls.check += 1;
+                return state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+            await controller.retry();
+            expect(mock.calls.install).toBe(1);
+            expect(controller.getSnapshot().state.status).toBe("available");
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.10.0");
+        } finally {
+            controller.dispose();
+        }
+    });
+
+    test("concurrent manual download clicks on stale available release singleflight refresh and download", async () => {
+        let clock = 1_000_000;
+        const mock = mockBinding(state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.9.5" }));
+        const controller = createDesktopUpdateController({
+            getBinding: () => mock.binding,
+            isDesktopRuntime: () => true,
+            isAutoDownloadEnabled: () => false,
+            now: () => clock,
+            freshCheckMs: 60_000,
+            persistWorkspace: async () => undefined,
+            fallbackVersion: "v2.9.0",
+            scheduler: { interval: () => () => {} },
+        });
+        try {
+            await controller.start();
+            clock += 10 * 60_000;
+
+            const gate = deferred<DesktopUpdateState>();
+            mock.binding.CheckForUpdate = () => {
+                mock.calls.check += 1;
+                return gate.promise;
+            };
+            mock.binding.DownloadUpdate = async () => {
+                mock.calls.download += 1;
+                return state({ status: "ready", currentVersion: "v2.9.0", latestVersion: "v2.10.0" });
+            };
+
+            const first = controller.download();
+            expect(controller.getSnapshot().actionBusy).toBe(true);
+            const second = controller.download();
+
+            gate.resolve(state({ status: "available", currentVersion: "v2.9.0", latestVersion: "v2.10.0" }));
+            await Promise.all([first, second]);
+
+            expect(mock.calls.check).toBe(2);
+            expect(mock.calls.download).toBe(1);
+            expect(controller.getSnapshot().actionBusy).toBe(false);
+            expect(controller.getSnapshot().state.status).toBe("ready");
+            expect(controller.getSnapshot().state.latestVersion).toBe("v2.10.0");
+        } finally {
+            controller.dispose();
+        }
+    });
 });
 
  test("100 percent requires helper readiness, never just complete bytes", () => {

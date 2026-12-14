@@ -22,6 +22,7 @@ import { shouldShowDesktopUpdaterControls } from "@/services/desktop-update";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { WorkspaceSidebarTooltip } from "./workspace-sidebar-tooltip";
 
 export type WorkspaceNavItem = {
@@ -232,8 +233,13 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const { pathname } = useLocation();
     const features = useUserStore((state) => state.features);
     const settingsOpen = useSettingsModalStore((state) => state.open);
+    const autoDownloadUpdates = useWorkspaceSettingsStore((state) => state.preferences.autoDownloadUpdates !== false);
     const updater = useDesktopUpdate();
-    const hasPendingUpdate = shouldShowDesktopUpdaterControls(updater.snapshot);
+    const hasPendingUpdate = updater.runtime === "desktop" && (
+        updater.state.status === "ready"
+        || (!autoDownloadUpdates && updater.state.status === "available")
+        || (updater.state.status === "error" && shouldShowDesktopUpdaterControls(updater.snapshot))
+    );
 
     useEffect(() => {
         syncActiveClientPlugins();
@@ -327,11 +333,12 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             </div>
 
             <div className="app-workspace-sidebar-footer shrink-0">
+                <WorkspaceSidebarUpdate collapsed={collapsed} />
                 <div className="app-workspace-sidebar-settings-row">
                     {collapsed ? <WorkspaceSidebarTooltip title={`设置（${settingsShortcut}）`}>{settingsButton}</WorkspaceSidebarTooltip> : settingsButton}
                 </div>
                 <div className={cn("app-workspace-sidebar-utility-row", collapsed && "is-collapsed")}>
-                    <WorkspaceSidebarUpdate collapsed={collapsed} leading={<WorkspaceSidebarAccount collapsed={collapsed} />} />
+                    <WorkspaceSidebarAccount collapsed={collapsed} />
                     <WorkspaceSidebarHelp collapsed={collapsed} />
                     <WorkspaceSidebarTooltip title={themeActionLabel}>
                         <span className="app-workspace-theme-trigger">

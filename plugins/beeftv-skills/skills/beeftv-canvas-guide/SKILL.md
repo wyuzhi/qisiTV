@@ -86,6 +86,7 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 任务完成提示音：`taskCompletionSound`（`true` / `false`，画布生成与内置助手完成都会触发）、提示音样式 `taskCompletionSoundPreset`（`chime` 清脆双音 / `glass` 水晶铃声 / `marimba` 木琴三连 / `chord` 暖调和弦 / `bubble` 水滴气泡 / `bell` 风铃轻响）与本地音量 `taskCompletionSoundVolume`（`0–100`，默认 `80`，`0` 为静音）
   - 同时生成任务数：`taskWorkerConcurrency`（`1–100`，默认 `24`，修改后立即生效，无需重启；手动入口：统一设置中心 →「通用设置」→「同时生成任务数」）
   - 云同步并发数：`cloudSyncConcurrency`（`1–12`，默认 `6`，控制上传/下载素材的同时传输文件数，千兆宽带可调 `8–12`，弱网建议 `2–4`，修改后立即生效；手动入口：统一设置中心 →「通用设置」→「云同步并发数」）
+  - 自动下载客户端更新：`autoDownloadUpdates`（`true` / `false`，默认 `true`；桌面端发现新版本时在后台静默下载，下载校验完成后弹出轻浮窗与侧栏重启胶囊提示用户重启更新，并自动跳至最新版本；手动入口：统一设置中心 →「通用设置」→「自动下载更新 / 版本与更新日志」，随时也可从左下角 `?` 帮助菜单或 `⌘K` 打开更新日志）
   - 画布交互：`canvasMinimap`（小地图）、`canvasSnapToGrid`（网格吸附）、`canvasShowConnections`（显示连线）、`canvasWheelBehavior`（`auto` / `zoom` / `pan`）、`canvasAgentFollow`（镜头自动跟随）、`canvasMediaPerformance`（`auto` / `quality` / `performance`）
   - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`；手动入口：统一设置中心 →「存储与缓存」→「高级选项」）
   - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`；手动入口：统一设置中心 →「模型与渠道」）

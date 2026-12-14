@@ -337,6 +337,128 @@ func TestConcurrentCallsRejectedAndStatusReadableDuringDownload(t *testing.T) {
 	}
 }
 
+func TestCheckForUpdatePreservesReadySameVersionAndSupersedesOlderStagedRelease(t *testing.T) {
+	pub, priv, err := GenerateTestKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeZip := func(tag string) []byte {
+		files, execFiles := DarwinZipFiles(tag)
+		zipPath := filepath.Join(t.TempDir(), tag+".zip")
+		if err := WriteZip(zipPath, files, execFiles); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	zipV2 := makeZip("v2.9.5")
+	zipV3 := makeZip("v2.10.0")
+
+	var mu sync.Mutex
+	activeVersion := "v2.9.5"
+	activeZip := zipV2
+	failFeed := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ver := activeVersion
+		rawZip := activeZip
+		shouldFail := failFeed
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/desktop-update.json":
+			if shouldFail {
+				http.Error(w, "offline", http.StatusServiceUnavailable)
+				return
+			}
+			if got := r.Header.Get("Cache-Control"); !strings.Contains(got, "no-cache") {
+				t.Errorf("expected Cache-Control no-cache header on feed fetch, got %q", got)
+			}
+			sum := sha256.Sum256(rawZip)
+			payload := testPayload(ver, "darwin-arm64", "https://"+r.Host+"/BeefTV.zip", hex.EncodeToString(sum[:]), int64(len(rawZip)), "更新 "+ver)
+			body, err := SignEnvelope(priv, payload)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			_, _ = w.Write(body)
+		case "/BeefTV.zip":
+			w.Header().Set("Content-Length", strconv.Itoa(len(rawZip)))
+			_, _ = w.Write(rawZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	engine := testEngine(t, pub, server, "v2.9.0", "darwin-arm64")
+
+	// 1. Check and download v2.9.5 -> ready.
+	st, err := engine.CheckForUpdate(context.Background())
+	if err != nil || st.Status != StatusAvailable || st.LatestVersion != "v2.9.5" {
+		t.Fatalf("first check = %+v err=%v", st, err)
+	}
+	st, err = engine.DownloadUpdate(context.Background())
+	if err != nil || st.Status != StatusReady || st.LatestVersion != "v2.9.5" {
+		t.Fatalf("first download = %+v err=%v", st, err)
+	}
+
+	// 2. Re-checking while remote is still v2.9.5 must preserve StatusReady and staged archive.
+	st, err = engine.CheckForUpdate(context.Background())
+	if err != nil || st.Status != StatusReady || st.LatestVersion != "v2.9.5" {
+		t.Fatalf("same-version re-check must stay ready, got %+v err=%v", st, err)
+	}
+
+	// 3. Offline refresh failure while staged must keep StatusReady instead of flipping to StatusError.
+	mu.Lock()
+	failFeed = true
+	mu.Unlock()
+	st, err = engine.CheckForUpdate(context.Background())
+	if err == nil {
+		t.Fatal("expected error during offline check")
+	}
+	if st.Status != StatusReady || st.LatestVersion != "v2.9.5" {
+		t.Fatalf("offline refresh must keep staged update ready, got %+v", st)
+	}
+
+	// 4. Remote advances to v2.10.0: re-check supersedes old staged v2.9.5 so client jumps straight to v2.10.0.
+	mu.Lock()
+	failFeed = false
+	activeVersion = "v2.10.0"
+	activeZip = zipV3
+	mu.Unlock()
+	st, err = engine.CheckForUpdate(context.Background())
+	if err != nil || st.Status != StatusAvailable || st.LatestVersion != "v2.10.0" {
+		t.Fatalf("newer release must supersede staged v2.9.5, got %+v err=%v", st, err)
+	}
+	st, err = engine.DownloadUpdate(context.Background())
+	if err != nil || st.Status != StatusReady || st.LatestVersion != "v2.10.0" {
+		t.Fatalf("superseded download must stage v2.10.0 directly, got %+v err=%v", st, err)
+	}
+
+	// 5. Stale CDN edge temporarily serving an older feed (v2.9.5) while v2.10.0 is staged
+	// must keep StatusReady at v2.10.0 AND leave e.verified pointing at v2.10.0.
+	mu.Lock()
+	activeVersion = "v2.9.5"
+	activeZip = zipV2
+	mu.Unlock()
+	st, err = engine.CheckForUpdate(context.Background())
+	if err != nil || st.Status != StatusReady || st.LatestVersion != "v2.10.0" {
+		t.Fatalf("stale older feed must keep staged v2.10.0 ready, got %+v err=%v", st, err)
+	}
+	engine.mu.Lock()
+	verifiedVersion := ""
+	if engine.verified != nil {
+		verifiedVersion = engine.verified.payload.Version
+	}
+	engine.mu.Unlock()
+	if verifiedVersion != "v2.10.0" {
+		t.Fatalf("stale older feed must not overwrite verified manifest, got %q", verifiedVersion)
+	}
+}
+
 func signedFeedServer(t *testing.T, priv ed25519.PrivateKey, payload Payload, zipBytes []byte) *httptest.Server {
 	t.Helper()
 	sum := sha256.Sum256(zipBytes)

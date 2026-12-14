@@ -227,29 +227,49 @@ func (e *Engine) CheckForUpdate(ctx context.Context) (UpdateState, error) {
 		e.fail("当前系统不支持自动更新。")
 		return e.snapshot(), ErrUnsupported
 	}
-	e.set(func(state *UpdateState) {
-		state.Status = StatusChecking
-		state.Error = ""
-	})
+	e.mu.Lock()
+	existingStaged := e.staged
+	e.mu.Unlock()
+	if existingStaged == nil {
+		e.set(func(state *UpdateState) {
+			state.Status = StatusChecking
+			state.Error = ""
+		})
+	}
 	payload, err := e.fetchFeed(ctx)
 	if err != nil {
 		e.logf("check failed route=%s: %v", e.route(e.feedURL), rawCause(err))
+		if existingStaged != nil {
+			// Keep an already-downloaded verified update ready when a background refresh fails offline.
+			return e.snapshot(), wrapPublic(err)
+		}
 		e.fail(publicError(err))
 		return e.snapshot(), wrapPublic(err)
 	}
 	cmp, err := compareStable(e.currentVersion, payload.Version)
 	if err != nil {
+		if existingStaged != nil {
+			return e.snapshot(), err
+		}
 		e.fail("更新版本号无效。")
 		return e.snapshot(), err
 	}
 	if cmp > 0 {
+		if existingStaged != nil {
+			return e.snapshot(), ErrNoDowngrade
+		}
 		e.fail(ErrNoDowngrade.Error())
 		return e.snapshot(), ErrNoDowngrade
 	}
 	if cmp == 0 {
 		e.mu.Lock()
 		e.verified = nil
+		oldStaged := e.staged
+		e.staged = nil
 		e.mu.Unlock()
+		if oldStaged != nil {
+			_ = os.RemoveAll(filepath.Dir(oldStaged.archive))
+		}
 		e.set(func(state *UpdateState) {
 			state.Status = StatusIdle
 			state.LatestVersion = payload.Version
@@ -262,13 +282,44 @@ func (e *Engine) CheckForUpdate(ctx context.Context) (UpdateState, error) {
 	}
 	artifact, err := platformArtifact(payload, e.platform)
 	if err != nil {
+		if existingStaged != nil {
+			return e.snapshot(), wrapPublic(err)
+		}
 		e.fail(publicError(err))
 		return e.snapshot(), wrapPublic(err)
 	}
+	// If the downloaded staged update is already this latest version, preserve StatusReady
+	// instead of discarding the verified package and forcing a duplicate download.
+	if existingStaged != nil {
+		stagedCmp, stagedCmpErr := compareStable(existingStaged.version, payload.Version)
+		if stagedCmpErr == nil && stagedCmp >= 0 {
+			e.mu.Lock()
+			if stagedCmp == 0 {
+				e.verified = &verifiedUpdate{payload: payload, artifact: artifact, platform: e.platform}
+				if e.staged != nil {
+					e.staged.notes = payload.Notes
+				}
+			}
+			e.mu.Unlock()
+			e.set(func(state *UpdateState) {
+				state.Status = StatusReady
+				state.LatestVersion = existingStaged.version
+				if stagedCmp == 0 {
+					state.ReleaseNotes = payload.Notes
+				}
+				state.Error = ""
+			})
+			return e.snapshot(), nil
+		}
+	}
 	e.mu.Lock()
 	e.verified = &verifiedUpdate{payload: payload, artifact: artifact, platform: e.platform}
+	oldStaged := e.staged
 	e.staged = nil
 	e.mu.Unlock()
+	if oldStaged != nil {
+		_ = os.RemoveAll(filepath.Dir(oldStaged.archive))
+	}
 	totalBytes := artifact.Size
 	if delta, _, ok := e.candidateDelta(artifact); ok {
 		totalBytes = delta.Size

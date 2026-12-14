@@ -78,6 +78,7 @@ let workspacePreferences = {
     videoDefaultAudio: "model" as "model" | "on" | "off",
     autoDownloadEnabled: false,
     autoDownloadCustomDir: "",
+    autoDownloadUpdates: true,
     canvasMinimap: false,
     canvasSnapToGrid: false,
     canvasShowConnections: true,
@@ -393,6 +394,9 @@ beforeAll(async () => {
                     }
                     if (typeof body.autoDownloadDirectory === "string") {
                         workspacePreferences.autoDownloadCustomDir = body.autoDownloadDirectory;
+                    }
+                    if (typeof body.autoDownloadUpdates === "boolean") {
+                        workspacePreferences.autoDownloadUpdates = body.autoDownloadUpdates;
                     }
                     workspaceSettingsRevision += 1;
                 }
@@ -1116,38 +1120,66 @@ test("workspace search shortcut preserves an open model service draft", async ()
     }
 }, 15000);
 
-test("sidebar utility icons show the shared tooltip above the control", async () => {
+test("sidebar utility bar stays clean when idle, auto-downloads updates to ready capsule, and opens changelog from help menu", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.addInitScript(() => {
             if (new URLSearchParams(location.search).has("browser")) return;
-            const update = async () => ({ status: "available", currentVersion: "v2.3.1", latestVersion: "v99.0.0" });
-            window.go = { main: { DesktopApp: { UpdateStatus: update, CheckForUpdate: update, DownloadUpdate: async () => { throw Error("Unexpected download"); }, InstallUpdate: async () => { throw Error("Unexpected install"); } } } } as typeof window.go;
+            let status: Record<string, unknown> = { status: "available", currentVersion: "v2.10.0", latestVersion: "v99.0.0", releaseNotes: "修复若干问题" };
+            (window as unknown as { __downloadCalls?: number }).__downloadCalls = 0;
+            window.go = {
+                main: {
+                    DesktopApp: {
+                        UpdateStatus: async () => status,
+                        CheckForUpdate: async () => status,
+                        DownloadUpdate: async () => {
+                            (window as unknown as { __downloadCalls: number }).__downloadCalls += 1;
+                            status = { status: "ready", currentVersion: "v2.10.0", latestVersion: "v99.0.0", releaseNotes: "修复若干问题" };
+                            return status;
+                        },
+                        InstallUpdate: async () => { throw Error("Unexpected install"); },
+                    },
+                },
+            } as typeof window.go;
         });
         await page.goto(new URL("?utility", server.url).toString());
-        const update = page.getByRole("button", { name: /下载并安装更新/ });
+        // Auto-download transitions available -> ready and shows the compact sidebar restart capsule.
+        const readyCapsule = page.getByRole("button", { name: /新版本 v99\.0\.0 已下载就绪，点击重启更新/ });
+        await readyCapsule.waitFor({ state: "visible" });
+        expect(await page.evaluate(() => (window as unknown as { __downloadCalls?: number }).__downloadCalls)).toBe(1);
+
+        // Help menu exposes changelog at the top with the installed version.
+        await page.getByRole("button", { name: "帮助与反馈" }).click();
+        const changelogItem = page.getByRole("menuitem", { name: new RegExp(`更新日志.*${version}`) });
+        await changelogItem.waitFor({ state: "visible" });
+        await changelogItem.click();
+        const changelogDialog = page.locator(".app-changelog-modal .ant-modal");
+        await changelogDialog.waitFor({ state: "visible" });
+        expect(await changelogDialog.innerText()).toContain(version);
+        await changelogDialog.locator(".ant-modal-close").click();
+        await changelogDialog.waitFor({ state: "hidden" });
+
+        // Theme toggle tooltip still renders cleanly above the control.
         const theme = page.getByRole("button", { name: /切换到[浅深]色模式/ });
         const themeLabel = (await theme.getAttribute("aria-label"))!;
-        for (const [button, label] of [[update, "当前有可用更新"], [theme, themeLabel]] as const) {
-            expect(await button.getAttribute("title")).toBeNull();
-            await button.hover();
-            const tooltip = page.locator(".app-workspace-sidebar-tooltip").getByText(label, { exact: true });
-            await tooltip.waitFor({ state: "visible" });
-            const control = (await button.boundingBox())!;
-            await page.waitForFunction(({ label, controlTop }) =>
-                Array.from(document.querySelectorAll(".app-workspace-sidebar-tooltip .app-workspace-sidebar-tooltip-content")).some((hint) =>
-                    hint.textContent?.trim() === label && hint.getBoundingClientRect().bottom < controlTop,
-                ), { label, controlTop: control.y }, { timeout: 5000 });
-        }
+        expect(await theme.getAttribute("title")).toBeNull();
+        await theme.hover();
+        const tooltip = page.locator(".app-workspace-sidebar-tooltip").getByText(themeLabel, { exact: true });
+        await tooltip.waitFor({ state: "visible" });
+        const control = (await theme.boundingBox())!;
+        await page.waitForFunction(({ label, controlTop }) =>
+            Array.from(document.querySelectorAll(".app-workspace-sidebar-tooltip .app-workspace-sidebar-tooltip-content")).some((hint) =>
+                hint.textContent?.trim() === label && hint.getBoundingClientRect().bottom < controlTop,
+            ), { label: themeLabel, controlTop: control.y }, { timeout: 5000 });
         await theme.click();
         const switchedLabel = themeLabel === "切换到浅色模式" ? "切换到深色模式" : "切换到浅色模式";
         await page.locator(".app-workspace-sidebar-tooltip").getByText(switchedLabel, { exact: true }).waitFor({ state: "visible" });
+
+        // Browser runtime keeps utility row free of any disabled update button.
         await page.goto(new URL("?utility&browser", server.url).toString());
-        const unavailable = page.getByRole("button", { name: "当前环境不支持自动更新" });
-        expect(await unavailable.isDisabled()).toBe(true);
-        await page.locator(".app-workspace-update-trigger").hover();
-        await page.locator(".app-workspace-sidebar-tooltip").getByText("当前环境不支持自动更新", { exact: true }).waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "帮助与反馈" }).waitFor({ state: "visible" });
+        expect(await page.locator(".app-workspace-update-ready-capsule").count()).toBe(0);
     } finally {
         await page.close();
     }
@@ -1612,6 +1644,72 @@ test("connected account balance pane supports direct switch-account, logout, and
         await concurrencyInput.blur();
         expect(await concurrencyInput.inputValue()).toBe("32");
         expect(workspacePreferences.taskWorkerConcurrency).toBe(32);
+
+        const autoUpdateSwitch = modal.getByRole("switch", { name: "自动下载更新" });
+        await autoUpdateSwitch.waitFor();
+        expect(await autoUpdateSwitch.getAttribute("aria-checked")).toBe("true");
+        const autoUpdateOffPatch = waitForWorkspaceSettingsPatch(page, (body) => body.autoDownloadUpdates === false);
+        await autoUpdateSwitch.click();
+        expect((await autoUpdateOffPatch).ok()).toBe(true);
+        expect(workspacePreferences.autoDownloadUpdates).toBe(false);
+    } finally {
+        await page.close();
+    }
+}, 30000);
+
+test("upgrade shows whats-new dialog with direct jump, and ready update floats a restart prompt that dismisses cleanly", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
+    try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.addInitScript(() => {
+            window.localStorage.setItem("beeftv.lastSeenChangelogVersion", "v2.9.5");
+            let status: Record<string, unknown> = { status: "available", currentVersion: "v2.10.0", latestVersion: "v99.1.0", releaseNotes: "- 新增离线预览\n- 优化启动速度" };
+            window.go = {
+                main: {
+                    DesktopApp: {
+                        UpdateStatus: async () => status,
+                        CheckForUpdate: async () => status,
+                        DownloadUpdate: async () => {
+                            status = { status: "ready", currentVersion: "v2.10.0", latestVersion: "v99.1.0", releaseNotes: "- 新增离线预览\n- 优化启动速度" };
+                            return status;
+                        },
+                        InstallUpdate: async () => undefined,
+                    },
+                },
+            } as typeof window.go;
+        });
+        await page.goto(new URL("?shell", server.url).toString());
+
+        // Featured upgrade opens What's New dialog automatically with clickable direct jump.
+        const whatsNew = page.locator(".app-changelog-modal .ant-modal");
+        await whatsNew.waitFor({ state: "visible" });
+        expect(await whatsNew.innerText()).toContain("新版功能速览");
+        await whatsNew.getByRole("button", { name: "调整并发设置" }).click();
+        await whatsNew.waitFor({ state: "hidden" });
+
+        // Clicking the direct jump opens General Settings immediately and clears seen flag.
+        const settingsModal = page.locator(".account-settings-modal");
+        await settingsModal.waitFor({ state: "visible" });
+        await settingsModal.getByRole("heading", { name: "通用设置", exact: true }).waitFor({ state: "visible" });
+        expect(await page.evaluate(() => window.localStorage.getItem("beeftv.lastSeenChangelogVersion"))).toBe(version);
+        await settingsModal.locator(".ant-modal-close").click();
+        await settingsModal.waitFor({ state: "hidden" });
+
+        // Floating ready toast appears after background download finishes; clicking 查看内容 previews release notes.
+        const readyToast = page.locator('[data-slot="desktop-update-ready-toast"]');
+        await readyToast.waitFor({ state: "visible" });
+        expect(await readyToast.innerText()).toContain("v99.1.0");
+        await readyToast.getByRole("button", { name: "查看内容" }).click();
+        await whatsNew.waitFor({ state: "visible" });
+        expect(await whatsNew.innerText()).toContain("新版本已就绪");
+        expect(await whatsNew.innerText()).toContain("新增离线预览");
+        await whatsNew.getByRole("button", { name: "稍后更新" }).click();
+        await whatsNew.waitFor({ state: "hidden" });
+
+        // Dismissing the floating toast keeps the sidebar restart capsule available.
+        await readyToast.getByRole("button", { name: "稍后更新" }).click();
+        await readyToast.waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: /新版本 v99\.1\.0 已下载就绪，点击重启更新/ }).waitFor({ state: "visible" });
     } finally {
         await page.close();
     }
