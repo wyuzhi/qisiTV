@@ -127,7 +127,7 @@ test.skipIf(process.env.BEEFTV_NATIVE_FFMPEG_TEST !== "1")("native FFmpeg: share
         try {
             const page = await browser.newPage();
             const module = await Bun.build({
-                entrypoints: [fileURLToPath(new URL("../src/lib/timeline/timeline-subtitle-image.ts", import.meta.url))],
+                entrypoints: [fileURLToPath(import.meta.resolve("@/lib/timeline/timeline-subtitle-image"))],
                 target: "browser", format: "esm",
             });
             if (!module.success) throw new Error(module.logs.join("\n"));
