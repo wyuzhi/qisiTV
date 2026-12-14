@@ -184,22 +184,50 @@ export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIA
     return { models: sorted.map((item) => item.id), catalog: sorted };
 }
 
-export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIMode) {
+/** The provider receipt is authoritative even if the subsequent media payload is incomplete. */
+export function parseLikeAIReceipt(body: Record<string, unknown>) {
     if (body.code !== 200) throw new Error("LikeAI 任务响应未成功");
     const data = objectRecord(body.data);
     const rawStatus = String(data.status || "queued");
     const statuses = { queued: "queued", running: "running", completed: "succeeded", failed: "failed", cancelled: "cancelled" } as const;
+    if (!Object.hasOwn(statuses, rawStatus)) throw new Error("LikeAI 返回未知任务状态");
     const status = statuses[rawStatus as keyof typeof statuses];
-    if (!status) throw new Error("LikeAI 返回未知任务状态");
     const taskId = typeof data.task_id === "string" ? data.task_id : "";
-    if (taskId && !/^[A-Za-z0-9_-]+$/.test(taskId)) throw new Error("LikeAI 任务标识无效");
+    if (data.task_id !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(taskId)) throw new Error("LikeAI 任务标识无效");
+    return { taskId, status };
+}
+
+/** Provider errors can contain signed URLs, prompts and credentials. Only display known categories. */
+export function safeProviderFailure(body: Record<string, unknown>): string | undefined {
+    const data = objectRecord(body.data);
+    const detail = [data.error_message, data.error_msg, data.fail_reason, data.message, data.msg, data.error, data.reason,
+        objectRecord(data.error).message, objectRecord(data.result).error, body.message, body.msg, body.error]
+        .filter((value): value is string => typeof value === "string").map(value => value.slice(0, 1024)).join("\n");
+    if (/参考图(?:片)?(?:的)?(?:宽高|长宽)?比|aspect.?ratio|比例(?:不支持|不符合|错误)/i.test(detail)) return "参考图比例不支持，请检查图片宽高比和模型要求。";
+    if (/分辨率|尺寸不|resolution|image dimensions/i.test(detail)) return "素材尺寸或分辨率不符合模型要求，请检查宽高和输出规格。";
+    if (/时长|duration/i.test(detail)) return "视频或音频时长不符合模型要求，请检查素材和生成时长。";
+    if (/余额不足|额度不足|insufficient (credit|balance|quota)/i.test(detail)) return "服务账户余额或可用额度不足，请核对原订单与账户额度。";
+    if (/审核|敏感内容|内容安全|moderation|content.?policy/i.test(detail)) return "内容未通过服务方审核，请检查提示词和参考素材。";
+    if (/图片格式|文件格式|unsupported (file|image|media) (type|format)/i.test(detail)) return "素材格式不受支持，请检查图片或视频格式。";
+}
+
+export class LikeAIResultError extends Error {}
+
+export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIMode) {
+    const { taskId, status } = parseLikeAIReceipt(body);
+    if (status !== "succeeded") return { taskId, status, result: { mode } as BackendGenerationResult };
+    const data = objectRecord(body.data);
     const source = objectRecord(data.result);
     const media = (value: unknown) => {
         if (value === undefined) return [];
-        if (!Array.isArray(value)) throw new Error("LikeAI 媒体结果格式无效");
+        if (!Array.isArray(value)) throw new LikeAIResultError("媒体结果格式无效");
         return value.map((item) => {
             const url = typeof item === "string" ? item : String(objectRecord(item).url || "");
-            if (!/^https:\/\//i.test(url)) throw new Error("LikeAI 未返回有效 HTTPS 媒体地址");
+            let parsed: URL | undefined;
+            try { parsed = new URL(url); } catch { /* unsupported response */ }
+            if (!/^https:\/\//i.test(url) || !parsed?.hostname || parsed.username || parsed.password) {
+                throw new LikeAIResultError("未返回有效 HTTPS 媒体地址");
+            }
             return { dataUrl: url, url };
         });
     };
@@ -207,7 +235,7 @@ export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIM
     const videos = media(source.videos);
     const audios = media(source.audios);
     const result: BackendGenerationResult = { mode, ...(images.length ? { images } : {}), ...(videos[0] ? { video: videos[0] } : {}), ...(audios[0] ? { audio: audios[0] } : {}), ...(typeof source.text === "string" ? { text: source.text } : {}) };
-    if (status === "succeeded" && ((mode === "image" && !images.length) || (mode === "video" && !videos.length) || (mode === "audio" && !audios.length) || (mode === "text" && typeof source.text !== "string"))) throw new Error("LikeAI 任务已完成但未返回所需结果");
-    if (videos.length > 1 || audios.length > 1) throw new Error("当前画布不支持单任务多个视频或音频输出，请将批量参数设为 1");
+    if ((mode === "image" && !images.length) || (mode === "video" && !videos.length) || (mode === "audio" && !audios.length) || (mode === "text" && (typeof source.text !== "string" || !source.text.trim()))) throw new LikeAIResultError("未返回所需结果");
+    if (videos.length > 1 || audios.length > 1) throw new LikeAIResultError("返回了多个视频或音频，请在服务方查看完整结果");
     return { taskId, status, result };
 }

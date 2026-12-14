@@ -422,7 +422,12 @@ export type CanvasNodeStatusBadge = {
     ariaLabel: string;
 };
 
-const STOPPED_RECOVERY_STAGES = new Set(["recovery_stopped", "delivery_paused", "delivery_timed_out"]);
+const BROWSER_PAUSED_STAGES = new Set(["download_pending", "query_paused", "secure_upstream_unavailable", "channel_required"]);
+const STOPPED_RECOVERY_STAGES = new Set(["recovery_stopped", "delivery_paused", "delivery_timed_out", ...BROWSER_PAUSED_STAGES]);
+
+export function isBrowserRetrievalPaused(task?: { id?: string; stage?: string } | null): boolean {
+    return !!task?.id?.startsWith("browser-") && BROWSER_PAUSED_STAGES.has(task.stage || "");
+}
 
 function isTaskDeliveryOrRecoveryStopped(task?: TaskOutcomeSource | null): boolean {
     const stage = typeof task?.stage === "string" ? task.stage.trim() : "";
@@ -717,6 +722,13 @@ export function taskOutcomeCopy(outcome?: TaskOutcome | null, nowMs = Date.now()
             };
         }
         case "retrievable": {
+            if (options?.stage && BROWSER_PAUSED_STAGES.has(options.stage)) {
+                const reason = options.stage === "download_pending" ? "服务方已完成，本机尚未取得完整结果"
+                    : options.stage === "channel_required" ? "需要选择原任务使用的模型渠道"
+                    : options.stage === "query_paused" ? "暂时无法确认进度，已暂停自动查询" : "安全线路暂不可用，已保留原任务编号";
+                const action = options.stage === "channel_required" ? "点击「取回原结果」，选择原账号和渠道" : "请在连接恢复后取回原结果，无需重新生成";
+                return { badge: "待取回结果", reason, action, message: `${reason}。${action}。` };
+            }
             if (options?.stage === "recovery_stopped") {
                 const reason = "已停止自动取回，原任务结果仍会保留";
                 const action = "可随时点击继续取回，不要重复生成";

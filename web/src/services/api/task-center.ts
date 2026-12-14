@@ -3,7 +3,7 @@ import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { browserLikeAITasks } from "@/services/browser-likeai-tasks";
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
 import { triggerSoundForCompletedTask } from "@/lib/task-completion-sound";
-import { normalizeTaskOutcome, taskOutcomeCopy, type TaskOutcome } from "@/lib/task-outcome";
+import { isBrowserRetrievalPaused, normalizeTaskOutcome, taskOutcomeCopy, type TaskOutcome } from "@/lib/task-outcome";
 import { ApiError, http, apiBaseURL, type BackendEnvelope, type HttpRequestConfig } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { getDiagnosticTraceId, recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
@@ -304,6 +304,7 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
     };
     const needsObservation = (entry: Entry) =>
         entry.listeners.size > 0
+        && !isBrowserRetrievalPaused(entry.latest)
         && !isTerminalTaskStatus(entry.latest?.status)
         && entry.latest?.status !== "text_replay";
     const taskMadeProgress = (previous: GenerationTask | undefined, next: GenerationTask) => {
@@ -355,7 +356,7 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
             if (controller.signal.aborted) return;
             publish(entry, initial);
             // text_replay 是前端自管的本地存档容器，后台没有 worker 推进；直接原样发布服务端状态与 outcome。
-            if (isTerminalTaskStatus(initial.status) || initial.status === "text_replay") return;
+            if (isTerminalTaskStatus(initial.status) || initial.status === "text_replay" || isBrowserRetrievalPaused(initial)) return;
             const terminal = await dependencies.waitTask(id, {
                 initialTask: initial,
                 onTaskUpdate: (task) => publish(entry, task),
@@ -365,7 +366,7 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
             publish(entry, terminal);
         })()
             .catch((error) => {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || isBrowserRetrievalPaused(entry.latest)) return;
                 failed = true;
                 entry.consecutiveErrors += 1;
                 console.warn("生成任务观察中断，将按退避策略重新建立连接", { taskId: id, attempt: entry.consecutiveErrors, error });
@@ -889,6 +890,11 @@ function settleGenerationTaskWait(task: GenerationTask):
     if (explicitOutcome) {
         if (explicitOutcome.phase === "ready") return { kind: "ready", task };
         if (explicitOutcome.phase === "failed") return { kind: "failed", outcome: explicitOutcome };
+        // The waiter must stop without reporting success or making the order
+        // eligible for resubmission. A manual recovery reuses the same ID.
+        if (explicitOutcome.phase === "retrievable" && isBrowserRetrievalPaused(task)) {
+            return { kind: "failed", outcome: explicitOutcome };
+        }
         if (explicitOutcome.phase === "retrievable" && task.status === "succeeded" && isPausedGenerationDelivery(task)) {
             return { kind: "ready", task };
         }
@@ -900,6 +906,7 @@ function settleGenerationTaskWait(task: GenerationTask):
 }
 
 function generationTaskWaitFailureMessage(task: GenerationTask, outcome?: TaskOutcome) {
+    if (isBrowserRetrievalPaused(task)) return task.error || taskOutcomeCopy(outcome, undefined, { stage: task.stage }).message;
     if (task.error) {
         return generationErrorMessage(task.errorCode ? { code: task.errorCode, message: task.error } : task.error);
     }

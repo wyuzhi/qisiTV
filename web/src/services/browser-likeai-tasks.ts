@@ -1,9 +1,9 @@
-import { deliveryPendingTaskOutcome, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
+import { deliveryPendingTaskOutcome, isBrowserRetrievalPaused, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
 import localforage from "localforage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { CreateTaskInput, GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
-import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, LikeAIRequestError, objectRecord, parseLikeAIResponse, validateLikeAIReferences, type LikeAIMode, type LikeAIReference } from "@/services/browser-likeai-client";
+import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, LikeAIRequestError, LikeAIResultError, objectRecord, parseLikeAIReceipt, parseLikeAIResponse, safeProviderFailure, validateLikeAIReferences, type LikeAIMode, type LikeAIReference } from "@/services/browser-likeai-client";
 import { LIKEAI_SECURE_TRANSPORT_PAUSED, isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
 import { inspectBrowserLikeAIReferences, prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
@@ -14,7 +14,7 @@ import { readFolderTaskReceipts, writeFolderTaskReceipt, legacyNodeTaskReceipts,
 
 export { prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 
-export type BrowserLikeAITaskRecord = { task: GenerationTask; channelId: string; serviceBaseUrl?: string; mode: LikeAIMode; remoteResult?: BackendGenerationResult; downloaded: boolean; fromFolder?: boolean; needsChannelSelection?: boolean };
+export type BrowserLikeAITaskRecord = { task: GenerationTask; channelId: string; serviceBaseUrl?: string; mode: LikeAIMode; remoteResult?: BackendGenerationResult; downloaded: boolean; fromFolder?: boolean; needsChannelSelection?: boolean; queryFailures?: number };
 export type BrowserLikeAITaskStore = {
     get(id: string): Promise<BrowserLikeAITaskRecord | null>;
     put(record: BrowserLikeAITaskRecord): Promise<void>;
@@ -61,42 +61,58 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         return record;
     };
     const recordResponse = async (record: BrowserLikeAITaskRecord, response: Record<string, unknown>) => {
-        const parsed = parseLikeAIResponse(response, record.mode);
+        const parsed = parseLikeAIReceipt(response);
         const task = record.task;
         if (parsed.taskId) {
             if (task.providerRequestId && task.providerRequestId !== parsed.taskId) throw new Error("LikeAI 返回了不同的任务标识");
             task.providerRequestId = parsed.taskId;
         }
-        if (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED) {
-            task.error = undefined;
-            task.errorCode = undefined;
-        }
+        // A status refresh cannot revoke a completed local asset or replace
+        // its stable storage keys with temporary provider URLs.
+        if (record.downloaded) return task;
+        record.queryFailures = 0;
+        task.recoveryLastError = undefined;
+        task.error = undefined;
+        task.errorCode = undefined;
         task.updatedAt = now();
         task.officialStatus = parsed.status === "succeeded" ? "completed" : parsed.status === "running" ? "processing" : parsed.status === "queued" ? "pending" : parsed.status;
         task.receiptRecorded = Boolean(task.providerRequestId);
-        // A manual provider refresh cannot replace durable browser references
-        // with expiring CDN URLs or reset already-applied materialization state.
-        if (record.downloaded) {
-            if (parsed.status === "succeeded") record.remoteResult = parsed.result;
-            return save(record);
-        }
         task.status = parsed.status;
         task.outcome = undefined;
         if (parsed.status === "succeeded") {
-            record.remoteResult = parsed.result;
-            task.resultJson = JSON.stringify(parsed.result);
-            task.previewUrl = parsed.result.images?.[0]?.url || parsed.result.video?.url;
-            task.previewKind = parsed.result.video ? "video" : parsed.result.images?.length ? "image" : undefined;
-            task.stage = "saving_result";
             task.progress = 100;
-            task.completedAt = now();
+            task.completedAt ??= now();
+            let result: BackendGenerationResult;
+            try {
+                result = parseLikeAIResponse(response, record.mode).result;
+            } catch (error) {
+                if (!(error instanceof LikeAIResultError)) throw error;
+                record.remoteResult = undefined;
+                task.stage = "download_pending";
+                task.resultState = "FAILED_RETRYABLE";
+                task.outcome = deliveryPendingTaskOutcome();
+                task.errorCode = "provider_result_incomplete";
+                task.error = `服务方已完成，但${error.message}。请点击「取回原结果」查询同一任务，无需重新生成。`;
+                return save(record);
+            }
+            record.remoteResult = result;
+            task.resultJson = JSON.stringify(result);
+            task.previewUrl = result.images?.[0]?.url || result.video?.url;
+            task.previewKind = result.video ? "video" : result.images?.length ? "image" : undefined;
+            task.stage = "saving_result";
             task.resultState = "PENDING_MATERIALIZATION";
         } else if (parsed.status === "failed" || parsed.status === "cancelled") {
+            record.remoteResult = undefined;
+            task.resultState = undefined;
             task.stage = parsed.status;
             if (parsed.status === "failed") task.outcome = providerTerminalFailureTaskOutcome();
-            task.error = parsed.status === "failed" ? isQisiAPI(record.serviceBaseUrl) ? "qisi API 任务失败，请在账户任务记录中查看或联系管理员" : "LikeAI 任务失败，请在供应商后台查看原因" : "生成任务已取消";
+            task.error = parsed.status === "failed" ? safeProviderFailure(response)
+                ?? (isQisiAPI(record.serviceBaseUrl) ? "qisi API 任务失败，请在账户任务记录中查看或联系管理员" : "LikeAI 任务失败，请在供应商后台查看原因") : "生成任务已取消";
             task.completedAt = now();
         } else {
+            record.remoteResult = undefined;
+            task.resultState = undefined;
+            task.completedAt = undefined;
             task.stage = parsed.status;
             task.progress = parsed.status === "running" ? 50 : 0;
         }
@@ -141,7 +157,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         const task = record.task;
         if (mode === "observe" && record.fromFolder && task.resultState === "READY") return task;
         if (mode !== "refresh" && record.downloaded) return task;
-        if (mode === "observe" && (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || task.stage === "download_pending" || task.status === "failed" || task.status === "cancelled")) return task;
+        if (mode === "observe" && (isBrowserRetrievalPaused(task) || task.status === "failed" || task.status === "cancelled")) return task;
         if (!task.providerRequestId) {
             task.status = "failed";
             task.stage = "submission_uncertain";
@@ -152,21 +168,44 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         const missingOriginalChannel = record.fromFolder && deps.channelExists
             && !await deps.channelExists(record.channelId, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
         if (record.needsChannelSelection || missingOriginalChannel) {
-            if (mode === "observe") return { ...task, outcome: deliveryPendingTaskOutcome(), recoveryLastError: "请点击取回原结果并选择任务创建时使用的账号和渠道。" };
+            if (mode === "observe") return { ...task, stage: "channel_required", outcome: deliveryPendingTaskOutcome(), recoveryLastError: "请点击取回原结果并选择任务创建时使用的账号和渠道。" };
             if (!deps.selectOriginalChannel) throw new Error("请先选择原任务使用的模型渠道");
             const channel = await deps.selectOriginalChannel(record, signal);
             record.channelId = channel.id;
             record.serviceBaseUrl = channel.baseUrl;
         }
         const baseUrl = record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL;
-        const apiKey = await deps.credential(record.channelId, baseUrl);
+        let apiKey: string;
+        try {
+            apiKey = await deps.credential(record.channelId, baseUrl);
+        } catch (error) {
+            assertActive(signal);
+            if (mode !== "observe") throw error;
+            return { ...task, stage: "channel_required", outcome: deliveryPendingTaskOutcome(), error: "请在模型配置中恢复原任务使用的渠道和密钥，再取回原结果。" };
+        }
         if (!record.remoteResult || mode !== "observe") {
             let response: Record<string, unknown>;
             try {
-                response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal }, undefined, baseUrl);
+                const deadline = AbortSignal.timeout(30_000);
+                response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline }, undefined, baseUrl);
+                if (!objectRecord(response.data).status) throw new Error("查询未返回任务状态");
+                const receipt = parseLikeAIReceipt(response);
+                if (receipt.taskId && receipt.taskId !== task.providerRequestId) throw new Error("任务标识不匹配");
             } catch (error) {
-                if (!(error instanceof LikeAIRequestError) || error.reason !== LIKEAI_SECURE_TRANSPORT_PAUSED
-                    || (task.status !== "queued" && task.status !== "running")) throw error;
+                if (signal?.aborted || (task.status !== "queued" && task.status !== "running")) throw error;
+                assertActive(signal);
+                if (!(error instanceof LikeAIRequestError) || error.reason !== LIKEAI_SECURE_TRANSPORT_PAUSED) {
+                    record.queryFailures = (record.queryFailures || 0) + 1;
+                    task.recoveryLastError = "暂时无法核对任务状态，已保留原任务编号。";
+                    if (mode !== "observe" || record.queryFailures >= 3) {
+                        task.stage = "query_paused";
+                        task.errorCode = "provider_query_paused";
+                        task.error = "暂时无法查询原任务。请检查网络与模型配置，再点击「取回原结果」，不要重复生成。";
+                        task.outcome = deliveryPendingTaskOutcome();
+                    }
+                    task.updatedAt = now();
+                    return save(record);
+                }
                 if (task.stage !== LIKEAI_SECURE_TRANSPORT_PAUSED) {
                     task.stage = LIKEAI_SECURE_TRANSPORT_PAUSED;
                     task.errorCode = error.reason;
@@ -239,7 +278,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                         const response = await deps.request("/task/create_task", apiKey, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) }, undefined, baseUrl);
                         // Save the receipt before parsing outputs or downloading anything.
                         const providerId = objectRecord(response.data).task_id;
-                        if (typeof providerId !== "string" || !/^[A-Za-z0-9_-]+$/.test(providerId)) throw new Error("LikeAI 未返回任务编号");
+                        if (typeof providerId !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(providerId)) throw new Error("LikeAI 未返回任务编号");
                         record.task.providerRequestId = providerId;
                         record.task.receiptRecorded = true;
                         await save(record);
@@ -315,7 +354,11 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
             const observed = await Promise.all(records.slice(0, limit).map(async (record) => {
                 if (record.task.status !== "running" && record.task.status !== "queued" && !(record.task.status === "succeeded" && !record.downloaded)) return record;
                 try { return { ...record, task: await query(record.task.id, signal) }; }
-                catch (error) { if (signal?.aborted) throw error; return record; }
+                catch (error) {
+                    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
+                    const latest = await deps.store.get(record.task.id).catch(() => null) ?? record;
+                    return { ...latest, task: { ...latest.task, recoveryLastError: "任务同步未完成，请检查模型配置和本机存储权限。" } };
+                }
             }));
             return observed.filter(record => !options?.activeOnly || isActive(record)).sort(newestFirst).map(record => record.task);
         },
@@ -413,11 +456,20 @@ export async function syncBrowserTaskReceiptsToFolder(projectId: string, directo
 }
 
 export async function restoreBrowserTaskReceiptsFromFolder(project: CanvasProject, directory: ProjectDirectoryHandle, store = taskStore(getActiveUserScope())) {
-    const receipts = await readFolderTaskReceipts(directory, project.id);
+    const issues = new Set<string>();
+    const receipts = await readFolderTaskReceipts(directory, project.id, undefined, name => issues.add(name));
     for (const record of [...receipts, ...legacyNodeTaskReceipts(project)]) {
-        if (store.restore) { await store.restore(record); continue; }
-        const current = await store.get(record.task.id);
-        await store.put(current ? reconcileFolderTaskReceipt(current, record) : record);
+        try {
+            if (store.restore) { await store.restore(record); continue; }
+            const current = await store.get(record.task.id);
+            await store.put(current ? reconcileFolderTaskReceipt(current, record) : record);
+        } catch {
+            issues.add(record.task.id + ".json");
+        }
+    }
+    if (issues.size) {
+        const shown = [...issues].slice(0, 4).map(name => name.replace(/[\u0000-\u001f\u202a-\u202e]/gu, "").slice(0, 235)).join("、");
+        throw new Error(`请检查 .qisitv/tasks 内的 ${shown}${issues.size > 4 ? ` 等 ${issues.size} 份记录` : ""}。请先核对原订单，避免重复生成。`);
     }
 }
 

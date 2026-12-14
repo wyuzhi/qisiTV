@@ -432,7 +432,9 @@ export default function TasksPage() {
                 const logs = await listTaskLogs(task.id).catch(() => undefined);
                 if (request === detailRequestRef.current) {
                     if (logs) setTaskLogs(logs);
-                    setRecoveryFeedback({ type: "info", text: taskOutcomeCopyForTask(recoveredTask, outcome).message });
+                    const reason = recoveredTask.id.startsWith("browser-") && (recoveredTask.stage === "download_pending"
+                        || recoveredTask.stage === "query_paused" || recoveredTask.stage === "failed") ? recoveredTask.error : "";
+                    setRecoveryFeedback({ type: "info", text: reason || taskOutcomeCopyForTask(recoveredTask, outcome).message });
                 }
                 return;
             }

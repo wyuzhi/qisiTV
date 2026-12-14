@@ -42,7 +42,7 @@ export function reconcileFolderTaskReceipt(current: BrowserLikeAITaskRecord, inc
         needsChannelSelection: current.needsChannelSelection && incoming.needsChannelSelection,
         task: { ...a, providerRequestId: a.providerRequestId || b.providerRequestId, receiptRecorded: Boolean(a.providerRequestId || b.providerRequestId),
             clientOperationId: a.clientOperationId || b.clientOperationId, clientContext: a.clientContext || b.clientContext,
-            ...(a.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || state.stage === LIKEAI_SECURE_TRANSPORT_PAUSED ? { errorCode: state.errorCode, error: state.error } : {}),
+            ...(stronger ? { officialStatus: state.officialStatus, errorCode: state.errorCode, error: state.error } : {}),
             status: state.status, stage: state.stage, resultState: allBound ? "READY" : state.resultState, outcome: state.outcome, updatedAt: state.updatedAt,
             outputs: outputs.size ? [...outputs.values()].sort((left, right) => left.outputIndex - right.outputIndex) : undefined } };
 }
@@ -72,45 +72,72 @@ export async function writeFolderTaskReceipt(directory: ProjectDirectoryHandle, 
     } catch (error) { await writer.abort().catch(() => {}); throw error; }
 }
 
-export async function readFolderTaskReceipts(directory: ProjectDirectoryHandle, projectId: string, taskId?: string): Promise<BrowserLikeAITaskRecord[]> {
+async function readReceipt(name: string, file: File, projectId: string) {
+    if (!file.size) return null; // Uncommitted first atomic write.
+    if (file.size > 64_000) throw new Error("项目任务回执超过大小限制");
+    const value = JSON.parse(await file.text());
+    const fileId = name.replace(/(?:\.[a-f0-9]{64})?\.json$/, "");
+    if (!value || value.version !== 1 || !safeTaskId.test(value.id) || fileId !== value.id || value.projectId !== projectId
+        || !modes.has(value.mode) || !statuses.has(value.status) || (value.baseUrl !== undefined && !isQisiAPI(value.baseUrl) && !isOfficialLikeAI(value.baseUrl))
+        || (value.providerRequestId !== undefined && (typeof value.providerRequestId !== "string" || !providerId.test(value.providerRequestId)))
+        || typeof value.channelId !== "string" || typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") {
+        throw new Error("项目任务回执与原项目不匹配");
+    }
+    const outputs = Array.isArray(value.outputs) ? value.outputs.map((o: Record<string, unknown>) => {
+        if (!o || !Number.isSafeInteger(o.outputIndex) || Number(o.outputIndex) < 0 || !["image", "video", "audio"].includes(String(o.mediaType))
+            || typeof o.providerArtifactRef !== "string" || !/^(?:video|audio|image):[^/\\\s]{1,500}$/.test(o.providerArtifactRef)
+            || (o.materializedAssetId !== undefined && typeof o.materializedAssetId !== "string")) throw new Error("项目任务输出回执无效");
+        return { outputIndex: Number(o.outputIndex), mediaType: o.mediaType as "image" | "video" | "audio", providerArtifactRef: o.providerArtifactRef, materializedAssetId: o.materializedAssetId as string | undefined };
+    }) : undefined;
+    const snapshot: BrowserLikeAITaskRecord = {
+        channelId: value.channelId, serviceBaseUrl: value.baseUrl, needsChannelSelection: !value.baseUrl, fromFolder: true, mode: value.mode, downloaded: false,
+        task: { id: value.id, type: "canvas_" + value.mode, projectId, provider: "likeai",
+            model: typeof value.model === "string" ? value.model : undefined, prompt: "", attempts: 1, status: value.status, outputs,
+            stage: typeof value.stage === "string" ? value.stage : undefined,
+            resultState: ["READY", "FAILED_RETRYABLE", "PENDING_MATERIALIZATION"].includes(value.resultState) ? value.resultState : undefined,
+            providerRequestId: value.providerRequestId, receiptRecorded: Boolean(value.providerRequestId),
+            officialStatus: value.status === "succeeded" ? "completed" : value.stage === "failed" && value.providerRequestId ? "failed" : undefined,
+            outcome: (!value.baseUrl || value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || value.stage === "query_paused" || value.stage === "download_pending") && value.providerRequestId && value.resultState !== "READY" && value.status !== "failed" ? deliveryPendingTaskOutcome() : undefined,
+            ...(value.stage === "query_paused" ? { errorCode: "provider_query_paused", error: "暂时无法确认任务状态，请取回原结果。" } : {}),
+            ...(value.stage === "download_pending" ? { errorCode: "result_download_failed", error: "服务方已完成，请取回原结果。" } : {}),
+            ...(value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED ? { errorCode: LIKEAI_SECURE_TRANSPORT_PAUSED, error: LIKEAI_SECURE_TRANSPORT_MESSAGE } : {}),
+            clientOperationId: typeof value.clientOperationId === "string" ? value.clientOperationId : undefined,
+            clientContext: typeof value.nodeId === "string" ? { nodeId: value.nodeId } : undefined, createdAt: value.createdAt, updatedAt: value.updatedAt,
+        },
+    };
+    return snapshot;
+}
+
+/** Migration and targeted lookups are strict. Normal startup can still restore unrelated healthy tasks. */
+export async function readFolderTaskReceipts(directory: ProjectDirectoryHandle, projectId: string, taskId?: string,
+    onInvalid?: (name: string) => void): Promise<BrowserLikeAITaskRecord[]> {
     let receipts: ProjectDirectoryHandle;
     try { receipts = await (await directory.getDirectoryHandle(".qisitv")).getDirectoryHandle("tasks"); }
     catch (error) { if ((error as Error).name === "NotFoundError") return []; throw error; }
     const result = new Map<string, BrowserLikeAITaskRecord>();
+    const conflicts = new Set<string>();
     for await (const entry of receipts.values()) {
         if (entry.kind !== "file" || !entry.name.endsWith(".json") || (taskId && !entry.name.startsWith(taskId + "."))) continue;
-        const file = await entry.getFile();
-        if (!file.size) continue; // Uncommitted first atomic write.
-        if (file.size > 64_000) throw new Error("项目任务回执超过大小限制");
-        const value = JSON.parse(await file.text());
-        const fileId = entry.name.replace(/(?:\.[a-f0-9]{64})?\.json$/, "");
-        if (!value || value.version !== 1 || !safeTaskId.test(value.id) || fileId !== value.id || value.projectId !== projectId
-            || !modes.has(value.mode) || !statuses.has(value.status) || (value.baseUrl !== undefined && !isQisiAPI(value.baseUrl) && !isOfficialLikeAI(value.baseUrl))
-            || (value.providerRequestId !== undefined && (typeof value.providerRequestId !== "string" || !providerId.test(value.providerRequestId)))
-            || typeof value.channelId !== "string" || typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") {
-            throw new Error("项目任务回执与原项目不匹配");
+        let snapshot: BrowserLikeAITaskRecord | null;
+        try {
+            snapshot = await readReceipt(entry.name, await entry.getFile(), projectId);
+        } catch (error) {
+            if (!onInvalid) throw error;
+            onInvalid(entry.name);
+            continue;
         }
-        const outputs = Array.isArray(value.outputs) ? value.outputs.map((o: Record<string, unknown>) => {
-            if (!o || !Number.isSafeInteger(o.outputIndex) || Number(o.outputIndex) < 0 || !["image", "video", "audio"].includes(String(o.mediaType))
-                || typeof o.providerArtifactRef !== "string" || !/^(?:video|audio|image):[^/\\\s]{1,500}$/.test(o.providerArtifactRef)
-                || (o.materializedAssetId !== undefined && typeof o.materializedAssetId !== "string")) throw new Error("项目任务输出回执无效");
-            return { outputIndex: Number(o.outputIndex), mediaType: o.mediaType as "image" | "video" | "audio", providerArtifactRef: o.providerArtifactRef, materializedAssetId: o.materializedAssetId as string | undefined };
-        }) : undefined;
-        const snapshot: BrowserLikeAITaskRecord = {
-            channelId: value.channelId, serviceBaseUrl: value.baseUrl, needsChannelSelection: !value.baseUrl, fromFolder: true, mode: value.mode, downloaded: false,
-            task: { id: value.id, type: "canvas_" + value.mode, projectId, provider: "likeai",
-                model: typeof value.model === "string" ? value.model : undefined, prompt: "", attempts: 1, status: value.status, outputs,
-                stage: typeof value.stage === "string" ? value.stage : undefined,
-                resultState: ["READY", "FAILED_RETRYABLE", "PENDING_MATERIALIZATION"].includes(value.resultState) ? value.resultState : undefined,
-                providerRequestId: value.providerRequestId, receiptRecorded: Boolean(value.providerRequestId),
-                outcome: (!value.baseUrl || value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED) && value.providerRequestId && value.resultState !== "READY" && value.status !== "failed" ? deliveryPendingTaskOutcome() : undefined,
-                ...(value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED ? { errorCode: LIKEAI_SECURE_TRANSPORT_PAUSED, error: LIKEAI_SECURE_TRANSPORT_MESSAGE } : {}),
-                clientOperationId: typeof value.clientOperationId === "string" ? value.clientOperationId : undefined,
-                clientContext: typeof value.nodeId === "string" ? { nodeId: value.nodeId } : undefined, createdAt: value.createdAt, updatedAt: value.updatedAt,
-            },
-        };
-        const current = result.get(value.id);
-        result.set(value.id, current ? reconcileFolderTaskReceipt(current, snapshot) : snapshot);
+        if (!snapshot || conflicts.has(snapshot.task.id)) continue;
+        const id = snapshot.task.id;
+        const current = result.get(id);
+        try {
+            result.set(id, current ? reconcileFolderTaskReceipt(current, snapshot) : snapshot);
+        } catch (error) {
+            if (!onInvalid) throw error;
+            // Conflicting provider IDs must never be resolved by iteration order.
+            conflicts.add(id);
+            result.delete(id);
+            onInvalid(entry.name);
+        }
     }
     return [...result.values()];
 }
