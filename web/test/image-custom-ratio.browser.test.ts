@@ -4,6 +4,16 @@ import { existsSync } from "node:fs";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
 import { buildLikeAICreateBody } from "../src/services/browser-likeai-client";
+import { customAspectRatioLimit, parseCustomAspectRatio } from "../src/services/api/image-validation";
+import { defaultImageCapabilityConfig } from "../src/lib/model-capabilities";
+
+test("ratio-only profiles respect explicit ultra-wide sizes and do not apply those sizes to other channels", () => {
+    const profile = defaultImageCapabilityConfig("likeai-image", "vidu_image2");
+    const wide = { ...profile, size: { ...profile.size, values: ["auto", "1:8", "4:1"] } };
+    expect(parseCustomAspectRatio("4:1", customAspectRatioLimit(wide)).ratioLabel).toBe("4:1");
+    expect(parseCustomAspectRatio("1:8", customAspectRatioLimit(wide)).ratioLabel).toBe("1:8");
+    expect(() => parseCustomAspectRatio("4:1", customAspectRatioLimit(profile))).toThrow("3:1");
+});
 
 test("Vidu 自定义比例可点击或回车应用，重开仍保留比例和 2160p，非法输入明确报错", async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/image-custom-ratio-harness.tsx"], target: "browser",
@@ -47,11 +57,13 @@ test("Vidu 自定义比例可点击或回车应用，重开仍保留比例和 21
                 expect(await page.locator(".image-size-output").textContent()).toBe(ratio);
                 expect(buildLikeAICreateBody({ mode: "image", prompt: "test", config: { model: "vidu_image2", size: selected.size, quality: selected.quality } })).toMatchObject({ api_name: "vidu_image2", aspect_ratio: ratio, resolution: "2160p" });
             }
-            for (const invalid of ["0:9", "4:1", "invalid"]) {
+            for (const invalid of ["0:9", "4:1", "1:4", "4000x1000", "invalid"]) {
                 const before = await selection();
                 await input.fill(invalid);
                 await page.getByRole("button", { name: /^应\s*用$/ }).click();
-                expect(await page.getByRole("alert").textContent()).toBeTruthy();
+                const feedback = await page.getByRole("alert").textContent({ timeout: 2000 });
+                expect(feedback).toBeTruthy();
+                if (["4:1", "1:4", "4000x1000"].includes(invalid)) expect(feedback).toContain("3:1");
                 expect(await selection()).toEqual(before);
             }
             await input.fill("4:3");

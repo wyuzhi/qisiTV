@@ -8,6 +8,7 @@ import { ALL_IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetFromPixels, imag
 import { buildImageResolutionOptions, type ImageResolutionOption, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
 
 import {
+    customAspectRatioLimit,
     declaredImagePixelLimits,
     parseCustomAspectRatio,
     resolveCustomRatioForProfile,
@@ -32,6 +33,7 @@ export function ImageSizePicker({
     onChange: (size: string, quality?: string) => void;
 }) {
     const presets = imageSizePresets(profile).filter((preset) => imageTierAvailable(profile, preset.tier));
+    const maxRatio = customAspectRatioLimit(profile);
     const visibleTiers = ALL_IMAGE_RESOLUTIONS.filter((value) => presets.some((preset) => preset.tier === value));
     const [chosenTier, setChosenTier] = useState<ImageResolutionTier>("1k");
     const [customPreset, setCustomPreset] = useState<ImageResolutionOption>();
@@ -102,8 +104,8 @@ export function ImageSizePicker({
     };
     const makeCustom = (next: ImageResolutionTier, ratio: string): ImageResolutionOption => {
         if (profile.size.parameter === "aspect_ratio") {
-            const parsed = parseCustomAspectRatio(ratio, 16);
-            return imagePresetForRatio(next, parsed.ratioLabel, 16);
+            const parsed = parseCustomAspectRatio(ratio, maxRatio);
+            return imagePresetForRatio(next, parsed.ratioLabel, maxRatio);
         }
         const resolved = resolveCustomRatioForProfile(profile, next, ratio);
         return {
@@ -163,7 +165,7 @@ export function ImageSizePicker({
     };
     const previewCustomRatio = (rawRatio: string): string | undefined => {
         try {
-            const parsed = parseCustomAspectRatio(rawRatio, 16);
+            const parsed = parseCustomAspectRatio(rawRatio, maxRatio);
             if (profile.size.parameter === "aspect_ratio") return `将按 ${parsed.ratioLabel} 生成`;
             const resolved = resolveCustomRatioForProfile(profile, tier, rawRatio);
             return `将按 ${tier.toUpperCase()} 生成 ${resolved.width} × ${resolved.height} px`;
@@ -277,7 +279,7 @@ export function ImageSizePicker({
                 <details className="image-size-custom">
                     <summary>自定义比例或尺寸</summary>
                     <div className="image-size-custom-input">
-                        <Input aria-label="自定义比例或尺寸" placeholder="16:9 或 1824x1024" value={custom} onChange={(event) => setCustom(event.target.value)} onPressEnter={applyCustom} />
+                        <Input aria-label="自定义比例或尺寸" placeholder="16:9 或 1824x1024" value={custom} onChange={(event) => { clearFeedback(); setCustom(event.target.value); }} onPressEnter={applyCustom} />
                         <Button onClick={applyCustom}>应用</Button>
                     </div>
                 </details>

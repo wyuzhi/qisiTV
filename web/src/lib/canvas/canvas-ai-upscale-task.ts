@@ -35,7 +35,15 @@ export function canRecoverManagedToolNode(node?: CanvasNodeData): boolean {
     return Boolean(metadata.taskId || metadata.taskClientOperationId);
 }
 
+/** Only the engine request gate can certify that its 429 preceded the
+ * service call. Rate limits at a proxy/provider may follow an order. */
+export function isLocalRequestLimit(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 429 && error.reason === "rate_limited"
+        && error.details?.rejectedAt === "request_rate_limit" && !getTransportFailureKind(error);
+}
+
 export function isDefinitePreAdmissionClientReject(error: unknown): boolean {
+    if (isLocalRequestLimit(error)) return true;
     return error instanceof ApiError
         && error.status !== undefined
         && error.status >= 400

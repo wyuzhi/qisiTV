@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"qisitv/backend/internal/app"
@@ -89,5 +91,60 @@ func TestMediaCapabilitiesHandlersBindCallMetaUserID(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if len(svc.subtitleUsers) != 2 || svc.subtitleUsers[1] != "user-handler-42" {
 		t.Fatalf("subtitle erase estimate capabilities UserIDs = %v, want second user-handler-42 (status=%d body=%s)", svc.subtitleUsers, rec.Code, rec.Body.String())
+	}
+}
+
+type singleUpscaleGate struct{ used map[string]bool }
+
+func (gate *singleUpscaleGate) AllowRequest(_ context.Context, key string, _ int, _ time.Duration) (bool, error) {
+	allowed := !gate.used[key]
+	gate.used[key] = true
+	return allowed, nil
+}
+
+func (*singleUpscaleGate) RequestRetryAfter(context.Context, string, time.Duration) time.Duration {
+	return 9 * time.Second
+}
+
+type countingUpscale struct {
+	stubMediaCapabilitiesService
+	orders int
+}
+
+func (s *countingUpscale) CreateMediaUpscale(context.Context, string, topaz.Request) (*model.Task, error) {
+	s.orders++
+	return &model.Task{ID: "only-order"}, nil
+}
+
+func TestUpscaleRejectsBeforeAdmissionWithoutChargingForEstimates(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &countingUpscale{stubMediaCapabilitiesService: stubMediaCapabilitiesService{userID: "test-user"}}
+	router := gin.New()
+	router.Use(RuntimeDependenciesMiddleware(RuntimeDependencies{
+		RequestCoordinator: &singleUpscaleGate{used: map[string]bool{}},
+	}))
+	registerMediaUpscaleRoutes(router.Group("/api"), svc)
+	request := func(action string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/media-upscale/"+action, strings.NewReader("{}")))
+		return rec
+	}
+	for _, path := range []string{"estimate", "tasks"} {
+		if rec := request(path); rec.Code != http.StatusOK {
+			t.Fatalf("%s status %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := request("tasks")
+	var response struct {
+		Code    int
+		Reason  string
+		Details map[string]string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if svc.orders != 1 || rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "9" ||
+		response.Code != app.CodeRateLimited || response.Reason != "rate_limited" || response.Details["rejectedAt"] != "request_rate_limit" {
+		t.Fatalf("orders=%d status=%d response=%s", svc.orders, rec.Code, rec.Body.String())
 	}
 }

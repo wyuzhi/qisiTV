@@ -111,6 +111,22 @@ export function formatImagePixelArea(pixels: number, precise = false): string {
     return `${pixels} 像素`;
 }
 
+/** Standalone aspect ratios without a pixel contract retain the original
+ * range. A wider declared ratio expands it for that profile only. */
+export function customAspectRatioLimit(profile: ImageCapabilityConfig) {
+    if (profile.size.parameter !== "aspect_ratio") return DECLARED_IMAGE_MAX_RATIO;
+    const ratios = [...profile.size.values, ...(profile.size.presets ?? []).map(p => p.ratio)];
+    let limit = IMAGE_MAX_RATIO;
+    for (const value of ratios) {
+        if (!value.includes(":")) continue;
+        const [width, height] = value.split(":").map(Number);
+        if (width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)) {
+            limit = Math.max(limit, width / height, height / width);
+        }
+    }
+    return Math.min(limit, DECLARED_IMAGE_MAX_RATIO);
+}
+
 export function parseCustomAspectRatio(raw: string, maxRatio = DECLARED_IMAGE_MAX_RATIO): { width: number; height: number; ratioLabel: string } {
     const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*[:：/]\s*(\d+(?:\.\d+)?)$/);
     if (!match) throw new Error("请输入比例，例如 5:7 或 25:35");
