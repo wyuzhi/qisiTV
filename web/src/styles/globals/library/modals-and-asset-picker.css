@@ -158,7 +158,10 @@
 .asset-picker-categories .assets-filter-item:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--foreground); }
 .asset-picker-categories .assets-filter-item.is-active { background: var(--control-selected-bg); color: var(--control-selected-fg); font-weight: 560; }
 .asset-picker-categories .assets-filter-item.is-active:hover { background: var(--control-selected-hover-bg); color: var(--control-selected-fg); }
-.asset-picker-grid-wrap { min-width: 0; overflow-y: auto; padding: 8px 0 16px; }
+.asset-picker-content { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.asset-picker-grid-wrap { min-width: 0; min-height: 0; flex: 1; overflow-y: auto; padding: 8px 0 16px; }
+.asset-picker-pagination { flex-shrink: 0; border-top: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent); padding-top: 6px; }
+.asset-picker-pagination .app-pagination-bar { margin-top: 0; padding-inline: 0; }
 .asset-picker-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-5) var(--space-4); align-content: start; }
 .asset-picker-card { min-width: 0; overflow: hidden; }
 .asset-picker-card-action { display: block; width: 100%; border: 0; background: transparent; padding: 0; color: inherit; cursor: pointer; text-align: left; }
@@ -218,6 +221,7 @@
     .asset-picker-nav-label { display: none; }
     .asset-picker-categories button { width: auto; min-width: 96px; }
     .asset-picker-grid-wrap { padding: 10px 4px; }
+    .asset-picker-pagination .app-pagination-bar { flex-wrap: wrap; padding-inline: 4px; }
     .asset-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
     .asset-picker-footer { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px 12px 12px; }
     .asset-picker-footer.is-compact { min-height: 0; }

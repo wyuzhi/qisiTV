@@ -24,6 +24,7 @@ var (
 	downloadIdleTimeout    = 30 * time.Second
 	downloadLowSpeedWindow = 20 * time.Second
 	downloadMinBytesPerSec = int64(32 << 10)
+	useWindowsFileReplace  = runtime.GOOS == "windows"
 )
 
 type Artifact struct {
@@ -68,7 +69,16 @@ func Download(ctx context.Context, artifact Artifact, target string, report func
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			return publishVerifiedDownload(temporary, target)
+			if err := publishVerifiedDownload(ctx, temporary, target); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errors.Is(err, errRuntimePathLocked) {
+					return err
+				}
+				return fmt.Errorf("发布深度组件失败: %w", err)
+			}
+			return nil
 		} else if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -103,7 +113,13 @@ func Download(ctx context.Context, artifact Artifact, target string, report func
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := publishVerifiedDownload(temporary, target); err != nil {
+			if err := publishVerifiedDownload(ctx, temporary, target); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errors.Is(err, errRuntimePathLocked) {
+					return err
+				}
 				return fmt.Errorf("发布深度组件失败: %w", err)
 			}
 			return nil
@@ -140,6 +156,12 @@ func downloadParts(ctx context.Context, artifact Artifact, target string, report
 				}
 			})
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if errors.Is(err, errRuntimePathLocked) {
+					return err
+				}
 				return fmt.Errorf("下载深度组件分片 %d 失败: %w", index+1, err)
 			}
 		}
@@ -177,7 +199,13 @@ func downloadParts(ctx context.Context, artifact Artifact, target string, report
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := publishVerifiedDownload(assembled, target); err != nil {
+	if err := publishVerifiedDownload(ctx, assembled, target); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errRuntimePathLocked) {
+			return err
+		}
 		return fmt.Errorf("发布完整深度组件失败: %w", err)
 	}
 	for index := range artifact.Parts {
@@ -186,11 +214,28 @@ func downloadParts(ctx context.Context, artifact Artifact, target string, report
 	return nil
 }
 
-func publishVerifiedDownload(source, target string) error {
-	if runtime.GOOS == "windows" && pathExists(target) {
-		return publishWindowsRuntime(source, target)
+func publishVerifiedDownload(ctx context.Context, source, target string) error {
+	if useWindowsFileReplace && pathExists(target) {
+		return publishWindowsFile(ctx, source, target)
 	}
-	return os.Rename(source, target)
+	return renameWithRetry(ctx, source, target)
+}
+
+func publishWindowsFile(ctx context.Context, source, target string) error {
+	phase, err, restoreErr := replaceWindowsPath(ctx, source, target)
+	if err == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil && phase != windowsReplaceRollbackFailed {
+		return ctx.Err()
+	}
+	if phase == windowsReplaceRollbackFailed {
+		if errors.Is(err, errRuntimePathLocked) {
+			return fmt.Errorf("%w；同时原文件自动恢复失败（%s）", err, shortOSErrorReason(restoreErr))
+		}
+		return fmt.Errorf("%w（原文件自动恢复失败：%s）", err, shortOSErrorReason(restoreErr))
+	}
+	return err
 }
 
 func downloadSource(ctx context.Context, source string, temporary string, total int64, report func(Progress)) error {

@@ -209,6 +209,7 @@ async function loadBrowserLocalAssetPage(options: WorkspaceAssetLibraryPageOptio
     const filtered = catalog.filter((asset) => matchesLibraryFilters(asset, options, query, folderIds));
     const start = Math.max(0, options.page - 1) * options.pageSize;
     const scoped = catalog.filter((asset) => isStatusScopedLibraryAsset(asset, options.status, options.personal));
+    const categoryScoped = catalog.filter((asset) => matchesCategoryFacetScope(asset, options, query, folderIds));
     const folderScoped = catalog.filter((asset) => matchesFolderFacetScope(asset, options, query));
     const activeAll = catalog.filter(isActiveLibraryAsset);
     const active = options.personal ? activeAll.filter(isWorkspacePersonalLibraryAsset) : activeAll;
@@ -218,7 +219,7 @@ async function loadBrowserLocalAssetPage(options: WorkspaceAssetLibraryPageOptio
     return {
         assets: filtered.slice(start, start + options.pageSize),
         kindCounts: countMap(scoped, (asset) => asset.kind),
-        categoryCounts: countMap(scoped, (asset) => asset.category || "other"),
+        categoryCounts: countMap(categoryScoped, (asset) => asset.category || "other"),
         folderCounts: countMap(folderScoped, (asset) => asset.folderId || ""),
         favoriteTotal: active.filter((asset) => asset.metadata?.favorite === true).length,
         recentTotal: active.filter(isRecentAsset).length,
@@ -299,7 +300,7 @@ async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: Work
         recentTotal += matchDelta(after, before, (asset) => isActiveRecentAsset(asset, options.personal));
         generatedTotal += matchDelta(after, before, isActiveGeneratedHistoryAsset);
         applyFacetDelta(kindCounts, facetKindKey(before, options.status, options.personal), facetKindKey(after, options.status, options.personal));
-        applyFacetDelta(categoryCounts, facetCategoryKey(before, options.status, options.personal), facetCategoryKey(after, options.status, options.personal));
+        applyFacetDelta(categoryCounts, facetCategoryKey(before, options, query, expandedFolderIds), facetCategoryKey(after, options, query, expandedFolderIds));
         applyFacetDelta(folderCounts, facetFolderKey(before, options, query), facetFolderKey(after, options, query));
         applyFacetDelta(generatedKindCounts, generatedKindKey(before), generatedKindKey(after));
         const beforeLabel = before && isActiveFacetScopedAsset(before, options.personal) ? workspaceAssetProjectLabel(before) : undefined;
@@ -442,16 +443,16 @@ function facetKindKey(asset: Asset | undefined, status?: string, personal?: bool
     return asset && isStatusScopedLibraryAsset(asset, status, personal) ? asset.kind : undefined;
 }
 
-function facetCategoryKey(asset: Asset | undefined, status?: string, personal?: boolean) {
-    return asset && isStatusScopedLibraryAsset(asset, status, personal) ? asset.category || "other" : undefined;
+function matchesCategoryFacetScope(asset: Asset, options: WorkspaceAssetLibraryPageOptions, query: string, expandedFolderIds?: ReadonlySet<string>) {
+    return matchesLibraryFilters(asset, { ...options, category: undefined }, query, expandedFolderIds);
+}
+
+function facetCategoryKey(asset: Asset | undefined, options: WorkspaceAssetLibraryPageOptions, query: string, expandedFolderIds?: ReadonlySet<string>) {
+    return asset && matchesCategoryFacetScope(asset, options, query, expandedFolderIds) ? asset.category || "other" : undefined;
 }
 
 function matchesFolderFacetScope(asset: Asset, options: WorkspaceAssetLibraryPageOptions, query: string) {
-    return matchesLibraryFilters(
-        asset,
-        { page: options.page, pageSize: options.pageSize, status: options.status, personal: options.personal, kind: options.kind, category: options.category, query: options.query },
-        query,
-    );
+    return matchesLibraryFilters(asset, { ...options, folderId: undefined, uncategorized: undefined }, query);
 }
 
 function facetFolderKey(asset: Asset | undefined, options: WorkspaceAssetLibraryPageOptions, query: string) {

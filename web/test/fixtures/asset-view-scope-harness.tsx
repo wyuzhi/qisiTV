@@ -5,6 +5,7 @@ import { App } from "antd";
 import { MemoryRouter } from "react-router";
 
 import { AssetLibraryPickerModal } from "../../src/components/assets/asset-library-picker-modal";
+import { ASSET_CATEGORY_LABELS } from "../../src/lib/asset-category";
 import { setActiveUserScope } from "../../src/lib/user-scope";
 import { http } from "../../src/services/api/request";
 import { useUserStore } from "../../src/stores/use-user-store";
@@ -79,7 +80,7 @@ function Harness({ initialPickerOpen }: { initialPickerOpen: boolean }) {
                 remoteLibrary
                 items={[]}
                 mediaKinds={["image", "video", "audio", "text"]}
-                categoryLabels={{ all: "全部素材", image: "图片" }}
+                categoryLabels={{ all: "全部素材", ...ASSET_CATEGORY_LABELS }}
                 eyebrow="账号世代夹具"
                 title="素材选择"
                 confirmLabel={() => "确认选用"}

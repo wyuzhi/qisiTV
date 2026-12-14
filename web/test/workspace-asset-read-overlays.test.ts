@@ -282,6 +282,55 @@ describe("workspace asset overlay counts and pagination", () => {
         }
     });
 
+    test("category facet draft deltas respect kind and folder filters while keeping sibling categories", async () => {
+        const restore = switchScope("owner-a");
+        desktopBackend();
+        useAssetStore.setState({
+            assets: [
+                { ...sampleAsset("img-moved"), kind: "image", folderId: "folder-1", category: "character" },
+                {
+                    ...sampleAsset("vid-other"),
+                    kind: "video",
+                    folderId: "folder-1",
+                    category: "prop",
+                    data: { url: "/api/resources/vid-other/file", storageKey: "resource:vid-other", width: 64, height: 64, bytes: 16, mimeType: "video/mp4" },
+                },
+            ],
+        });
+        useAssetStore.getState().updateAsset("img-moved", { folderId: "folder-1", category: "character" });
+        useAssetStore.getState().updateAsset("vid-other", { folderId: "folder-1", category: "prop" });
+        const canonicalImg = sampleClientAsset("img-moved", "主角图", { kind: "image", folderId: "folder-1", category: "material" });
+        const canonicalVid = sampleClientAsset("vid-other", "视频片段", {
+            kind: "video",
+            folderId: "folder-1",
+            category: "material",
+            data: { url: "/api/resources/vid-other/file", storageKey: "resource:vid-other", width: 64, height: 64, bytes: 16, mimeType: "video/mp4" },
+        });
+        try {
+            const page = await withAdapter(libraryAdapter({
+                onPage: () => pageResponse([], {
+                    total: 5,
+                    kindCounts: { image: 5, video: 2 },
+                    categoryCounts: { material: 5 },
+                    folderCounts: { "folder-1": 5 },
+                }),
+                canonical: { "img-moved": canonicalImg, "vid-other": canonicalVid },
+            }), async () => loadWorkspaceAssetLibraryPage({
+                page: 1,
+                pageSize: 40,
+                status: "active",
+                kind: "image",
+                folderId: "folder-1",
+                category: "character",
+            }));
+            expect(page.categoryCounts.material).toBe(4);
+            expect(page.categoryCounts.character).toBe(1);
+            expect(page.categoryCounts.prop).toBeUndefined();
+        } finally {
+            restore();
+        }
+    });
+
     test("page 1 extras do not create a phantom traversal page", async () => {
         const restore = switchScope("owner-a");
         desktopBackend();
