@@ -6,6 +6,11 @@ import type { CanvasMediaPerformanceMode } from "@/types/canvas";
 import type { ThemePreference } from "@/stores/use-theme-store";
 
 export type VideoDefaultAudioPreference = "model" | "on" | "off";
+export type CloseWindowBehavior = "tray" | "quit";
+
+export function normalizeCloseWindowBehavior(raw: unknown): CloseWindowBehavior {
+    return raw === "quit" ? "quit" : "tray";
+}
 
 export const DEFAULT_TASK_WORKER_CONCURRENCY = 24;
 export const MIN_TASK_WORKER_CONCURRENCY = 1;
@@ -59,6 +64,7 @@ export type WorkspacePreferences = {
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
     autoDownloadUpdates?: boolean;
+    closeWindowBehavior?: CloseWindowBehavior;
     canvasMinimap: boolean;
     canvasSnapToGrid: boolean;
     canvasShowConnections: boolean;
@@ -118,6 +124,7 @@ export type WorkspaceSettingsPatch = {
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;
     autoDownloadUpdates?: boolean;
+    closeWindowBehavior?: CloseWindowBehavior;
     canvasMinimap?: boolean;
     canvasSnapToGrid?: boolean;
     canvasShowConnections?: boolean;

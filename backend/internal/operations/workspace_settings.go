@@ -23,7 +23,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.get",
 		Category:        "workspace",
-		Summary:         "读取当前工作区全部可用设置（自动下载与目录、自动下载客户端更新、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+		Summary:         "读取当前工作区全部可用设置（自动下载与目录、自动下载客户端更新、关闭主窗口行为、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
 		ReadOnly:        true,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -39,7 +39,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.update",
 		Category:        "workspace",
-		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、桌面端后台自动下载更新、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、桌面端后台自动下载更新、设置关闭主窗口行为（最小化到后台/托盘或直接退出）、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
 		ReadOnly:        false,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -58,6 +58,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 				"autoDownloadEnabled": {"type": "boolean", "description": "生成完成后自动按项目保存图片、视频和音频到本地"},
 				"autoDownloadDirectory": {"type": "string", "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认"},
 				"autoDownloadUpdates": {"type": "boolean", "description": "桌面端发现新版本时在后台静默下载更新包并在就绪后提示重启更新（默认 true）"},
+				"closeWindowBehavior": {"type": "string", "enum": ["tray", "quit"], "description": "桌面端点击主窗口关闭按钮时的行为：tray 最小化到托盘/保留后台运行（默认）、quit 直接退出应用"},
 				"canvasMinimap": {"type": "boolean", "description": "画布小地图开关"},
 				"canvasSnapToGrid": {"type": "boolean", "description": "画布网格吸附开关"},
 				"canvasShowConnections": {"type": "boolean", "description": "画布连线显示开关"},
@@ -98,7 +99,7 @@ func opWorkspaceSettingsGet(ctx *Context, _ json.RawMessage) (any, error) {
 	return map[string]any{
 		"settings": snap,
 		"notes": []string{
-			"普通偏好（自动下载开关、自动下载客户端更新、视频默认声音、外观、提示音开关/样式/音量、同时生成任务数、云同步并发数、画布设置、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
+			"普通偏好（自动下载开关、自动下载客户端更新、关闭主窗口行为、视频默认声音、外观、提示音开关/样式/音量、同时生成任务数、云同步并发数、画布设置、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
 			"修改自定义自动下载目录（非空路径）、切换网络代理模式或设置非空本地 Whisper 字幕服务地址时，内置助手会自动弹出确认卡经用户确认后生效；已授权读写权限的外部客户端（如 Codex / Claude Code）也可直接调用并由后端校验安全性。",
 			"工作区数据目录迁移与深度捕捉组件安装涉及系统弹窗和大文件迁移，可在画布上通过 canvas.ui.control(action=\"open_settings\", settingsSection=\"storage\") 带用户打开存储设置页。",
 		},
@@ -176,6 +177,9 @@ func buildWorkspaceSettingsApprovalDigest(canvasID string, rawParams json.RawMes
 	}
 	if req.AutoDownloadUpdates != nil {
 		norm["autoDownloadUpdates"] = *req.AutoDownloadUpdates
+	}
+	if req.CloseWindowBehavior != nil {
+		norm["closeWindowBehavior"] = strings.ToLower(strings.TrimSpace(*req.CloseWindowBehavior))
 	}
 	if req.NetworkProxyMode != nil {
 		mode := strings.ToLower(strings.TrimSpace(*req.NetworkProxyMode))

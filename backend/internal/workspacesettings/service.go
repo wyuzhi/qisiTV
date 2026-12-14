@@ -21,6 +21,8 @@ const (
 	DefaultCloudSyncConcurrency      = 6
 	MinCloudSyncConcurrency          = 1
 	MaxCloudSyncConcurrency          = 12
+	CloseWindowBehaviorTray          = "tray"
+	CloseWindowBehaviorQuit          = "quit"
 	maxAutoDownloadedKeyCache        = 1000
 	subscriberChannelBufferCap       = 16
 )
@@ -38,6 +40,7 @@ type Preferences struct {
 	AutoDownloadEnabled       bool   `json:"autoDownloadEnabled"`
 	AutoDownloadCustomDir     string `json:"autoDownloadCustomDir,omitempty"`
 	AutoDownloadUpdates       bool   `json:"autoDownloadUpdates"`
+	CloseWindowBehavior       string `json:"closeWindowBehavior"`
 	CanvasMinimap             bool   `json:"canvasMinimap"`
 	CanvasSnapToGrid          bool   `json:"canvasSnapToGrid"`
 	CanvasShowConnections     bool   `json:"canvasShowConnections"`
@@ -81,6 +84,16 @@ func NormalizeCloudSyncConcurrency(raw int) (int, bool) {
 	return raw, true
 }
 
+// NormalizeCloseWindowBehavior validates what happens when the user closes the desktop main window.
+func NormalizeCloseWindowBehavior(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case CloseWindowBehaviorTray, CloseWindowBehaviorQuit:
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	default:
+		return "", false
+	}
+}
+
 // DefaultPreferences returns the canonical default settings for a fresh workspace.
 func DefaultPreferences() Preferences {
 	return Preferences{
@@ -94,6 +107,7 @@ func DefaultPreferences() Preferences {
 		AutoDownloadEnabled:       false,
 		AutoDownloadCustomDir:     "",
 		AutoDownloadUpdates:       true,
+		CloseWindowBehavior:       CloseWindowBehaviorTray,
 		CanvasMinimap:             false,
 		CanvasSnapToGrid:          false,
 		CanvasShowConnections:     true,
@@ -115,6 +129,7 @@ type Patch struct {
 	AutoDownloadEnabled       *bool   `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadCustomDir     *string `json:"autoDownloadCustomDir,omitempty"`
 	AutoDownloadUpdates       *bool   `json:"autoDownloadUpdates,omitempty"`
+	CloseWindowBehavior       *string `json:"closeWindowBehavior,omitempty"`
 	CanvasMinimap             *bool   `json:"canvasMinimap,omitempty"`
 	CanvasSnapToGrid          *bool   `json:"canvasSnapToGrid,omitempty"`
 	CanvasShowConnections     *bool   `json:"canvasShowConnections,omitempty"`
@@ -430,6 +445,22 @@ func (s *Service) CloudSyncConcurrency() int {
 	return DefaultCloudSyncConcurrency
 }
 
+// CloseWindowBehavior returns the persisted desktop close-button preference ("tray" or "quit").
+func (s *Service) CloseWindowBehavior() string {
+	if s == nil {
+		return CloseWindowBehaviorTray
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return CloseWindowBehaviorTray
+	}
+	if val, ok := NormalizeCloseWindowBehavior(s.prefs.CloseWindowBehavior); ok {
+		return val
+	}
+	return CloseWindowBehaviorTray
+}
+
 // EnsureAutoDownloadRoot returns the validated root folder for auto-downloads.
 func (s *Service) EnsureAutoDownloadRoot() (string, error) {
 	if s == nil {
@@ -575,6 +606,9 @@ func normalizePreferences(in Preferences) Preferences {
 	out.AutoDownloadEnabled = in.AutoDownloadEnabled
 	out.AutoDownloadCustomDir = strings.TrimSpace(in.AutoDownloadCustomDir)
 	out.AutoDownloadUpdates = in.AutoDownloadUpdates
+	if behavior, ok := NormalizeCloseWindowBehavior(in.CloseWindowBehavior); ok {
+		out.CloseWindowBehavior = behavior
+	}
 	out.CanvasMinimap = in.CanvasMinimap
 	out.CanvasSnapToGrid = in.CanvasSnapToGrid
 	out.CanvasShowConnections = in.CanvasShowConnections
@@ -657,6 +691,13 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 	}
 	if patch.AutoDownloadUpdates != nil {
 		next.AutoDownloadUpdates = *patch.AutoDownloadUpdates
+	}
+	if patch.CloseWindowBehavior != nil {
+		val, ok := NormalizeCloseWindowBehavior(*patch.CloseWindowBehavior)
+		if !ok {
+			return current, validationErr("关闭窗口行为只支持 tray（最小化到后台/托盘）或 quit（直接退出）")
+		}
+		next.CloseWindowBehavior = val
 	}
 	if patch.CanvasMinimap != nil {
 		next.CanvasMinimap = *patch.CanvasMinimap

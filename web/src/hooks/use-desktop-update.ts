@@ -32,9 +32,18 @@ export function useDesktopUpdateBootstrap(controller: DesktopUpdateController = 
             lastCheckedAt = Date.now();
             void controller.check();
         });
+        const offTrayCheck = window.runtime?.EventsOn?.("desktop:tray-check-update", () => {
+            lastCheckedAt = Date.now();
+            void controller.check();
+        });
+        const offTrayInstall = window.runtime?.EventsOn?.("desktop:tray-install-update", () => {
+            void controller.install();
+        });
         return () => {
             window.clearInterval(id);
             unsubscribeResume();
+            offTrayCheck?.();
+            offTrayInstall?.();
         };
     }, [controller]);
 

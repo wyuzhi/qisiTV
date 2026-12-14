@@ -33,6 +33,7 @@ func (a *DesktopApp) updater() *desktopupdate.Engine {
 			if ctx == nil {
 				return errors.New("应用尚未就绪，无法安装更新")
 			}
+			a.markExplicitQuit()
 			go func() {
 				time.Sleep(500 * time.Millisecond)
 				wailsruntime.Quit(ctx)

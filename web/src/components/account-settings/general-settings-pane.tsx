@@ -27,7 +27,9 @@ import {
     clampTaskWorkerConcurrency,
     MAX_TASK_WORKER_CONCURRENCY,
     MIN_TASK_WORKER_CONCURRENCY,
+    normalizeCloseWindowBehavior,
     normalizeTaskWorkerConcurrency,
+    type CloseWindowBehavior,
     type VideoDefaultAudioPreference,
 } from "@/services/api/workspace-settings";
 import { useThemeStore, type ThemePreference } from "@/stores/use-theme-store";
@@ -49,6 +51,16 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const [taskWorkerConcurrencyDraft, setTaskWorkerConcurrencyDraft] = useState<number | null>(savedTaskWorkerConcurrency);
     const savedWhisperUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
     const autoDownloadUpdates = useWorkspaceSettingsStore((state) => state.preferences.autoDownloadUpdates !== false);
+    const closeWindowBehavior = useWorkspaceSettingsStore((state) =>
+        normalizeCloseWindowBehavior(state.preferences.closeWindowBehavior),
+    );
+    const platformKind = (() => {
+        if (typeof navigator === "undefined") return "other";
+        const ua = `${navigator.platform || ""} ${navigator.userAgent || ""}`;
+        if (/mac/i.test(ua)) return "mac";
+        if (/win/i.test(ua)) return "windows";
+        return "linux";
+    })();
     const [whisperUrlDraft, setWhisperUrlDraft] = useState(savedWhisperUrl);
     const [whisperSaving, setWhisperSaving] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(savedWhisperUrl));
@@ -446,6 +458,35 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                 )}
             </div>
             <AccountWebSearchRow enabled={active} />
+            <div className="account-setting-row">
+                <div>
+                    <h3>关闭主窗口时</h3>
+                    <p>
+                        {platformKind === "mac"
+                            ? "仅桌面端生效：默认隐藏到后台继续运行任务，点程序坞图标可重新打开；⌘Q 始终退出"
+                            : platformKind === "windows"
+                                ? "仅桌面端生效：默认最小化到系统托盘继续运行任务，点托盘图标可重新打开或退出"
+                                : "仅桌面端生效：默认最小化窗口在后台继续运行任务，也可改为直接退出"}
+                    </p>
+                </div>
+                <Segmented
+                    className="account-appearance-control"
+                    aria-label="关闭主窗口时"
+                    value={closeWindowBehavior}
+                    options={[
+                        {
+                            label: platformKind === "mac" ? "保留后台运行" : platformKind === "windows" ? "最小化到托盘" : "最小化窗口",
+                            value: "tray",
+                        },
+                        { label: "直接退出", value: "quit" },
+                    ]}
+                    onChange={(value) => {
+                        void updateWorkspaceSettings({ closeWindowBehavior: value as CloseWindowBehavior }).then((saved) => {
+                            if (!saved) message.error("关闭窗口行为保存失败，请重试");
+                        });
+                    }}
+                />
+            </div>
             <div className="account-setting-row">
                 <div>
                     <h3>自动下载更新</h3>

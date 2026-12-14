@@ -20,9 +20,11 @@ import {
     DEFAULT_CLOUD_SYNC_CONCURRENCY,
     DEFAULT_TASK_WORKER_CONCURRENCY,
     getWorkspaceSettings,
+    normalizeCloseWindowBehavior,
     normalizeCloudSyncConcurrency,
     normalizeTaskWorkerConcurrency,
     patchWorkspaceSettings,
+    type CloseWindowBehavior,
     type VideoDefaultAudioPreference,
     type WorkspaceAutoDownloadView,
     type WorkspacePreferences,
@@ -37,6 +39,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 const AGENT_FOLLOW_STORAGE_KEY = "beeftv_canvas_agent_follow";
 const VIDEO_DEFAULT_AUDIO_STORAGE_KEY = "beeftv.videoDefaultAudio";
 const AUTO_DOWNLOAD_UPDATES_STORAGE_KEY = "beeftv.autoDownloadUpdates";
+const CLOSE_WINDOW_BEHAVIOR_STORAGE_KEY = "beeftv.closeWindowBehavior";
 
 function readLocalAutoDownloadUpdates(): boolean {
     return scopedLocalStorage.getItem(AUTO_DOWNLOAD_UPDATES_STORAGE_KEY) !== "0";
@@ -44,6 +47,14 @@ function readLocalAutoDownloadUpdates(): boolean {
 
 function writeLocalAutoDownloadUpdates(value: boolean): void {
     scopedLocalStorage.setItem(AUTO_DOWNLOAD_UPDATES_STORAGE_KEY, value ? "1" : "0");
+}
+
+function readLocalCloseWindowBehavior(): CloseWindowBehavior {
+    return normalizeCloseWindowBehavior(scopedLocalStorage.getItem(CLOSE_WINDOW_BEHAVIOR_STORAGE_KEY));
+}
+
+function writeLocalCloseWindowBehavior(value: CloseWindowBehavior): void {
+    scopedLocalStorage.setItem(CLOSE_WINDOW_BEHAVIOR_STORAGE_KEY, value);
 }
 
 function readLocalVideoDefaultAudio(): VideoDefaultAudioPreference {
@@ -68,6 +79,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         autoDownloadEnabled: getAutoDownloadGeneratedMedia(),
         autoDownloadCustomDir: "",
         autoDownloadUpdates: readLocalAutoDownloadUpdates(),
+        closeWindowBehavior: readLocalCloseWindowBehavior(),
         canvasMinimap: scopedLocalStorage.getItem("canvas:minimap") === "1",
         canvasSnapToGrid: scopedLocalStorage.getItem("canvas:snap-to-grid") === "1",
         canvasShowConnections: scopedLocalStorage.getItem("canvas:show-connections") !== "0",
@@ -102,6 +114,10 @@ function applyPreferencesToLocalCaches(prefs: WorkspacePreferences): void {
     const nextAutoDownloadUpdates = prefs.autoDownloadUpdates !== false;
     if (readLocalAutoDownloadUpdates() !== nextAutoDownloadUpdates) {
         writeLocalAutoDownloadUpdates(nextAutoDownloadUpdates);
+    }
+    const nextCloseBehavior = normalizeCloseWindowBehavior(prefs.closeWindowBehavior);
+    if (readLocalCloseWindowBehavior() !== nextCloseBehavior) {
+        writeLocalCloseWindowBehavior(nextCloseBehavior);
     }
     scopedLocalStorage.setItem("canvas:minimap", prefs.canvasMinimap ? "1" : "0");
     scopedLocalStorage.setItem("canvas:snap-to-grid", prefs.canvasSnapToGrid ? "1" : "0");
@@ -216,6 +232,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
         const normalizedPrefs: WorkspacePreferences = {
             ...snapshot.preferences,
             autoDownloadUpdates: snapshot.preferences.autoDownloadUpdates !== false,
+            closeWindowBehavior: normalizeCloseWindowBehavior(snapshot.preferences.closeWindowBehavior),
             taskCompletionSoundPreset: normalizeTaskCompletionSoundPreset(snapshot.preferences.taskCompletionSoundPreset),
             taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(snapshot.preferences.taskCompletionSoundVolume),
             taskWorkerConcurrency: normalizeTaskWorkerConcurrency(snapshot.preferences.taskWorkerConcurrency),
@@ -285,6 +302,9 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.autoDownloadEnabled !== undefined ? { autoDownloadEnabled: patch.autoDownloadEnabled } : {}),
             ...(patch.autoDownloadDirectory !== undefined ? { autoDownloadCustomDir: patch.autoDownloadDirectory } : {}),
             ...(patch.autoDownloadUpdates !== undefined ? { autoDownloadUpdates: patch.autoDownloadUpdates } : {}),
+            ...(patch.closeWindowBehavior !== undefined
+                ? { closeWindowBehavior: normalizeCloseWindowBehavior(patch.closeWindowBehavior) }
+                : {}),
             ...(patch.canvasMinimap !== undefined ? { canvasMinimap: patch.canvasMinimap } : {}),
             ...(patch.canvasSnapToGrid !== undefined ? { canvasSnapToGrid: patch.canvasSnapToGrid } : {}),
             ...(patch.canvasShowConnections !== undefined ? { canvasShowConnections: patch.canvasShowConnections } : {}),

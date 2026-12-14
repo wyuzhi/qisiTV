@@ -47,6 +47,8 @@ type DesktopApp struct {
 	migrationProgress       desktopstorage.Progress
 	referenceUploadProgress model.TaskReferenceProgress
 	closing                 bool
+	explicitQuit            bool
+	firstHideNotified       bool
 	storageRoot             string
 	dataDir                 string
 	tempDir                 string
@@ -73,6 +75,9 @@ type DesktopApp struct {
 	emitReloadEvent         func(ctx context.Context, payload map[string]any)
 	subscribeReloadAck      func(ctx context.Context, onAck func()) func()
 	nativeReloadFn             func(ctx context.Context)
+	hideWindowFn               func(ctx context.Context, firstTime bool)
+	quitWindowFn               func(ctx context.Context)
+	closeBehaviorFn            func() string
 	gracefulReloadWait         time.Duration
 	crashExportBootstrapWait   time.Duration
 	crashExportPostSettleDelay time.Duration
@@ -405,6 +410,7 @@ func (a *DesktopApp) startup(ctx context.Context) {
 	a.mu.Lock()
 	a.wailsCtx = ctx
 	a.mu.Unlock()
+	installPlatformCloseIntegration(a)
 	if err := prepareDesktopApp(a); err != nil {
 		log.Printf("启动本地后端失败: %v", err)
 		if ctx != nil && ctx.Value("logger") != nil {
@@ -414,11 +420,14 @@ func (a *DesktopApp) startup(ctx context.Context) {
 }
 
 func (a *DesktopApp) revealWindow() {
+	revealPlatformMainWindow()
 	ctx, err := a.dialogContext()
 	if err != nil || ctx.Value("frontend") == nil {
 		return
 	}
-	wailsruntime.WindowUnminimise(ctx)
+	if wailsruntime.WindowIsMinimised(ctx) {
+		wailsruntime.WindowUnminimise(ctx)
+	}
 	wailsruntime.WindowShow(ctx)
 }
 
@@ -447,6 +456,7 @@ func (a *DesktopApp) setMainWindowTheme(theme string) {
 }
 
 func (a *DesktopApp) shutdown(_ context.Context) {
+	teardownPlatformCloseIntegration(a)
 	closeDesktopCheckoutWindow()
 	a.closeWorkspaceWindows()
 	a.mu.Lock()

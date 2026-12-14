@@ -79,6 +79,7 @@ let workspacePreferences = {
     autoDownloadEnabled: false,
     autoDownloadCustomDir: "",
     autoDownloadUpdates: true,
+    closeWindowBehavior: "tray" as "tray" | "quit",
     canvasMinimap: false,
     canvasSnapToGrid: false,
     canvasShowConnections: true,
@@ -131,6 +132,8 @@ beforeEach(() => {
         videoDefaultAudio: "model",
         autoDownloadEnabled: false,
         autoDownloadCustomDir: "",
+        autoDownloadUpdates: true,
+        closeWindowBehavior: "tray",
         canvasMinimap: false,
         canvasSnapToGrid: false,
         canvasShowConnections: true,
@@ -397,6 +400,9 @@ beforeAll(async () => {
                     }
                     if (typeof body.autoDownloadUpdates === "boolean") {
                         workspacePreferences.autoDownloadUpdates = body.autoDownloadUpdates;
+                    }
+                    if (body.closeWindowBehavior === "tray" || body.closeWindowBehavior === "quit") {
+                        workspacePreferences.closeWindowBehavior = body.closeWindowBehavior;
                     }
                     workspaceSettingsRevision += 1;
                 }
@@ -1652,6 +1658,13 @@ test("connected account balance pane supports direct switch-account, logout, and
         await autoUpdateSwitch.click();
         expect((await autoUpdateOffPatch).ok()).toBe(true);
         expect(workspacePreferences.autoDownloadUpdates).toBe(false);
+
+        const closeBehaviorGroup = modal.getByRole("radiogroup", { name: "关闭主窗口时" });
+        await closeBehaviorGroup.waitFor();
+        const quitPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.closeWindowBehavior === "quit");
+        await closeBehaviorGroup.getByText("直接退出", { exact: true }).click();
+        expect((await quitPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.closeWindowBehavior).toBe("quit");
     } finally {
         await page.close();
     }

@@ -239,6 +239,7 @@ func (a *DesktopApp) emitOpenSettings() {
 	if a == nil {
 		return
 	}
+	a.revealWindow()
 	a.mu.Lock()
 	ctx := a.wailsCtx
 	a.mu.Unlock()

@@ -78,6 +78,7 @@ type FullUpdate struct {
 	AutoDownloadEnabled       *bool               `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadDirectory     *string             `json:"autoDownloadDirectory,omitempty"`
 	AutoDownloadUpdates       *bool               `json:"autoDownloadUpdates,omitempty"`
+	CloseWindowBehavior       *string             `json:"closeWindowBehavior,omitempty"`
 	CanvasMinimap             *bool               `json:"canvasMinimap,omitempty"`
 	CanvasSnapToGrid          *bool               `json:"canvasSnapToGrid,omitempty"`
 	CanvasShowConnections     *bool               `json:"canvasShowConnections,omitempty"`
@@ -102,6 +103,7 @@ func (u FullUpdate) HasPreferencePatch() bool {
 		u.AutoDownloadEnabled != nil ||
 		u.AutoDownloadDirectory != nil ||
 		u.AutoDownloadUpdates != nil ||
+		u.CloseWindowBehavior != nil ||
 		u.CanvasMinimap != nil ||
 		u.CanvasSnapToGrid != nil ||
 		u.CanvasShowConnections != nil ||
@@ -124,6 +126,7 @@ func (u FullUpdate) PreferencePatch() Patch {
 		AutoDownloadEnabled:       u.AutoDownloadEnabled,
 		AutoDownloadCustomDir:     u.AutoDownloadDirectory,
 		AutoDownloadUpdates:       u.AutoDownloadUpdates,
+		CloseWindowBehavior:       u.CloseWindowBehavior,
 		CanvasMinimap:             u.CanvasMinimap,
 		CanvasSnapToGrid:          u.CanvasSnapToGrid,
 		CanvasShowConnections:     u.CanvasShowConnections,

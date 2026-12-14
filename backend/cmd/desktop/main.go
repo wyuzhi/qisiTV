@@ -154,8 +154,9 @@ func desktopAppOptions(app *DesktopApp) *options.App {
 			Assets:  assets,
 			Handler: desktopAssetHandler{app: app},
 		},
-		Menu:      desktopApplicationMenu(app),
-		OnStartup: app.startup,
+		Menu:          desktopApplicationMenu(app),
+		OnStartup:     app.startup,
+		OnBeforeClose: app.beforeClose,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: skillInstanceID(app.dataDir),
 			OnSecondInstanceLaunch: func(data options.SecondInstanceData) {

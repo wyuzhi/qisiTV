@@ -374,3 +374,26 @@ func TestServiceAutoDownloadUpdatesDefaultAndPersistence(t *testing.T) {
 		t.Fatal("expected reloaded AutoDownloadUpdates to remain false")
 	}
 }
+
+func TestServiceCloseWindowBehaviorDefaultValidationAndPersistence(t *testing.T) {
+	dataDir := t.TempDir()
+	svc := NewService(dataDir)
+	if got := svc.CloseWindowBehavior(); got != CloseWindowBehaviorTray {
+		t.Fatalf("default CloseWindowBehavior = %q, want %q", got, CloseWindowBehaviorTray)
+	}
+	bad := "minimize_invalid"
+	if _, err := svc.Update(Patch{CloseWindowBehavior: &bad}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("expected ErrValidation for invalid closeWindowBehavior, got %v", err)
+	}
+	quit := "QUIT"
+	snap, err := svc.Update(Patch{CloseWindowBehavior: &quit})
+	if err != nil {
+		t.Fatalf("Update(CloseWindowBehavior=quit) err = %v", err)
+	}
+	if snap.Preferences.CloseWindowBehavior != CloseWindowBehaviorQuit || svc.CloseWindowBehavior() != CloseWindowBehaviorQuit {
+		t.Fatalf("persisted CloseWindowBehavior = %q / %q, want %q", snap.Preferences.CloseWindowBehavior, svc.CloseWindowBehavior(), CloseWindowBehaviorQuit)
+	}
+	if got := NewService(dataDir).CloseWindowBehavior(); got != CloseWindowBehaviorQuit {
+		t.Fatalf("reloaded CloseWindowBehavior = %q, want %q", got, CloseWindowBehaviorQuit)
+	}
+}

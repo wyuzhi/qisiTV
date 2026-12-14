@@ -87,6 +87,7 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 同时生成任务数：`taskWorkerConcurrency`（`1–100`，默认 `24`，修改后立即生效，无需重启；手动入口：统一设置中心 →「通用设置」→「同时生成任务数」）
   - 云同步并发数：`cloudSyncConcurrency`（`1–12`，默认 `6`，控制上传/下载素材的同时传输文件数，千兆宽带可调 `8–12`，弱网建议 `2–4`，修改后立即生效；手动入口：统一设置中心 →「通用设置」→「云同步并发数」）
   - 自动下载客户端更新：`autoDownloadUpdates`（`true` / `false`，默认 `true`；桌面端发现新版本时在后台静默下载，下载校验完成后弹出轻浮窗与侧栏重启胶囊提示用户重启更新，并自动跳至最新版本；手动入口：统一设置中心 →「通用设置」→「自动下载更新 / 版本与更新日志」，随时也可从左下角 `?` 帮助菜单或 `⌘K` 打开更新日志）
+  - 关闭主窗口行为：`closeWindowBehavior`（`tray` 默认最小化到托盘/保留后台运行，不中断后台生成与云同步；`quit` 点击主窗口关闭按钮直接退出应用；本机独立保存、不跨设备云同步；手动入口：统一设置中心 →「通用设置」→「关闭主窗口时」）
   - 画布交互：`canvasMinimap`（小地图）、`canvasSnapToGrid`（网格吸附）、`canvasShowConnections`（显示连线）、`canvasWheelBehavior`（`auto` / `zoom` / `pan`）、`canvasAgentFollow`（镜头自动跟随）、`canvasMediaPerformance`（`auto` / `quality` / `performance`）
   - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`；手动入口：统一设置中心 →「存储与缓存」→「高级选项」）
   - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`；手动入口：统一设置中心 →「模型与渠道」）

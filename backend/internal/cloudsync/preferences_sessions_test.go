@@ -106,6 +106,7 @@ func TestPreferencesSyncAllowlistNeverLeaksSecretsOrLocalPaths(t *testing.T) {
 		CanvasAgentFollow:         boolPtr(false),
 		AutoDownloadEnabled:       boolPtr(true),
 		AutoDownloadCustomDir:     strPtr(dlDirA),
+		CloseWindowBehavior:       strPtr(workspacesettings.CloseWindowBehaviorQuit),
 		LocalWhisperBaseURL:       strPtr("http://127.0.0.1:9876/whisper"),
 		TaskWorkerConcurrency:     intPtr(77),
 		CloudSyncConcurrency:      intPtr(11),
@@ -143,6 +144,7 @@ func TestPreferencesSyncAllowlistNeverLeaksSecretsOrLocalPaths(t *testing.T) {
 		"autoDownloadEnabled",
 		"autoDownloadCustomDir",
 		"autoDownloadUpdates",
+		"closeWindowBehavior",
 		"localWhisperBaseUrl",
 		"taskWorkerConcurrency",
 		"cloudSyncConcurrency",
@@ -165,6 +167,7 @@ func TestPreferencesSyncAllowlistNeverLeaksSecretsOrLocalPaths(t *testing.T) {
 		Theme:                 strPtr("dark"),
 		AutoDownloadEnabled:   boolPtr(false),
 		AutoDownloadCustomDir: strPtr(dlDirB),
+		CloseWindowBehavior:   strPtr(workspacesettings.CloseWindowBehaviorTray),
 		LocalWhisperBaseURL:   strPtr("http://127.0.0.1:18888/local"),
 		TaskWorkerConcurrency: intPtr(12),
 		CloudSyncConcurrency:  intPtr(3),
@@ -199,7 +202,8 @@ func TestPreferencesSyncAllowlistNeverLeaksSecretsOrLocalPaths(t *testing.T) {
 	}
 	// Device-local fields stayed 100% intact on Device B:
 	if snapB.Preferences.AutoDownloadCustomDir != dlDirB || snapB.Preferences.LocalWhisperBaseURL != "http://127.0.0.1:18888/local" ||
-		snapB.Preferences.TaskWorkerConcurrency != 12 || snapB.Preferences.CloudSyncConcurrency != 3 {
+		snapB.Preferences.TaskWorkerConcurrency != 12 || snapB.Preferences.CloudSyncConcurrency != 3 ||
+		snapB.Preferences.CloseWindowBehavior != workspacesettings.CloseWindowBehaviorTray {
 		t.Fatalf("Device B local settings were unexpectedly overwritten: %+v", snapB.Preferences)
 	}
 
