@@ -9,11 +9,13 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/generation"
 )
 
 func TestVideoPollRecoversFromTransientHTTPError(t *testing.T) {
 	attempts := 0
-	result, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	result, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		switch attempts {
 		case 1:
@@ -42,7 +44,7 @@ func TestVideoPollWaitsBeforeFirstQueryAndUsesRetryAfter(t *testing.T) {
 		return nil
 	}
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", policy, func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", policy, func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		if attempts == 1 {
 			return videoPollOutcome{}, providerHTTPError{StatusCode: http.StatusTooManyRequests, RetryAfter: 20 * time.Millisecond}
@@ -59,7 +61,7 @@ func TestVideoPollWaitsBeforeFirstQueryAndUsesRetryAfter(t *testing.T) {
 
 func TestVideoPollStopsImmediatelyOnAuthenticationError(t *testing.T) {
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		return videoPollOutcome{}, providerHTTPError{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"}
 	})
@@ -74,7 +76,7 @@ func TestVideoPollStopsImmediatelyOnAuthenticationError(t *testing.T) {
 
 func TestVideoPollStopsAfterThreeConsecutiveNotFoundResponses(t *testing.T) {
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		return videoPollOutcome{}, providerHTTPError{StatusCode: http.StatusNotFound, Status: "404 Not Found"}
 	})
@@ -89,7 +91,7 @@ func TestVideoPollStopsAfterThreeConsecutiveNotFoundResponses(t *testing.T) {
 
 func TestVideoPollSuccessfulPendingResponseResetsNotFoundCounter(t *testing.T) {
 	attempts := 0
-	result, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	result, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		switch attempts {
 		case 1, 3:
@@ -110,7 +112,7 @@ func TestVideoPollSuccessfulPendingResponseResetsNotFoundCounter(t *testing.T) {
 
 func TestVideoPollRetriesMalformedResponseTwiceThenSucceeds(t *testing.T) {
 	attempts := 0
-	result, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	result, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		if attempts <= 2 {
 			return videoPollOutcome{}, &json.SyntaxError{Offset: int64(attempts)}
@@ -124,7 +126,7 @@ func TestVideoPollRetriesMalformedResponseTwiceThenSucceeds(t *testing.T) {
 
 func TestVideoPollStopsAfterThreeMalformedResponses(t *testing.T) {
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		return videoPollOutcome{}, &json.SyntaxError{Offset: int64(attempts)}
 	})
@@ -136,7 +138,7 @@ func TestVideoPollStopsAfterThreeMalformedResponses(t *testing.T) {
 
 func TestVideoPollTreatsCircuitAndInterruptedReadsAsTransient(t *testing.T) {
 	for _, err := range []error{providerCircuitOpenError{}, io.ErrUnexpectedEOF, io.ErrClosedPipe} {
-		retry, notFound := retryableVideoPollError(context.Background(), err)
+		retry, notFound := generation.RetryableVideoPollError(context.Background(), err)
 		if !retry || notFound {
 			t.Fatalf("error %T classified as retry=%v notFound=%v", err, retry, notFound)
 		}
@@ -150,7 +152,7 @@ func TestVideoPollNotifiesOnlyWhenRetryStartsAndRecovers(t *testing.T) {
 		events = append(events, event)
 	}
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", policy, func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", policy, func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		switch attempts {
 		case 1, 2:
@@ -174,7 +176,7 @@ func TestVideoPollContextCancellationInterruptsInitialWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	called := false
-	_, err := runVideoPollLoop(ctx, "provider-task-1", defaultVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(ctx, "provider-task-1", generation.DefaultVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		called = true
 		return videoPollOutcome{}, nil
 	})
@@ -194,7 +196,7 @@ func TestVideoPollAppliesFallbackDeadlineToWaitAndQuery(t *testing.T) {
 		_, waitHadDeadline = ctx.Deadline()
 		return nil
 	}
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", policy, func(ctx context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", policy, func(ctx context.Context) (videoPollOutcome, error) {
 		_, queryHadDeadline = ctx.Deadline()
 		return videoPollOutcome{Done: true, Result: map[string]interface{}{"mode": "video"}}, nil
 	})
@@ -214,7 +216,7 @@ func TestVideoDownloadRetriesTransientFailure(t *testing.T) {
 		waits++
 		return nil
 	}
-	data, mimeType, err := runVideoDownload(context.Background(), "provider-task-1", policy, func(context.Context) ([]byte, string, error) {
+	data, mimeType, err := generation.RunVideoDownload(context.Background(), "provider-task-1", policy, func(context.Context) ([]byte, string, error) {
 		attempts++
 		if attempts == 1 {
 			return nil, "", providerHTTPError{StatusCode: http.StatusBadGateway, Status: "502 Bad Gateway"}
@@ -231,7 +233,7 @@ func TestVideoDownloadRetriesTransientFailure(t *testing.T) {
 
 func TestVideoDownloadStopsAfterThreeTransientFailures(t *testing.T) {
 	attempts := 0
-	_, _, err := runVideoDownload(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) ([]byte, string, error) {
+	_, _, err := generation.RunVideoDownload(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) ([]byte, string, error) {
 		attempts++
 		return nil, "", providerHTTPError{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable"}
 	})
@@ -243,7 +245,7 @@ func TestVideoDownloadStopsAfterThreeTransientFailures(t *testing.T) {
 
 func TestVideoPollDoesNotRetryExhaustedDownload(t *testing.T) {
 	attempts := 0
-	_, err := runVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+	_, err := generation.RunVideoPollLoop(context.Background(), "provider-task-1", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 		attempts++
 		return videoPollOutcome{}, videoDownloadError{TaskID: "provider-task-1", Cause: providerHTTPError{StatusCode: http.StatusBadGateway}}
 	})
@@ -254,7 +256,7 @@ func TestVideoPollDoesNotRetryExhaustedDownload(t *testing.T) {
 }
 
 func fastVideoPollPolicy() videoPollPolicy {
-	policy := defaultVideoPollPolicy()
+	policy := generation.DefaultVideoPollPolicy()
 	policy.InitialDelay = time.Millisecond
 	policy.Interval = time.Millisecond
 	policy.Sleep = func(context.Context, time.Duration) error { return nil }

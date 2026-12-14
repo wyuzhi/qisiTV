@@ -181,7 +181,7 @@ func TestCanvasBindRecoveryUsesFailureSnapshot(t *testing.T) {
 	if !ok || marker.Revision != failedAt {
 		t.Fatalf("marker did not preserve failed transaction revision: ok=%v marker=%+v want=%d", ok, marker, failedAt)
 	}
-	if marker.StillRefused(svc.canvasRevision(task)) {
+	if marker.StillRefused(localtask.CanvasRevisionFromRepo(svc.repo, task)) {
 		t.Fatal("write after refusal was not detected")
 	}
 
@@ -293,7 +293,7 @@ func TestCanvasBindRecoveryRetriesLegacyMarkers(t *testing.T) {
 	// A current-format node marker without a revision must not skip either.
 	marker := localtask.CanvasBindRecoveryTarget{NodeID: "node-legacy", Reason: "node_task_mismatch"}
 	svc, canvasID, _ := newAssistantTurnService(t)
-	if marker.StillRefused(svc.canvasRevision(model.Task{UserID: "local", ProjectID: canvasID})) {
+	if marker.StillRefused(localtask.CanvasRevisionFromRepo(svc.repo, model.Task{UserID: "local", ProjectID: canvasID})) {
 		t.Fatal("revision-less node marker skipped")
 	}
 }

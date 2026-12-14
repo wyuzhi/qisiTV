@@ -108,14 +108,6 @@ func skippableCanvasBindError(err error) bool {
 	return localtask.SkippableCanvasBindError(err, canvasBindRefusal)
 }
 
-func (s *Service) canvasRevision(task model.Task) func() (int64, error) {
-	return localtask.CanvasRevisionFromRepo(s.repo, task)
-}
-
-func (s *Service) canvasExists(userID string) func(string) (bool, error) {
-	return localtask.CanvasExistsInRepo(s.repo, userID)
-}
-
 func canvasBindRefusal(err error) (string, map[string]any) {
 	var opErr *operations.Error
 	if err == nil || !errors.As(err, &opErr) {

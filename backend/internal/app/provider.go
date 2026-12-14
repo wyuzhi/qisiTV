@@ -8,7 +8,6 @@ import (
 
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
-	"infinite-canvas/backend/internal/modelcatalog"
 )
 
 type providerAnalyticsKey = generation.AnalyticsKey
@@ -78,14 +77,6 @@ func (s *Service) applyGenerationStyleProfile(userID string, taskProjectID strin
 	return generation.ApplyGenerationStyleProfile(s.repo, userID, taskProjectID, input)
 }
 
-func equivalentStyleProfileJSON(left string, right string) (bool, error) {
-	return generation.EquivalentStyleProfileJSON(left, right)
-}
-
-func resolveGenerationStyleExecution(profile styleProfileDocument, generationModel string, interfaceType string) (string, string, []string) {
-	return generation.ResolveGenerationStyleExecution(profile, generationModel, interfaceType)
-}
-
 func (s *Service) validateResolvedImageCapability(input *canvasGenerationInput) error {
 	return generation.ValidateResolvedImageCapability(s.repo, s.ReadLocalModelConfig, input)
 }
@@ -104,19 +95,8 @@ func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, poli
 	return generation.HydrateOne(ctx, userID, media, policy)
 }
 
-func resourceUsesObjectStorage(resource *model.Resource) bool {
-	if resource == nil {
-		return false
-	}
-	return (generation.ResourceInfo{Provider: resource.Provider}).UsesObjectStorage()
-}
-
 func (s *Service) resolveProviderConfig(config providerConfig) (providerConfig, error) {
 	return generation.ResolveProviderConfig(s.repo, s.IsLocalMode(), s.SystemChannel, config)
-}
-
-func systemChannelIDFromBaseURL(baseURL string) string {
-	return modelcatalog.SystemChannelIDFromBaseURL(baseURL)
 }
 
 func dataURL(mimeType string, data []byte) string {

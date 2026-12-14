@@ -110,7 +110,3 @@ func (s *Service) reconcileCharacterTurnaroundTasks(userID string, projectID str
 	}
 	return recovered
 }
-
-func isSupportedVoiceSampleMimeType(value string) bool {
-	return localproject.SupportedVoiceSampleMimeType(value)
-}
