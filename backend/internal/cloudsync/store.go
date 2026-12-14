@@ -88,6 +88,7 @@ func (s *Service) RestoreRevision(ctx context.Context, localUserID, canvasID str
 }
 
 func (s *Service) RestoreRevisionForSpace(ctx context.Context, localUserID, canvasID string, rev int64, teamID string) (RestoreResult, error) {
+	defer s.beginSyncOp()()
 	canvasID = strings.TrimSpace(canvasID)
 	teamID = strings.TrimSpace(teamID)
 	if canvasID == "" || rev <= 0 {

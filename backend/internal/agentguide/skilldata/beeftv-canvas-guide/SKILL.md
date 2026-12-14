@@ -94,7 +94,7 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 联网搜索配置：用 `workspace.settings.get` 查看状态，用 `workspace.web_search.configure` 修改（手动入口：统一设置中心 →「通用设置」→「联网搜索」）
   - 以上设置同样向已配对读写权限的外部 Agent（如 Codex / Claude Code）开放读取与修改。
 - **需要系统弹窗、敏感凭据或用户手工编辑的设置**（由 `canvas.ui.control(action="open_settings", settingsSection=...)` 直接打开对应分区）：
-  - `storage`（存储与缓存）：工作区数据目录迁移与原目录清理、深度捕捉组件管理、以及 **参考素材对象存储（S3 / 腾讯云 COS / Cloudflare R2）**（当第三方视频 API 要求公网参考图/视频 URL 时在此配置并测试上传）。
+  - `storage`（存储与缓存）：工作区数据目录迁移与原目录清理、**存储清理**（扫描并按「未引用的媒体文件 / 旧的工程与时间线压缩包 / 缩略图与视频播放缓存 / 临时与残留文件」分类释放空间；自动跳过所有画布、资产库、创作对话、历史版本及最近 15 分钟新建/使用中文件，后台也会满 24 小时自动回收；助手也可先调 `workspace.storage.inspect` 干跑扫描，再经用户确认卡调 `workspace.storage.cleanup` 清理）、深度捕捉组件管理，以及 **参考素材对象存储（S3 / 腾讯云 COS / Cloudflare R2）**（当第三方视频 API 要求公网参考图/视频 URL 时在此配置并测试上传）。
   - `prompts`（提示词偏好）：编辑本机助手个性化说明（`assistant/AGENTS.md`）与自定义斜杠提示词模板（出于安全原因不由助手自行覆盖）。
   - `mcp`（外部工具 MCP）：配对外部 Agent（Codex / Claude Code 等）或连接外部 MCP 服务器。
   - `general`（通用设置）、`account`（账号与余额）、`models` / `channels`（模型与渠道）、`diagnostics`（问题诊断）、`plugins`（插件管理页）。

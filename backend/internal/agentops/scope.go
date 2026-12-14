@@ -115,6 +115,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		"workspace.channel.list", "workspace.channel.probe", "workspace.channel.upsert",
 		"workspace.web_search.configure",
 		"workspace.settings.get", "workspace.settings.update",
+		"workspace.storage.inspect", "workspace.storage.cleanup",
 		"workspace.cloud_sync.status", "workspace.cloud_sync.list",
 		"workspace.cloud_sync.purge_trash", "workspace.cloud_sync.preferences",
 		"plugin.catalog", "plugin.market.search", "plugin.protocol.inspect", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",

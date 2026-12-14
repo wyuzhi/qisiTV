@@ -6369,6 +6369,66 @@
     "noTurnCanvas": true
   },
   {
+    "id": "workspace.storage.cleanup",
+    "category": "workspace",
+    "summary": "按指定分类清理本机工作区可释放文件（仅清理未引用的媒体、旧导出压缩包、可重建缓存或临时残留，绝不删除正在使用的项目、画布、素材或对话；内置助手调用需经用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "description": "要清理的分类列表（至少选一项）：unused_resources（未引用的媒体文件）、stale_exports（旧的工程与时间线压缩包）、regenerable_caches（缩略图与视频播放缓存）、temp_files（临时与残留文件）",
+          "items": {
+            "enum": [
+              "unused_resources",
+              "stale_exports",
+              "regenerable_caches",
+              "temp_files"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        }
+      },
+      "required": [
+        "categories",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "unsafe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.storage.inspect",
+    "category": "workspace",
+    "summary": "只读扫描本机工作区存储占用与可清理空间（按未引用的媒体文件、旧的工程与时间线压缩包、缩略图与视频播放缓存、临时与残留文件四类统计件数与体积）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
     "id": "workspace.web_search.configure",
     "category": "workspace",
     "summary": "配置工作区联网搜索模式、服务商、接口地址与 API Key（加密保存且升级保留，内置助手调用前需用户确认）",

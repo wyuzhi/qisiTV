@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"infinite-canvas/backend/internal/asset"
@@ -56,7 +57,32 @@ type Service struct {
 	personalization     *assistantpersonalization.Service
 	sessionBridge       AssistantSessionBridge
 	progress            progressTracker
+	activeOps           atomic.Int32
 	materializeMu       sync.Mutex
+}
+
+func (s *Service) beginSyncOp() func() {
+	if s == nil {
+		return func() {}
+	}
+	s.activeOps.Add(1)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.activeOps.Add(-1)
+		})
+	}
+}
+
+// IsSyncActive reports whether any PushCanvas, PullCanvas, RestoreRevision, or
+// blob transfer is currently in progress (covering the entire window through
+// ApplySyncedCanvasDocument so background/manual storage cleanup never races
+// newly materialized resources before the canvas row commits).
+func (s *Service) IsSyncActive() bool {
+	if s == nil {
+		return false
+	}
+	return s.activeOps.Load() > 0 || s.Progress().Active
 }
 
 func NewService(db *gorm.DB, fileStore *asset.FileStore, canvasApplier CanvasApplier, creds CredentialProvider, deviceName string) *Service {
@@ -382,6 +408,7 @@ func (s *Service) classifyCanvasSyncState(
 }
 
 func (s *Service) PushCanvas(ctx context.Context, localUserID, canvasID string, opts PushOptions) (PushResult, error) {
+	defer s.beginSyncOp()()
 	canvasID = strings.TrimSpace(canvasID)
 	if canvasID == "" {
 		return PushResult{}, kernel.BadAuthRequest("画布 ID 必填")
@@ -581,6 +608,7 @@ func (s *Service) PushCanvas(ctx context.Context, localUserID, canvasID string, 
 }
 
 func (s *Service) PullCanvas(ctx context.Context, localUserID, canvasID string, opts PullOptions) (PullResult, error) {
+	defer s.beginSyncOp()()
 	canvasID = strings.TrimSpace(canvasID)
 	if canvasID == "" {
 		return PullResult{}, kernel.BadAuthRequest("画布 ID 必填")

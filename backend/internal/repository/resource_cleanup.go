@@ -68,13 +68,18 @@ func (r *Repository) DeleteDetachedResources(resources []model.Resource, deletio
 		}
 		if !skipDocumentScan {
 			for userID, ids := range idsByUser {
-				if err := guardReferenceDocuments(tx, userID, "", ids, false); err != nil {
+				if err := guardReferenceDocuments(tx, userID, "", ids); err != nil {
 					return err
 				}
 			}
 		}
 		if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.ArkPrivateAssetBinding{}).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&model.CloudSyncBlobCache{}) {
+			if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.CloudSyncBlobCache{}).Error; err != nil {
+				return err
+			}
 		}
 		if err := settleDeletedResources(tx, current); err != nil {
 			return err

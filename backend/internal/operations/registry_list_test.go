@@ -20,7 +20,7 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	RegisterDefaultOps(registry)
 
 	listed := registry.List(Caller{Kind: CallerManual, Scope: scope})
-	if len(listed) != 102 {
+	if len(listed) != 104 {
 		t.Fatalf("带类型的空范围不应收窄 owner 目录，得到 %d: %v", len(listed), descriptorIDs(listed))
 	}
 	if !containsOp(listed, "conversation.message.attach") {
@@ -39,11 +39,14 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	}
 
 	external := registry.List(ExternalCaller(false))
-	if len(external) != 102 {
-		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 102，实际 %d: %v", len(external), descriptorIDs(external))
+	if len(external) != 104 {
+		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 104，实际 %d: %v", len(external), descriptorIDs(external))
 	}
 	if !containsOp(external, "workspace.settings.get") || !containsOp(external, "workspace.settings.update") {
 		t.Fatalf("外部读写调用方应能发现工作区设置操作: %v", descriptorIDs(external))
+	}
+	if !containsOp(external, "workspace.storage.inspect") || !containsOp(external, "workspace.storage.cleanup") {
+		t.Fatalf("外部读写调用方应能发现工作区存储清理操作: %v", descriptorIDs(external))
 	}
 	if !containsOp(external, "workspace.cloud_sync.status") || !containsOp(external, "workspace.cloud_sync.push") {
 		t.Fatalf("外部读写调用方应能发现画布云同步操作: %v", descriptorIDs(external))
@@ -51,6 +54,9 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	externalRO := registry.List(ExternalCaller(true))
 	if !containsOp(externalRO, "workspace.settings.get") || containsOp(externalRO, "workspace.settings.update") {
 		t.Fatalf("外部只读调用方应只发现 workspace.settings.get 而不能发现 update: %v", descriptorIDs(externalRO))
+	}
+	if !containsOp(externalRO, "workspace.storage.inspect") || containsOp(externalRO, "workspace.storage.cleanup") {
+		t.Fatalf("外部只读调用方应只发现 workspace.storage.inspect 而不能发现 cleanup: %v", descriptorIDs(externalRO))
 	}
 	if !containsOp(externalRO, "workspace.cloud_sync.status") || containsOp(externalRO, "workspace.cloud_sync.push") {
 		t.Fatalf("外部只读调用方应只发现只读云同步操作而不能发现 push: %v", descriptorIDs(externalRO))

@@ -185,29 +185,49 @@ func (s *Service) cleanupDetachedResources() bool {
 	if s == nil || s.repo == nil {
 		return false
 	}
+	if s.isCleanupBusy() {
+		return true
+	}
+	const batchSize = 500
 	now := time.Now()
-	candidates, err := s.repo.ResourceCleanupCandidates(
-		now.Add(-incompleteResourceRetention),
-		now.Add(-detachedReadyResourceRetention),
-		500,
-	)
-	if err != nil {
-		log.Printf("detached resource cleanup query failed: %v", err)
-		return false
-	}
-	byUser := map[string][]model.Resource{}
-	for _, resource := range candidates {
-		byUser[resource.UserID] = append(byUser[resource.UserID], resource)
-	}
+	incompleteBefore := now.Add(-incompleteResourceRetention)
+	readyBefore := now.Add(-detachedReadyResourceRetention)
+	afterID := ""
 	deferred := false
-	for userID, resources := range byUser {
-		if err := s.CleanupDetachedUserResources(userID, resources); err != nil {
-			if errors.Is(err, repository.ErrResourceCleanupSnapshotStale) {
-				log.Printf("detached resource cleanup deferred for user %s: workspace busy", userID)
-				deferred = true
-				continue
+	for {
+		if s.isCleanupBusy() {
+			return true
+		}
+		candidates, err := s.repo.ResourceCleanupCandidatesAfter(
+			incompleteBefore,
+			readyBefore,
+			afterID,
+			batchSize,
+		)
+		if err != nil {
+			log.Printf("detached resource cleanup query failed: %v", err)
+			return deferred
+		}
+		if len(candidates) == 0 {
+			break
+		}
+		afterID = candidates[len(candidates)-1].ID
+		byUser := map[string][]model.Resource{}
+		for _, resource := range candidates {
+			byUser[resource.UserID] = append(byUser[resource.UserID], resource)
+		}
+		for userID, resources := range byUser {
+			if err := s.CleanupDetachedUserResources(userID, resources); err != nil {
+				if errors.Is(err, repository.ErrResourceCleanupSnapshotStale) {
+					log.Printf("detached resource cleanup deferred for user %s: workspace busy", userID)
+					deferred = true
+					continue
+				}
+				log.Printf("detached resource cleanup failed for user %s: %v", userID, err)
 			}
-			log.Printf("detached resource cleanup failed for user %s: %v", userID, err)
+		}
+		if len(candidates) < batchSize {
+			break
 		}
 	}
 	return deferred
@@ -278,6 +298,9 @@ func (s *Service) CleanupDetachedUserResources(userID string, candidates []model
 	}
 	var deletionJobs []model.ResourceDeletionJob
 	commit := func() error {
+		if s.isCleanupBusy() {
+			return repository.ErrResourceCleanupSnapshotStale
+		}
 		if s.lifecycle != nil {
 			detachedIDs := make([]string, 0, len(detached))
 			for _, resource := range detached {
@@ -370,6 +393,53 @@ func (s *Service) DrainDeletionJobs(limit int) {
 	if more || hasRetry || drainErr != nil {
 		s.signalDeletionWorker()
 	}
+}
+
+// DrainDeletionJobsSync synchronously drains up to maxJobs queued outbox items
+// so manual storage cleanup physically frees disk bytes before reporting back.
+func (s *Service) DrainDeletionJobsSync(ctx context.Context, maxJobs int) (int, error) {
+	if s == nil || s.repo == nil || maxJobs <= 0 {
+		return 0, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	owner := s.workerID()
+	completed := 0
+	var firstErr error
+	hasRetry := false
+	for index := 0; index < maxJobs; index++ {
+		if err := ctx.Err(); err != nil {
+			s.signalDeletionWorker()
+			return completed, err
+		}
+		job, err := s.repo.ClaimNextResourceDeletionJob(owner, resourceDeletionLease)
+		if err != nil {
+			return completed, err
+		}
+		if job == nil {
+			break
+		}
+		if err := s.deleteOutboxObject(job); err != nil {
+			hasRetry = true
+			delay := deletionRetryDelay(job.Attempts)
+			if retryErr := s.repo.RetryResourceDeletionJob(job.ID, owner, err.Error(), time.Now().Add(delay)); retryErr != nil && firstErr == nil {
+				firstErr = retryErr
+			}
+			continue
+		}
+		if err := s.repo.CompleteResourceDeletionJob(job.ID, owner); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		completed++
+	}
+	if hasRetry || completed >= maxJobs {
+		s.signalDeletionWorker()
+	}
+	return completed, firstErr
 }
 
 func (s *Service) drainDeletionJobs(limit int) (bool, bool, error) {

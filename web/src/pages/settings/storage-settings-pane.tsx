@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { App, Button, Input, Switch } from "antd";
 import { DetailDrawer } from "@/components/ui/product/app-drawer";
 import { StorageRow } from "./storage-layout";
+import { StorageCleanupDrawer } from "./storage-cleanup-drawer";
 import { ReferenceStoragePane } from "./reference-storage-pane";
 import { DepthComponentsPanel } from "@/components/depth-components-panel";
 import { Box, FolderOpen, HardDrive } from "lucide-react";
+import { formatStorageBytes, type StorageCleanupPreview } from "@/services/api/storage-cleanup";
 import { getAutoDownloadGeneratedMedia } from "@/lib/auto-download-preference";
 import { onStorageNamespaceChange } from "@/lib/user-scope";
 import { getDesktopAppBinding, type DesktopAutoDownloadSettings, type DesktopStorageUsage } from "@/services/desktop-runtime";
@@ -32,6 +34,8 @@ export function StorageSettingsPane() {
         binding?.AutoDownloadSettings && binding.ChooseAutoDownloadDirectory && binding.SaveAutoDownloadedMedia,
     );
     const [directoryOpen, setDirectoryOpen] = useState(false);
+    const [cleanupOpen, setCleanupOpen] = useState(false);
+    const [cleanupPreview, setCleanupPreview] = useState<StorageCleanupPreview | null>(null);
     const [depthOpen, setDepthOpen] = useState(false);
     const [editingLimit, setEditingLimit] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -246,30 +250,50 @@ export function StorageSettingsPane() {
             setAutoDownloadBusy(false);
         }
     };
+    const refreshNativeStorageUsage = () => {
+        if (!hasNativeStorage || !binding?.StorageSettings) return;
+        void binding
+            .StorageSettings()
+            .then((value) => {
+                setUsage(value);
+            })
+            .catch(() => {
+                /* Keep last known usage on background refresh error. */
+            });
+    };
     const currentLimit = savedCanvasLimit === 0 ? "不限制" : `${savedCanvasLimit} MB`;
     const errorNotice = error && <div role="alert" className="storage-error">
         <p>{errorSummary}</p>
         {errorDetails.length > 0 && <details><summary>错误详情</summary><p>{errorDetails.join("\n\n")}</p></details>}
     </div>;
-    const showLocalStorageSection = hasNativeStorage || Boolean(usage?.previousDir && binding?.CleanupPreviousStorage) || Boolean(error && !directoryOpen);
     return (
         <div className="storage-settings-sections">
-            {showLocalStorageSection ? (
-                <section aria-labelledby="storage-local-title">
-                    <h2 id="storage-local-title">本地存储</h2>
-                    <div className="storage-list">
-                        {hasNativeStorage && <StorageRow name="工作区目录" value={<>
-                            <span>{usage?.dataDir || (error ? "无法读取目录" : "正在读取…")}</span>
-                            {usage && <small>数据占用 {size(usage.usedBytes)} · 磁盘可用 {size(usage.freeBytes)}</small>}
-                            <small>应用内部数据目录；需要取出图片、视频请使用画布批量下载或下方自动下载</small>
-                        </>} action={<Button size="small" disabled={busy} onClick={() => setDirectoryOpen(true)}>更改目录</Button>} />}
-                        {usage?.previousDir && binding?.CleanupPreviousStorage && <StorageRow name="待清理的原目录"
-                            value={<>{usage.previousDir}<small>{cleanupInterrupted ? "原目录可能已部分清理，请保留当前存储目录。" : `可释放约 ${size(usage.previousBytes || 0)}`}</small></>}
-                            action={<Button size="small" danger disabled={busy} onClick={cleanup} aria-label="清理原目录，释放磁盘空间">清理</Button>} />}
-                        {error && !directoryOpen && errorNotice}
-                    </div>
-                </section>
-            ) : null}
+            <section aria-labelledby="storage-local-title">
+                <h2 id="storage-local-title">本地存储</h2>
+                <div className="storage-list">
+                    {hasNativeStorage && <StorageRow name="工作区目录" value={<>
+                        <span>{usage?.dataDir || (error ? "无法读取目录" : "正在读取…")}</span>
+                        {usage && <small>数据占用 {size(usage.usedBytes)} · 磁盘可用 {size(usage.freeBytes)}</small>}
+                        <small>应用内部数据目录；需要取出图片、视频请使用画布批量下载或下方自动下载</small>
+                    </>} action={<Button size="small" disabled={busy} onClick={() => setDirectoryOpen(true)}>更改目录</Button>} />}
+                    <StorageRow name="存储清理" value={<>
+                        <span>{cleanupPreview
+                            ? cleanupPreview.reclaimableBytes > 0
+                                ? `预计可释放 ${formatStorageBytes(cleanupPreview.reclaimableBytes)}`
+                                : "当前没有需要清理的冗余文件"
+                            : "扫描可清理的缓存、旧版工程压缩包与未引用文件"}</span>
+                        {cleanupPreview && !hasNativeStorage ? (
+                            <small>工作区已用 {formatStorageBytes(cleanupPreview.totalWorkspaceBytes)} · 磁盘可用 {formatStorageBytes(cleanupPreview.diskFreeBytes)}</small>
+                        ) : (
+                            <small>仅清理未被项目、画布、素材库或历史版本引用的文件，以及可重建缓存</small>
+                        )}
+                    </>} action={<Button size="small" disabled={busy} onClick={() => setCleanupOpen(true)}>扫描并清理</Button>} />
+                    {usage?.previousDir && binding?.CleanupPreviousStorage && <StorageRow name="待清理的原目录"
+                        value={<>{usage.previousDir}<small>{cleanupInterrupted ? "原目录可能已部分清理，请保留当前存储目录。" : `可释放约 ${size(usage.previousBytes || 0)}`}</small></>}
+                        action={<Button size="small" danger disabled={busy} onClick={cleanup} aria-label="清理原目录，释放磁盘空间">清理</Button>} />}
+                    {error && !directoryOpen && errorNotice}
+                </div>
+            </section>
             <section aria-labelledby="storage-files-title">
                 <h2 id="storage-files-title">文件与组件</h2>
                 <div className="storage-list">
@@ -346,6 +370,15 @@ export function StorageSettingsPane() {
                     <ReferenceStoragePane />
                 </div>
             </details>
+            <StorageCleanupDrawer
+                open={cleanupOpen}
+                onClose={() => setCleanupOpen(false)}
+                onPreviewLoaded={setCleanupPreview}
+                onCleaned={(result) => {
+                    setCleanupPreview(result.remaining);
+                    refreshNativeStorageUsage();
+                }}
+            />
             {hasNativeStorage && <DetailDrawer rootClassName="storage-drawer" icon={<HardDrive size={22} />} title="更改工作区目录"
                 open={directoryOpen} busy={busy} onClose={() => { setDirectoryOpen(false); setTarget(""); }}>
                 <div className="storage-detail-sections">

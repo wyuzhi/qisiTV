@@ -152,6 +152,12 @@ export function assistantActionLabel(tool: string | undefined): string {
         case "workspace.settings.update":
         case "workspace_settings_update":
             return "修改工作区设置";
+        case "workspace.storage.inspect":
+        case "workspace_storage_inspect":
+            return "扫描工作区存储";
+        case "workspace.storage.cleanup":
+        case "workspace_storage_cleanup":
+            return "清理工作区存储";
         case "workspace.cloud_sync.status":
         case "workspace_cloud_sync_status":
             return "查看云同步状态";
@@ -655,6 +661,8 @@ const ASSISTANT_TOOL_ACTIVITY: Record<string, [string, string]> = {
     canvas_timeline_deliver: ["正在合成视频并保存可编辑工程。", "已完成交付操作"],
     canvas_generation_propose: ["正在准备生成方案。", "已准备生成方案"],
     skill_script_run: ["正在准备技能脚本。", "已完成技能脚本操作"],
+    workspace_storage_inspect: ["正在扫描工作区存储占用。", "已扫描工作区存储占用"],
+    workspace_storage_cleanup: ["正在清理工作区存储空间。", "已完成工作区存储清理"],
 };
 
 /** 只显示官方活动和已核对的操作回执，不把工具完成等同于创作质量验收。 */

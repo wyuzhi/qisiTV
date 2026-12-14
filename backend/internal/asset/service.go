@@ -94,6 +94,8 @@ type Service struct {
 	sessionMu    sync.Mutex
 	sessions     map[string]*chunkedUploadSession
 	deletionWake chan struct{}
+	busyMu       sync.RWMutex
+	busyCheck    func() bool
 }
 
 func NewService(deps Dependencies) *Service {
@@ -494,4 +496,57 @@ func (s *Service) runBackground(fn func()) {
 		return
 	}
 	s.lifecycle.RunBackground(fn)
+}
+
+// SetCleanupBusyChecker registers a runtime predicate (e.g. active Cloud Sync
+// transfer) that defers automatic detached-resource cleanup until idle.
+func (s *Service) SetCleanupBusyChecker(fn func() bool) {
+	if s == nil {
+		return
+	}
+	s.busyMu.Lock()
+	s.busyCheck = fn
+	s.busyMu.Unlock()
+}
+
+func (s *Service) isCleanupBusy() bool {
+	if s == nil {
+		return false
+	}
+	s.busyMu.RLock()
+	check := s.busyCheck
+	s.busyMu.RUnlock()
+	return check != nil && check()
+}
+
+// WithStorageLock runs fn under the workspace storage mutex shared with canvas,
+// asset, and background GC mutations.
+func (s *Service) WithStorageLock(fn func() error) error {
+	if fn == nil {
+		return nil
+	}
+	if s != nil && s.lifecycle != nil {
+		return s.lifecycle.WithStorageLock(fn)
+	}
+	return fn()
+}
+
+// AppearanceReferencedIDs returns the subset of resourceIDs currently pinned by
+// workspace appearance settings (logo / dark logo / welcome video).
+func (s *Service) AppearanceReferencedIDs(resourceIDs []string) map[string]struct{} {
+	if s == nil || s.lifecycle == nil || len(resourceIDs) == 0 {
+		return nil
+	}
+	return s.lifecycle.AppearanceReferencedIDs(resourceIDs)
+}
+
+// HasActiveChunkSession reports whether an in-memory chunked upload session is
+// currently active for sessionID.
+func (s *Service) HasActiveChunkSession(sessionID string) bool {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	return s.sessions[strings.TrimSpace(sessionID)] != nil
 }

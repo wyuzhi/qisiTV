@@ -20,6 +20,7 @@ import (
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
 	localtask "infinite-canvas/backend/internal/task"
+	"infinite-canvas/backend/internal/storagecleanup"
 	"infinite-canvas/backend/internal/textreplay"
 	"infinite-canvas/backend/internal/websearch"
 	"infinite-canvas/backend/internal/workspace"
@@ -63,6 +64,7 @@ type RuntimeDependencies struct {
 	TextReplay  textreplay.API
 	BeefTV            *beeftv.Service
 	CloudSync         *cloudsync.Service
+	StorageCleanup    *storagecleanup.Service
 	WebSearch         *websearch.Service
 	WorkspaceSettings *workspacesettings.Service
 	Eagle             *eagle.Client

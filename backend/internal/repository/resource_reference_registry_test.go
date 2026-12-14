@@ -52,10 +52,14 @@ func openFullSingleConnSQLiteRepo(t *testing.T, dbPath string) (*gorm.DB, *Repos
 		&model.WorkflowStepInstance{},
 		&model.CreationRun{},
 		&model.CreationSubmission{},
+		&model.CreationConversation{},
+		&model.AssistantTurn{},
 		&model.Task{},
+		&model.TaskEffect{},
 		&model.TaskLog{},
 		&model.Result{},
 		&model.ArkPrivateAssetBinding{},
+		&model.CloudSyncBlobCache{},
 		&model.ResourceDeletionJob{},
 		&model.UserUploadReservation{},
 	); err != nil {
@@ -80,7 +84,7 @@ func TestSQLiteReferenceFilterPreservesEscapedTaskLogAndResultReferences(t *test
 			t.Fatal(err)
 		}
 	}
-	if err := db.Create(&model.Task{ID: "t1", UserID: "u1", Type: "image", Status: model.TaskStatusSucceeded, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+	if err := db.Create(&model.Task{ID: "t1", UserID: "u1", Type: "image", Status: model.TaskStatusRunning, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.TaskLog{ID: "l1", UserID: "u1", TaskID: "t1", Level: "info", Message: "escaped", Payload: `{"storageKey":"resource\u003ares-unicode"}`, CreatedAt: now}).Error; err != nil {
@@ -297,6 +301,11 @@ func TestReferenceRegistryParityAcrossSnapshotWatermarkAndGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"creation_conversations": func(t *testing.T, db *gorm.DB, resID string) {
+			if err := db.Create(&model.CreationConversation{UserID: "u1", ConversationID: "conv-1", Revision: 1, Document: `{"messages":[{"storageKey":"resource:` + resID + `"}]}`, Deleted: false, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		},
 		"creation_runs": func(t *testing.T, db *gorm.DB, resID string) {
 			if err := db.Create(&model.CreationRun{ID: "cr-1", UserID: "u1", ClientKey: "ck-1", ApprovedOperationsJSON: `{"storageKey":"resource:` + resID + `"}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 				t.Fatal(err)
@@ -369,7 +378,7 @@ func TestReferenceRegistryParityAcrossSnapshotWatermarkAndGuards(t *testing.T) {
 			}
 		},
 		"results": func(t *testing.T, db *gorm.DB, resID string) {
-			if err := db.Create(&model.Task{ID: "t-res", UserID: "u1", Type: "image", Status: model.TaskStatusSucceeded, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			if err := db.Create(&model.Task{ID: "t-res", UserID: "u1", Type: "image", Status: model.TaskStatusRunning, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Create(&model.Result{ID: "r-1", UserID: "u1", TaskID: "t-res", Kind: "image", URL: "/api/resources/" + resID + "/file", CreatedAt: now}).Error; err != nil {
@@ -511,6 +520,19 @@ func TestReferenceRegistryParityAcrossSnapshotWatermarkAndGuards(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"assistant_turn_open", func(t *testing.T, db *gorm.DB, resID string) {
+			if err := db.Create(&model.AssistantTurn{TurnID: "turn-open", UserID: "u1", CanvasID: "c-any", State: "open", ReferencedResourceIDs: `["` + resID + `"]`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"assistant_turn_live_canvas", func(t *testing.T, db *gorm.DB, resID string) {
+			if err := db.Create(&model.CanvasProject{ID: "c-turn-live", UserID: "u1", Title: "live", PayloadJSON: `{}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&model.AssistantTurn{TurnID: "turn-settled-live", UserID: "u1", CanvasID: "c-turn-live", State: "settled", ReferencedResourceIDs: `["` + resID + `"]`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}},
 	}
 
 	for _, tc := range directCases {
@@ -632,4 +654,86 @@ func TestDeleteAssetAndResourcesGuardsProjectExportAndAdditionalTables(t *testin
 			t.Fatalf("DeleteAssetAndResources blocked by asset's own version: %v", err)
 		}
 	})
+}
+
+func TestReferenceRulesForTerminalTasksConversationsTurnsAndBlobCache(t *testing.T) {
+	db, repo := openFullSingleConnSQLiteRepo(t, filepath.Join(t.TempDir(), "rules.db"))
+	now := time.Now().Add(-48 * time.Hour)
+	seedRes := func(id string) model.Resource {
+		r := model.Resource{ID: id, UserID: "u1", Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "u1/" + id + ".png", CreatedAt: now, UpdatedAt: now}
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	resDeletedConv := seedRes("res-deleted-conv")
+	resDeletedTurnCanvas := seedRes("res-deleted-turn-canvas")
+	resPendingEffect := seedRes("res-pending-effect")
+	resSubmissionUnknown := seedRes("res-submission-unknown")
+	resManualPaused := seedRes("res-manual-paused")
+	resTerminalInput := seedRes("res-terminal-input")
+	resTerminalLog := seedRes("res-terminal-log")
+	resTombstonedOut := seedRes("res-tombstoned-out")
+	resLiveUnmatOut := seedRes("res-live-unmat-out")
+
+	// Deleted creation conversation must NOT pin.
+	if err := db.Create(&model.CreationConversation{UserID: "u1", ConversationID: "conv-del", Revision: 1, Document: `{"storageKey":"resource:` + resDeletedConv.ID + `"}`, Deleted: true, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Settled assistant turn whose canvas was deleted must NOT pin.
+	if err := db.Create(&model.AssistantTurn{TurnID: "turn-dead-canvas", UserID: "u1", CanvasID: "canvas-gone", State: "settled", ReferencedResourceIDs: `["` + resDeletedTurnCanvas.ID + `"]`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Terminal task with pending task_effects MUST still pin.
+	if err := db.Create(&model.Task{ID: "t-pending-eff", UserID: "u1", Type: "image", Status: model.TaskStatusSucceeded, ResultJSON: `{"resourceId":"` + resPendingEffect.ID + `"}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.TaskEffect{ID: "eff-1", UserID: "u1", TaskID: "t-pending-eff", Kind: model.TaskEffectKindCanvasBind, Status: model.TaskEffectStatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Failed tasks in submission_unknown or manual-resume paused stage MUST still pin input resources.
+	if err := db.Create(&model.Task{ID: "t-sub-unknown", UserID: "u1", Type: "canvas_video", Status: model.TaskStatusFailed, Stage: "submission_unknown", InputJSON: `{"storageKey":"resource:` + resSubmissionUnknown.ID + `"}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "t-manual-paused", UserID: "u1", Type: "canvas_video", Status: model.TaskStatusFailed, Stage: "已暂停，等待手动继续", InputJSON: `{"storageKey":"resource:` + resManualPaused.ID + `"}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Settled terminal task (succeeded/failed) with settled effects must NOT pin input, result, log, or tombstoned output.
+	if err := db.Create(&model.Task{ID: "t-settled", UserID: "u1", Type: "image", Status: model.TaskStatusSucceeded, InputJSON: `{"storageKey":"resource:` + resTerminalInput.ID + `"}`, ResultJSON: `{"resourceId":"` + resTombstonedOut.ID + `"}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.TaskLog{ID: "tl-settled", UserID: "u1", TaskID: "t-settled", Payload: `{"storageKey":"resource:` + resTerminalLog.ID + `"}`, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Result{ID: "r-tomb", UserID: "u1", TaskID: "t-settled", Kind: "generation_output", Payload: `{"resourceId":"` + resTombstonedOut.ID + `","materializationErrorCode":"asset_deleted"}`, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Unmaterialized generation_output on a settled task MUST still pin.
+	if err := db.Create(&model.Result{ID: "r-unmat", UserID: "u1", TaskID: "t-settled", Kind: "generation_output", URL: "/api/resources/" + resLiveUnmatOut.ID + "/file", Payload: `{"resourceId":"` + resLiveUnmatOut.ID + `"}`, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Seed a cloud_sync_blob_caches row to verify it gets cleaned up with DeleteDetachedResources.
+	if err := db.Create(&model.CloudSyncBlobCache{ResourceID: resTerminalInput.ID, ObjectKey: resTerminalInput.ObjectKey, SHA256: "abc", SizeBytes: 12, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Protected ones must fail with ErrResourceCleanupStillReferenced.
+	for _, protected := range []model.Resource{resPendingEffect, resSubmissionUnknown, resManualPaused, resLiveUnmatOut} {
+		if err := repo.DeleteDetachedResources([]model.Resource{protected}, nil); !errors.Is(err, ErrResourceCleanupStillReferenced) {
+			t.Fatalf("DeleteDetachedResources(%s) = %v, want ErrResourceCleanupStillReferenced", protected.ID, err)
+		}
+	}
+	// Unreferenced ones must delete cleanly, along with stale cloud_sync_blob_caches.
+	reclaimable := []model.Resource{resDeletedConv, resDeletedTurnCanvas, resTerminalInput, resTerminalLog, resTombstonedOut}
+	if err := repo.DeleteDetachedResources(reclaimable, nil); err != nil {
+		t.Fatalf("DeleteDetachedResources(reclaimable) failed: %v", err)
+	}
+	var blobCacheCount int64
+	if err := db.Model(&model.CloudSyncBlobCache{}).Where("resource_id = ?", resTerminalInput.ID).Count(&blobCacheCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if blobCacheCount != 0 {
+		t.Fatalf("expected cloud_sync_blob_caches row to be removed on resource delete, got %d", blobCacheCount)
+	}
 }

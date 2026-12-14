@@ -140,6 +140,7 @@ function readCaseInsensitiveString(obj, key) {
 export const ECOSYSTEM_APPROVAL_OPS = {
   workspace_channel_upsert: 'workspace.channel.upsert',
   workspace_web_search_configure: 'workspace.web_search.configure',
+  workspace_storage_cleanup: 'workspace.storage.cleanup',
   workspace_cloud_sync_restore: 'workspace.cloud_sync.restore',
   workspace_cloud_sync_remove: 'workspace.cloud_sync.remove',
   workspace_cloud_sync_purge_trash: 'workspace.cloud_sync.purge_trash',

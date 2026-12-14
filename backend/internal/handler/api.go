@@ -17,7 +17,9 @@ import (
 	localplayback "infinite-canvas/backend/internal/playback"
 	localproject "infinite-canvas/backend/internal/project"
 	"infinite-canvas/backend/internal/prompts"
+	"infinite-canvas/backend/internal/repository"
 	"infinite-canvas/backend/internal/skills"
+	"infinite-canvas/backend/internal/storagecleanup"
 	"infinite-canvas/backend/internal/transcription"
 	"infinite-canvas/backend/internal/websearch"
 	"infinite-canvas/backend/internal/workspacesettings"
@@ -171,6 +173,28 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		})
 	}
 	RegisterCloudSyncRoutes(api, svc, cloudSyncSvc)
+	storageCleanupSvc := dependencies.StorageCleanup
+	if storageCleanupSvc == nil && svc != nil && svc.Database() != nil && dataDir != "" {
+		drainingCheck := func() bool {
+			if drainer, ok := any(svc).(interface{ IsDraining() bool }); ok {
+				return drainer.IsDraining()
+			}
+			return false
+		}
+		var syncActive func() bool
+		if cloudSyncSvc != nil {
+			syncActive = cloudSyncSvc.IsSyncActive
+		}
+		storageCleanupSvc = storagecleanup.New(storagecleanup.Options{
+			DataDir:         dataDir,
+			Repo:            repository.New(svc.Database()),
+			Assets:          resourceDomain,
+			Playback:        playbackDomain,
+			CloudSyncActive: syncActive,
+			MigrationActive: drainingCheck,
+		})
+	}
+	RegisterStorageCleanupRoutes(api, svc, storageCleanupSvc)
 	RegisterCreativeBibleRoutes(api, svc)
 	// 登记表在进程内单实例（避免每请求新建导致并发丢记录）。
 	// 凭据管理属于组合根职责：路由注册不产生文件副作用。
@@ -194,6 +218,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 			}
 			if workspaceSettingsHost != nil {
 				opsRegistry.SetWorkspaceSettingsHost(workspaceSettingsHost)
+			}
+			if storageCleanupSvc != nil {
+				opsRegistry.SetStorageCleanupHost(storageCleanupSvc)
 			}
 			if cloudSyncSvc != nil {
 				opsRegistry.SetCloudSyncHost(cloudSyncSvc)

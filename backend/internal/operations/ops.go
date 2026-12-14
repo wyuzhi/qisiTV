@@ -42,6 +42,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerSkillPublishingOps(r)
 	registerWebSearchOps(r)
 	registerWorkspaceSettingsOps(r)
+	registerStorageCleanupOps(r)
 	registerCloudSyncOps(r)
 	registerLocalMountOps(r)
 	registerEcosystemOps(r)

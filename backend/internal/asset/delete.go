@@ -3,6 +3,8 @@ package asset
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -173,28 +175,15 @@ func (s *Service) DeleteUserAssetWithResources(userID string, assetID string, ex
 			}
 		}
 		for _, document := range snapshot.Documents {
-			skipSecondary := false
-			switch document.TaskStatus {
-			case model.TaskStatusSucceeded, model.TaskStatusFailed, model.TaskStatusCancelled:
-				if document.Kind == "任务日志" || (document.Kind == "任务结果" && !document.RetainedCompletedOutput) {
-					continue
-				}
-				if document.Kind == "任务" {
-					document.SecondaryJSON = ""
-					skipSecondary = true
-				}
-			}
 			if document.PrimaryMatchedIDs != nil || document.SecondaryMatchedIDs != nil {
 				for _, resourceID := range document.PrimaryMatchedIDs {
 					if _, exists := ownedIDSet[resourceID]; exists {
 						retainedResourceIDs[resourceID] = struct{}{}
 					}
 				}
-				if !skipSecondary {
-					for _, resourceID := range document.SecondaryMatchedIDs {
-						if _, exists := ownedIDSet[resourceID]; exists {
-							retainedResourceIDs[resourceID] = struct{}{}
-						}
+				for _, resourceID := range document.SecondaryMatchedIDs {
+					if _, exists := ownedIDSet[resourceID]; exists {
+						retainedResourceIDs[resourceID] = struct{}{}
 					}
 				}
 				continue
@@ -323,10 +312,42 @@ func (s *Service) deleteTrustedObject(userID string, resource *model.Resource) e
 			return err
 		}
 		s.RemovePreviewCache(userID, resource.ID)
+		s.RemovePlaybackCache(resource.ID)
 		return nil
 	default:
 		return nil
 	}
+}
+
+// RemovePlaybackCache removes the derived H.264 playback transcode (playback/<id>.mp4)
+// associated with a deleted resource, jailed strictly inside <dataDir>/playback.
+func (s *Service) RemovePlaybackCache(resourceID string) {
+	if s == nil || strings.TrimSpace(s.dataDir) == "" || strings.TrimSpace(resourceID) == "" {
+		return
+	}
+	clean, err := localizedObjectKey(strings.TrimSpace(resourceID) + ".mp4")
+	if err != nil || strings.ContainsRune(clean, filepath.Separator) {
+		return
+	}
+	playbackRoot := filepath.Join(s.dataDir, "playback")
+	target := filepath.Join(playbackRoot, clean)
+	info, statErr := os.Lstat(target)
+	if statErr != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(playbackRoot)
+	if err != nil {
+		return
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return
+	}
+	rel, err := filepath.Rel(resolvedRoot, resolvedTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return
+	}
+	_ = os.Remove(resolvedTarget)
 }
 
 func (s *Service) DeleteLocalObject(objectKey string) error {

@@ -121,6 +121,13 @@ describe('Pi native 7-namespace host tool organization', () => {
     expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { autoDownloadDirectory: '/Users/demo/Exports' } })).toBe('workspace.settings.update');
     expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { networkProxyMode: 'direct' } })).toBe('workspace.settings.update');
 
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.storage.inspect')).toBe(true);
+    expect(resolveHostToolCategory({ label: 'workspace.storage.inspect' })).toBe('workspace');
+    expect(resolvePaidOpForTool({ name: 'workspace_storage_inspect', arguments: {} })).toBe('');
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.storage.cleanup')).toBe(true);
+    expect(resolveHostToolCategory({ label: 'workspace.storage.cleanup' })).toBe('workspace');
+    expect(resolvePaidOpForTool({ name: 'workspace_storage_cleanup', arguments: { categories: ['temp_files'] } })).toBe('workspace.storage.cleanup');
+
     for (const cloudReadOp of [
       'workspace.cloud_sync.status',
       'workspace.cloud_sync.list',

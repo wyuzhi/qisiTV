@@ -212,11 +212,11 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 	agentops.RegisterDefaultOps(registry)
 	var typedNil *agentops.AssistantScope
 	listed := registry.List(agentops.Caller{Kind: agentops.CallerManual, Scope: typedNil})
-	if len(listed) != 102 {
+	if len(listed) != 104 {
 		t.Fatalf("空指针范围不应收窄目录，得到 %d", len(listed))
 	}
 	empty := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{}, false))
-	if len(empty) != 92 {
+	if len(empty) != 94 {
 		t.Fatalf("空助手范围应只露出助手集合，得到 %d", len(empty))
 	}
 	if got := registry.List(agentops.AssistantCaller(nil, false)); len(got) != 0 {
@@ -227,7 +227,7 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 	registry := agentops.NewRegistry(nil, nil)
 	agentops.RegisterDefaultOps(registry)
-	for mode, want := range map[string]int{"read-only": 44, "canvas": 92, "full-access": 96} {
+	for mode, want := range map[string]int{"read-only": 45, "canvas": 94, "full-access": 98} {
 		descriptors := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{PermissionMode: mode}, false))
 		if len(descriptors) != want {
 			t.Fatalf("%s catalog=%d want=%d", mode, len(descriptors), want)
@@ -236,6 +236,8 @@ func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 		splitShots := false
 		cloudSyncStatus := false
 		cloudSyncPush := false
+		storageInspect := false
+		storageCleanup := false
 		for _, d := range descriptors {
 			if d.ID == "canvas.node.bind_asset" {
 				bound = true
@@ -249,6 +251,12 @@ func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 			if d.ID == "workspace.cloud_sync.push" {
 				cloudSyncPush = true
 			}
+			if d.ID == "workspace.storage.inspect" {
+				storageInspect = true
+			}
+			if d.ID == "workspace.storage.cleanup" {
+				storageCleanup = true
+			}
 		}
 		if bound != (mode != "read-only") {
 			t.Fatalf("%s binding visibility=%v", mode, bound)
@@ -261,6 +269,12 @@ func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 		}
 		if cloudSyncPush != (mode != "read-only") {
 			t.Fatalf("%s workspace.cloud_sync.push visibility=%v", mode, cloudSyncPush)
+		}
+		if !storageInspect {
+			t.Fatalf("%s should expose read-only workspace.storage.inspect", mode)
+		}
+		if storageCleanup != (mode != "read-only") {
+			t.Fatalf("%s workspace.storage.cleanup visibility=%v", mode, storageCleanup)
 		}
 	}
 

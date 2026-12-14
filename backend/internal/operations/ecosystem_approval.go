@@ -30,6 +30,7 @@ func IsEcosystemApprovalOp(opName string) bool {
 	case "workspace.channel.upsert",
 		"workspace.web_search.configure",
 		"workspace.settings.update",
+		"workspace.storage.cleanup",
 		"workspace.cloud_sync.push",
 		"workspace.cloud_sync.pull",
 		"workspace.cloud_sync.restore",
@@ -358,6 +359,9 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 
 	case "workspace.settings.update":
 		return buildWorkspaceSettingsApprovalDigest(canvasID, rawParams)
+
+	case "workspace.storage.cleanup":
+		return buildStorageCleanupApprovalDigest(canvasID, rawParams)
 
 	case "workspace.cloud_sync.push",
 		"workspace.cloud_sync.pull",

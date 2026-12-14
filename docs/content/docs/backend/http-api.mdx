@@ -75,6 +75,7 @@ MiniMax speech 的 OpenAI 音频兼容目录通过 `audioOptions` 提供官方�
 | `/beeftv/membership*` | 云同步会员桌面端直购（与算力余额完全隔离，不扣算力余额、无自动续费）：读取方案/团队/支付方式与近期订单（`GET /beeftv/membership`）、创建微信 Native 或支付宝内嵌扫码订单支持个人 Pro 开通/续费、Studio 新建/续费与团队增购席位（`POST /beeftv/membership/orders/checkout`）、轻量只读状态轮询（`GET /beeftv/membership/orders/status?tradeNo=...`）、主动核实订单并完成生效（`POST /beeftv/membership/orders/reconcile`） |
 | `/canvas-projects/*`, `/projects/*` | 画布、项目、章节、分镜与快照 |
 | `/resources/*` | 本地素材、分片上传和媒体读取 |
+| `/storage/cleanup-preview`, `/storage/cleanup` | 本地存储干跑扫描（按未引用媒体、旧工程压缩包、可重建缓存、临时文件分类统计）与安全清理（云同步或目录迁移进行中返回 409） |
 | `/timeline/render-plan` | 只读编译时间线语义渲染计划：不排队、不落盘、不计费 |
 | `/timeline/renders`、`/timeline/transcriptions` | 本机时间线成片任务与字幕转写任务 |
 | `/depth-captures` | 本机深度动作捕捉任务 |
@@ -103,7 +104,7 @@ MiniMax speech 的 OpenAI 音频兼容目录通过 `audioOptions` 提供官方�
 
 操作 `canvas.project.export` 接收 `canvasId`、`expectedRevision` 和稳定 `operationId`，将已保存的画布与当前工作区已就绪资源导出为 `infinite-canvas` v4 工程 ZIP。返回 `resourceId`、`storageKey`、`fileName`、`mimeType`、`bytes` 和 `sourceRevision`，可通过既有资源下载接口读取；同一操作重试返回原资源。导出不调用付费模型，不创建渲染任务，仍计入本地文件保存额度。单画布导出不携带源文件夹。仅保存在浏览器中的画板和未保存素材须通过画布现有完整备份入口导出；服务端遇到这些引用会明确失败，不生成残缺工程包。
 
-同一工作区成功的 `canvas.project.export`、`file.export` 与已持久化的技能脚本产物回执保留其资源引用，后台不会将其当作无主资源清理。引用校验同时发生在清理快照与最终删除事务中；失败回执、其他工作区和不匹配的资源编号不保留文件。
+同一工作区存活画布最近一份成功的 `canvas.project.export` 回执、存活画布关联的 `file.export` 与已持久化的技能脚本产物回执保留其资源引用，后台不会将其当作无主资源清理；已删除画布的导出包或同一画布被新版导出替换的旧版 `.zip` 会被归类为可清理的旧版导出压缩包，可随后台自动回收或在「设置 → 存储与缓存」手动清理。引用校验同时覆盖存活项目、画布、历史快照、资产库、未删除的创作对话（`creation_conversations`）与助手附件（`assistant_turns`），并在清理快照与最终删除事务中双重核对；已结案的历史任务不再永久锁死已删除素材。
 
 操作 `file.export` 接收 `canvasId`、`fileName`、`content`（UTF-8 文本，不超过 4 MiB）与可选 `mimeType`，将助手产出的剧本、字幕、表格或结构化文本保存为当前工作区自有本地资源并返回 `resourceId`、`storageKey`、`fileName`、`mimeType` 与 `bytes`；本轮聊天记录通过 `outputs` 投影为 `kind: "file"` 交付文件卡片，支持一键下载和正文预览。`file.read` 读取纯扫描/图片型 PDF 时提取页面 JPEG（最多 6 页、长边不超过 1280px、总计不超过 3 MiB），由内置宿主转为多模态图片块交给视觉模型查看。
 

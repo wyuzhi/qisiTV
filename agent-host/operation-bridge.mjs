@@ -162,13 +162,15 @@ export function createOperationBridge({
         ? 600000
         : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.') || apiPath.startsWith('/ops/canvas.image.')
           ? 185000
-          : apiPath.startsWith('/ops/media.')
-            ? 95000
-            : apiPath.startsWith('/ops/workspace.cloud_sync.')
-              ? 60000
-              : apiPath === '/assistant/runtime/tool-precheck'
-                ? 45000
-                : 30000;
+          : apiPath === '/ops/workspace.storage.cleanup'
+            ? 120000
+            : apiPath.startsWith('/ops/media.')
+              ? 95000
+              : apiPath.startsWith('/ops/workspace.cloud_sync.') || apiPath === '/ops/workspace.storage.inspect'
+                ? 60000
+                : apiPath === '/assistant/runtime/tool-precheck'
+                  ? 45000
+                  : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',

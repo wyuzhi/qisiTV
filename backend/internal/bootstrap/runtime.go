@@ -78,7 +78,8 @@ type Runtime struct {
 	serveErr             chan error
 	started              atomic.Bool
 	closed               atomic.Bool
-	safeModeRequested      atomic.Bool
+	migratingFlag        *atomic.Bool
+	safeModeRequested    atomic.Bool
 	closeOnce              sync.Once
 	closedCh               chan struct{}
 	workspaceBootstrapOnce sync.Once
@@ -213,6 +214,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	svc.SetBeefTV(beefTVConnection)
 	cloudSyncSvc := cloudsync.NewService(db, asset.NewFileStore(cfg.DataDir), svc.CanvasService(), cloudsync.NewBeefTVCredentialProvider(beefTVConnection), "")
 	cloudSyncSvc.SetTempDir(cloudsync.DefaultTempDir(cfg.DataDir))
+	storageCleanupSvc, migratingFlag := wireStorageCleanup(cfg.DataDir, repo, svc, cloudSyncSvc)
 	allowedLocalMountRoots := cfg.LocalMountAllowedRoots
 	if len(allowedLocalMountRoots) == 0 && cfg.Profile != ProfileDesktop {
 		allowedLocalMountRoots = localmount.ParseAllowedRoots(os.Getenv("CANVAS_LOCAL_MOUNT_ROOTS"))
@@ -336,6 +338,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		Generation:         localRoot.Generation,
 		BeefTV:             beefTVConnection,
 		CloudSync:          cloudSyncSvc,
+		StorageCleanup:     storageCleanupSvc,
 		WorkspaceSettings:  workspaceSettingsSvc,
 		AssistantHost:      assistantHost,
 		ReadDB:             readDB,
@@ -382,6 +385,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		serveErr:               make(chan error, 1),
 		closedCh:               make(chan struct{}),
 		workspaceBootstrapDone: make(chan struct{}),
+		migratingFlag:          migratingFlag,
 	}
 	rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/media/") {
@@ -728,10 +732,6 @@ func (r *Runtime) SetLocalMountDirTokenResolver(resolver localmount.DirTokenReso
 	if r != nil && r.localMounts != nil {
 		r.localMounts.SetDirTokenResolver(resolver)
 	}
-}
-
-func (r *Runtime) PrepareStorageMigration(ctx context.Context) (func(), error) {
-	return r.service.PrepareStorageMigration(ctx)
 }
 
 func (r *Runtime) cancelAssistantStartup() chan struct{} {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -505,12 +506,12 @@ func (m *deletedGenerationOutputMatcher) matches(tx *gorm.DB, userID string, tas
 	return false, nil
 }
 
-// isRetainedCompletedGenerationOutput reports whether a completed task's
-// generation_output result row is still live (not asset_deleted) and will NOT
-// be tombstoned by deleting the assets in matcher, so its referenced resource
-// must be retained.
-func isRetainedCompletedGenerationOutput(tx *gorm.DB, userID string, resultKind string, taskID string, payloadJSON string, matcher *deletedGenerationOutputMatcher) (bool, error) {
-	if strings.TrimSpace(resultKind) != "generation_output" || matcher == nil {
+// isRetainedCompletedGenerationOutput reports whether a terminal settled task's
+// generation_output result row is still live (not asset_deleted, not being
+// tombstoned by matcher, and either unmaterialized or backed by a surviving
+// asset), so its referenced resource must be retained.
+func isRetainedCompletedGenerationOutput(tx *gorm.DB, userID string, resultKind string, taskID string, payloadJSON string, excludingAssetIDs []string, matcher *deletedGenerationOutputMatcher) (bool, error) {
+	if strings.TrimSpace(resultKind) != "generation_output" {
 		return false, nil
 	}
 	var doc map[string]any
@@ -520,11 +521,31 @@ func isRetainedCompletedGenerationOutput(tx *gorm.DB, userID string, resultKind 
 	if code, _ := doc["materializationErrorCode"].(string); strings.TrimSpace(code) == "asset_deleted" {
 		return false, nil
 	}
-	willTombstone, err := matcher.matches(tx, userID, taskID, doc)
-	if err != nil {
+	if matcher != nil {
+		willTombstone, err := matcher.matches(tx, userID, taskID, doc)
+		if err != nil {
+			return false, err
+		}
+		if willTombstone {
+			return false, nil
+		}
+	}
+	matID, _ := doc["materializedAssetId"].(string)
+	matID = strings.TrimSpace(matID)
+	if matID == "" {
+		return true, nil
+	}
+	if slices.Contains(excludingAssetIDs, matID) {
+		return false, nil
+	}
+	if !tx.Migrator().HasTable(&model.Asset{}) {
+		return true, nil
+	}
+	var liveAssetCount int64
+	if err := tx.Model(&model.Asset{}).Where("id = ? AND user_id = ?", matID, userID).Count(&liveAssetCount).Error; err != nil {
 		return false, err
 	}
-	return !willTombstone, nil
+	return liveAssetCount > 0, nil
 }
 
 func docOutputIndex(doc map[string]any) (int, bool) {
@@ -714,6 +735,11 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetID string, twi
 		}
 		if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.ArkPrivateAssetBinding{}).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&model.CloudSyncBlobCache{}) {
+			if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.CloudSyncBlobCache{}).Error; err != nil {
+				return err
+			}
 		}
 		var resources []model.Resource
 		if err := tx.Where("user_id = ? AND id IN ?", userID, resourceIDs).Find(&resources).Error; err != nil {

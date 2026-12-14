@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -261,16 +262,149 @@ func (r *Repository) MarkPlaybackNone(id string) (bool, error) {
 }
 
 func (r *Repository) ResourceCleanupCandidates(incompleteBefore time.Time, readyBefore time.Time, limit int) ([]model.Resource, error) {
+	return r.ResourceCleanupCandidatesAfter(incompleteBefore, readyBefore, "", limit)
+}
+
+func (r *Repository) ResourceCleanupCandidatesAfter(incompleteBefore time.Time, readyBefore time.Time, afterID string, limit int) ([]model.Resource, error) {
 	var resources []model.Resource
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	err := r.db.Where(
-		"(status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ?)",
-		[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, incompleteBefore,
-		model.ResourceStatusReady, readyBefore,
-	).Order("created_at asc, id asc").Limit(limit).Find(&resources).Error
+	var q *gorm.DB
+	if r.db.Dialector.Name() == "sqlite" {
+		readyCutoff := readyBefore.UTC().Format(time.RFC3339Nano)
+		q = r.db.Where(
+			"((status IN ? AND julianday(updated_at) <= julianday(?)) OR (status = ? AND julianday(created_at) <= julianday(?) AND julianday(updated_at) <= julianday(?)))",
+			[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, incompleteBefore.UTC().Format(time.RFC3339Nano),
+			model.ResourceStatusReady, readyCutoff, readyCutoff,
+		)
+	} else {
+		q = r.db.Where(
+			"((status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ? AND updated_at <= ?))",
+			[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, incompleteBefore,
+			model.ResourceStatusReady, readyBefore, readyBefore,
+		)
+	}
+	if afterID != "" {
+		q = q.Where("id > ?", afterID)
+	}
+	err := q.Order("id asc").Limit(limit).Find(&resources).Error
 	return resources, err
+}
+
+// ManualResourceCleanupCandidatesAfter scans detached resource candidates for a
+// single user older than cutoff (checking both created_at and updated_at on
+// ready rows so recently synced or uploaded resources stay protected).
+func (r *Repository) ManualResourceCleanupCandidatesAfter(userID string, cutoff time.Time, afterID string, limit int) ([]model.Resource, error) {
+	var resources []model.Resource
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var q *gorm.DB
+	if r.db.Dialector.Name() == "sqlite" {
+		cutoffStr := cutoff.UTC().Format(time.RFC3339Nano)
+		q = r.db.Where("user_id = ?", userID).Where(
+			"((status IN ? AND julianday(updated_at) <= julianday(?)) OR (status = ? AND julianday(created_at) <= julianday(?) AND julianday(updated_at) <= julianday(?)))",
+			[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, cutoffStr,
+			model.ResourceStatusReady, cutoffStr, cutoffStr,
+		)
+	} else {
+		q = r.db.Where("user_id = ?", userID).Where(
+			"((status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ? AND updated_at <= ?))",
+			[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, cutoff,
+			model.ResourceStatusReady, cutoff, cutoff,
+		)
+	}
+	if afterID != "" {
+		q = q.Where("id > ?", afterID)
+	}
+	err := q.Order("id asc").Limit(limit).Find(&resources).Error
+	return resources, err
+}
+
+func normalizeTrackedObjectKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	slashed := strings.ReplaceAll(trimmed, "\\", "/")
+	cleaned := path.Clean(slashed)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return ""
+	}
+	return cleaned
+}
+
+// LocalTrackedObjectKeys returns every slash-normalized local object_key still
+// referenced by either resources or pending resource_deletion_jobs.
+func (r *Repository) LocalTrackedObjectKeys() (map[string]struct{}, error) {
+	keys := map[string]struct{}{}
+	const localFilter = "LOWER(TRIM(COALESCE(provider, ''))) IN ('', 'local') AND TRIM(COALESCE(object_key, '')) <> ''"
+	if r.db.Migrator().HasTable(&model.Resource{}) {
+		var resourceKeys []string
+		if err := r.db.Table("resources").
+			Distinct("object_key").
+			Where(localFilter).
+			Pluck("object_key", &resourceKeys).Error; err != nil {
+			return nil, err
+		}
+		for _, k := range resourceKeys {
+			if normalized := normalizeTrackedObjectKey(k); normalized != "" {
+				keys[normalized] = struct{}{}
+			}
+		}
+	}
+	if r.db.Migrator().HasTable(&model.ResourceDeletionJob{}) {
+		var jobKeys []string
+		if err := r.db.Table("resource_deletion_jobs").
+			Distinct("object_key").
+			Where(localFilter).
+			Pluck("object_key", &jobKeys).Error; err != nil {
+			return nil, err
+		}
+		for _, k := range jobKeys {
+			if normalized := normalizeTrackedObjectKey(k); normalized != "" {
+				keys[normalized] = struct{}{}
+			}
+		}
+	}
+	return keys, nil
+}
+
+// HasAnyActiveGenerationTasks reports whether any workspace task is queued,
+// running, or in an active/recoverable delivery stage whose scratch/download
+// files must not be cleaned.
+func (r *Repository) HasAnyActiveGenerationTasks() (bool, error) {
+	if !r.db.Migrator().HasTable(&model.Task{}) {
+		return false, nil
+	}
+	var count int64
+	err := r.db.Model(&model.Task{}).
+		Where("status IN ? OR stage IN ?",
+			[]model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning},
+			[]string{
+				model.TaskStageFetchingResult,
+				"fetching_result",
+				model.TaskStageDeliveryPaused,
+				model.TaskStageDeliveryTimedOut,
+				"submission_unknown",
+				"已暂停，等待手动继续",
+			},
+		).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// IncrementalVacuum returns freed SQLite pages to the OS when incremental
+// auto_vacuum is active; it is a no-op on other drivers.
+func (r *Repository) IncrementalVacuum(pages int) error {
+	if r == nil || r.db == nil || r.db.Dialector == nil || r.db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	if pages <= 0 {
+		pages = 4000
+	}
+	return r.db.Exec(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)).Error
 }
 func (r *Repository) Assets(userID string) ([]model.Asset, error) {
 	var assets []model.Asset

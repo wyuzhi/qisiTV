@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -505,4 +508,69 @@ func TestStartDeletionWorkerRearmsAndConvergesAfterStaleWatermark(t *testing.T) 
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("expected busy-deferred detached cleanup to re-arm and converge (calls=%d)", staleRepo.deleteCalls.Load())
+}
+
+func TestCleanupDetachedResourcesPaginatesBeyond500LiveResourcesAndCleansPlaybackCopy(t *testing.T) {
+	svc, repo, dataDir := newTestDomain(t)
+	if err := database.MigrateLocalSchema(repo.DB()); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	// Seed 505 live referenced resources so any LIMIT-500 starvation bug would
+	// never reach resource #506 ("zzz-orphan-506").
+	liveBatch := make([]model.Resource, 0, 505)
+	assetBatch := make([]model.Asset, 0, 505)
+	for i := 0; i < 505; i++ {
+		id := fmt.Sprintf("aaa-live-%04d", i)
+		liveBatch = append(liveBatch, model.Resource{
+			ID: id, UserID: "owner", Kind: "image", Status: model.ResourceStatusReady,
+			Provider: "local", ObjectKey: "users/owner/image/" + id + ".png", CreatedAt: old, UpdatedAt: old,
+		})
+		assetBatch = append(assetBatch, model.Asset{
+			ID: "asset-" + id, UserID: "owner", Title: id,
+			PayloadJSON: `{"storageKey":"resource:` + id + `"}`, CreatedAt: old, UpdatedAt: old,
+		})
+	}
+	if err := repo.DB().CreateInBatches(&liveBatch, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DB().CreateInBatches(&assetBatch, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	orphanID := "zzz-orphan-506"
+	orphanKey := "users/owner/video/" + orphanID + ".mp4"
+	if err := NewFileStore(dataDir).Write(orphanKey, bytes.NewReader([]byte("video"))); err != nil {
+		t.Fatal(err)
+	}
+	playbackPath := filepath.Join(dataDir, "playback", orphanID+".mp4")
+	if err := os.MkdirAll(filepath.Dir(playbackPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(playbackPath, []byte("h264"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DB().Create(&model.Resource{
+		ID: orphanID, UserID: "owner", Kind: "video", Status: model.ResourceStatusReady,
+		Provider: "local", ObjectKey: orphanKey, CreatedAt: old, UpdatedAt: old,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	svc.CleanupDetachedResources()
+	if _, err := svc.DrainDeletionJobsSync(context.Background(), 10); err != nil {
+		t.Fatalf("DrainDeletionJobsSync() error = %v", err)
+	}
+	var orphanCount, liveCount int64
+	if err := repo.DB().Model(&model.Resource{}).Where("id = ?", orphanID).Count(&orphanCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DB().Model(&model.Resource{}).Where("id LIKE 'aaa-live-%'").Count(&liveCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if orphanCount != 0 || liveCount != 505 {
+		t.Fatalf("pagination cleanup mismatch: orphan=%d live=%d", orphanCount, liveCount)
+	}
+	if _, err := os.Stat(playbackPath); !os.IsNotExist(err) {
+		t.Fatalf("expected playback transcode %s to be deleted alongside resource, stat err=%v", playbackPath, err)
+	}
 }
