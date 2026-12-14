@@ -191,6 +191,8 @@ func runsOutsideOperationTx(op string) bool {
 		"canvas.video.split_shots", "canvas.image.split_grid",
 		"canvas.media.upscale", "canvas.video.smart_erase",
 		"workspace.channel.upsert", "workspace.web_search.configure", "workspace.settings.update",
+		"workspace.cloud_sync.push", "workspace.cloud_sync.pull", "workspace.cloud_sync.restore",
+		"workspace.cloud_sync.remove", "workspace.cloud_sync.purge_trash", "workspace.cloud_sync.preferences",
 		"plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install", "skill.draft",
 		"localmount.materialize":
@@ -207,6 +209,8 @@ func runningReceiptLease(op string) time.Duration {
 	switch op {
 	case "skill.script.run":
 		return 45 * time.Minute
+	case "workspace.cloud_sync.push", "workspace.cloud_sync.pull", "workspace.cloud_sync.restore":
+		return 10 * time.Minute
 	case "canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
 		"canvas.video.split_shots", "canvas.image.split_grid",
 		"canvas.media.upscale", "canvas.video.smart_erase", "localmount.materialize":

@@ -23,7 +23,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.get",
 		Category:        "workspace",
-		Summary:         "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+		Summary:         "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
 		ReadOnly:        true,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -39,7 +39,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.update",
 		Category:        "workspace",
-		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
 		ReadOnly:        false,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -97,7 +97,7 @@ func opWorkspaceSettingsGet(ctx *Context, _ json.RawMessage) (any, error) {
 	return map[string]any{
 		"settings": snap,
 		"notes": []string{
-			"普通偏好（自动下载开关、视频默认声音、外观、提示音开关/样式/音量、同时生成任务数、画布设置、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
+			"普通偏好（自动下载开关、视频默认声音、外观、提示音开关/样式/音量、同时生成任务数、云同步并发数、画布设置、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
 			"修改自定义自动下载目录（非空路径）、切换网络代理模式或设置非空本地 Whisper 字幕服务地址时，内置助手会自动弹出确认卡经用户确认后生效；已授权读写权限的外部客户端（如 Codex / Claude Code）也可直接调用并由后端校验安全性。",
 			"工作区数据目录迁移与深度捕捉组件安装涉及系统弹窗和大文件迁移，可在画布上通过 canvas.ui.control(action=\"open_settings\", settingsSection=\"storage\") 带用户打开存储设置页。",
 		},

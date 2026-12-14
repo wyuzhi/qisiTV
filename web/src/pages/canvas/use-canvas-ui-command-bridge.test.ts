@@ -96,6 +96,7 @@ function createTestTarget(readOnly = false) {
         },
         openAssistant: () => record("openAssistant"),
         closeAssistant: () => record("closeAssistant"),
+        setCloudSyncOpen: (open) => record("setCloudSyncOpen", open),
         openSettings: (section) => record("openSettings", section),
         workflowsRef: {
             current: {
@@ -153,6 +154,11 @@ test("opens, seeks, and closes timeline editor and node panels", () => {
     assert.equal(executeCanvasUiCommand({ id: "10b", canvasId: "c1", action: "open_panel", panel: "workflows" }, target), true);
     assert.equal(callsOf("openLibrary").length, 1);
 
+    assert.equal(executeCanvasUiCommand({ id: "10f", canvasId: "c1", action: "open_panel", panel: "cloud_sync" }, target), true);
+    assert.deepEqual(callsOf("setCloudSyncOpen"), [[true]]);
+    assert.equal(executeCanvasUiCommand({ id: "10g", canvasId: "c1", action: "close_panel", panel: "cloud_sync" }, target), true);
+    assert.deepEqual(callsOf("setCloudSyncOpen"), [[true], [false]]);
+
     assert.equal(executeCanvasUiCommand({ id: "10c", canvasId: "c1", action: "open_panel", panel: "mask_edit", nodeId: "node-image-1" }, target), true);
     assert.deepEqual(callsOf("setMaskEditNodeId"), [["node-image-1"]]);
     assert.equal(executeCanvasUiCommand({ id: "10d", canvasId: "c1", action: "open_panel", panel: "angle", nodeId: "node-image-1" }, target), true);
@@ -183,8 +189,10 @@ test("respects readOnly mode, enforces node types, and recognizes managed recove
 
     assert.equal(executeCanvasUiCommand({ id: "12b", canvasId: "c1", action: "open_panel", panel: "text_editor", nodeId: "node-text-1" }, target), false);
     assert.equal(executeCanvasUiCommand({ id: "12c", canvasId: "c1", action: "open_panel", panel: "director", nodeId: "node-video-1" }, target), false);
+    assert.equal(executeCanvasUiCommand({ id: "12d", canvasId: "c1", action: "open_panel", panel: "cloud_sync" }, target), false);
     assert.equal(callsOf("openTextNodeEditor").length, 0);
     assert.equal(callsOf("setDirectorNodeId").length, 0);
+    assert.equal(callsOf("setCloudSyncOpen").length, 0);
 
     assert.equal(executeCanvasUiCommand({ id: "13", canvasId: "c1", action: "focus_node", nodeId: "does-not-exist" }, target), false);
     assert.equal(callsOf("focusCanvasNode").length, 0);

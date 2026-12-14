@@ -115,9 +115,21 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		"workspace.channel.list", "workspace.channel.probe", "workspace.channel.upsert",
 		"workspace.web_search.configure",
 		"workspace.settings.get", "workspace.settings.update",
+		"workspace.cloud_sync.status", "workspace.cloud_sync.list",
+		"workspace.cloud_sync.purge_trash", "workspace.cloud_sync.preferences",
 		"plugin.catalog", "plugin.market.search", "plugin.protocol.inspect", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install":
 		return nil
+	case "workspace.cloud_sync.revisions":
+		if strings.TrimSpace(args.CanvasID) == "" || s.canvasAllowed(args.CanvasID) {
+			return nil
+		}
+		return denied("只能查看当前画布的云端历史版本")
+	case "workspace.cloud_sync.push", "workspace.cloud_sync.pull", "workspace.cloud_sync.restore", "workspace.cloud_sync.remove":
+		if strings.TrimSpace(args.CanvasID) == "" || args.CanvasID == s.CanvasID {
+			return nil
+		}
+		return denied("画布模式下只能同步当前画布；跨画布同步请切换到「全部」模式或打开云同步窗口")
 	case "skill.publish.status":
 		if args.CanvasID == s.CanvasID {
 			return nil

@@ -1,6 +1,6 @@
 ---
 name: beeftv-canvas-guide
-description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口、节点能力、提示词增强开关、工作区设置或常见排查疑问，并需要用 canvas.ui.control 聚焦节点/打开设置或编辑面板时使用。不适合第三方模型 API 接入与协议插件排错（走 beeftv-ecosystem）或整片短剧创作编排（走 14811816970252）。
+description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口、节点能力、提示词增强开关、画布云同步与会员团队协作、工作区设置或常见排查疑问，并需要用 canvas.ui.control 聚焦节点/打开云同步或编辑面板时使用。不适合第三方模型 API 接入与协议插件排错（走 beeftv-ecosystem）或整片短剧创作编排（走 14811816970252）。
 ---
 
 # BeefTV 画布使用与界面操作指南
@@ -68,7 +68,7 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 图片节点手绘/精修接力：`mask_edit`（局部重绘涂抹）、`crop`（裁切）、`annotation`（手绘标注）、`angle`（3D 多角度）、`lighting`（打光）、`emotion`（表情调整）、`image_resize`（调整像素尺寸）
   - 视频节点：`subtitle`（字幕编辑）、`subtitle_erase`（去字幕/水印/打码弹窗）、`frames`（抽帧弹窗）
   - 文本 / 分镜 / 绘图：`text_editor`、`script_editor`、`drawing`
-  - 画布全局面板：`history`（生成历史）、`style_picker`（风格选择）、`node_search`（节点搜索）、`workflows`（工作流库）
+  - 画布全局面板：`history`（生成历史）、`style_picker`（风格选择）、`node_search`（节点搜索）、`workflows`（工作流库）、`cloud_sync`（画布云同步弹窗）
 
 ## 5. 工作区设置、自动下载与默认声音（`workspace.settings.get` / `workspace.settings.update`）
 
@@ -85,6 +85,7 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 外观主题：`theme`（`dark` / `light` / `system`）
   - 任务完成提示音：`taskCompletionSound`（`true` / `false`，画布生成与内置助手完成都会触发）、提示音样式 `taskCompletionSoundPreset`（`chime` 清脆双音 / `glass` 水晶铃声 / `marimba` 木琴三连 / `chord` 暖调和弦 / `bubble` 水滴气泡 / `bell` 风铃轻响）与本地音量 `taskCompletionSoundVolume`（`0–100`，默认 `80`，`0` 为静音）
   - 同时生成任务数：`taskWorkerConcurrency`（`1–100`，默认 `24`，修改后立即生效，无需重启；手动入口：统一设置中心 →「通用设置」→「同时生成任务数」）
+  - 云同步并发数：`cloudSyncConcurrency`（`1–12`，默认 `6`，控制上传/下载素材的同时传输文件数，千兆宽带可调 `8–12`，弱网建议 `2–4`，修改后立即生效；手动入口：统一设置中心 →「通用设置」→「云同步并发数」）
   - 画布交互：`canvasMinimap`（小地图）、`canvasSnapToGrid`（网格吸附）、`canvasShowConnections`（显示连线）、`canvasWheelBehavior`（`auto` / `zoom` / `pan`）、`canvasAgentFollow`（镜头自动跟随）、`canvasMediaPerformance`（`auto` / `quality` / `performance`）
   - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`；手动入口：统一设置中心 →「存储与缓存」→「高级选项」）
   - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`；手动入口：统一设置中心 →「模型与渠道」）
@@ -98,7 +99,32 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - `mcp`（外部工具 MCP）：配对外部 Agent（Codex / Claude Code 等）或连接外部 MCP 服务器。
   - `general`（通用设置）、`account`（账号与余额）、`models` / `channels`（模型与渠道）、`diagnostics`（问题诊断）、`plugins`（插件管理页）。
 
-## 6. 常见排查与权限说明
+## 6. 画布云同步、个人/团队空间与会员（`workspace.cloud_sync.*`）
+
+当用户问「帮我开启云同步」「把当前画布同步到云端」「拉一下云端最新画布」「我云空间还剩多少」「同步我的外观和 AGENTS.md」「恢复到上一个云端版本」「团队空间怎么用」时，**优先直接用 `workspace.cloud_sync.*` 工具查询与代办，并用 `canvas.ui.control` 打开对应窗口**：
+
+- **如何帮用户「开启云同步」**：
+  - 画布云同步**没有单独开关**，登录 `beeftv.cn` 账号即免费启用（Free 免费版含 `1 GB` 存储、`5 GB/月` 下载流量、`7 天` 历史，**不扣减一分钱算力余额**，且采用手动上传/拉取，不会在后台偷偷自动上传）。
+  - 先调 `workspace.cloud_sync.status` 检查连接状态：
+    - 若 `connected: false`（未登录 `beeftv.cn`）：直接说明登录即免费启用，并调 `canvas.ui.control(action="open_settings", settingsSection="account")` 帮用户原地弹开 **「设置 → 账号与余额」** 登录页。
+    - 若 `connected: true`（已登录）：回报当前空间套餐、已用存储/月下载流量、可切换的个人/团队空间，并按用户要求直接调用 `workspace.cloud_sync.push` 上传当前画布，或调 `canvas.ui.control(action="open_panel", panel="cloud_sync")` 弹开云同步窗口。
+- **人机同权的 9 个云同步工具（内置助手与外部 MCP 共用；默认「画布」模式聚焦同步当前画布，跨画布同步或拉取其他「仅云端」画布请切「全部」模式或调用 `canvas.ui.control(open_panel, cloud_sync)` 弹开云同步窗）**：
+  - `workspace.cloud_sync.status`（查登录、个人/团队空间、存储与月下载配额、回收站与偏好状态）
+  - `workspace.cloud_sync.list`（列出个人空间或指定 `teamId` 团队空间的本地/云端画布同步状态：`synced` / `ahead` / `behind` / `diverged` / `local_only` / `cloud_only` 与 `syncedInOtherSpace`）
+  - `workspace.cloud_sync.push`（上传当前画布或指定 `canvasId`，默认上传个人空间且自动按节点安全合并并保留折叠冲突副本；传 `teamId` 上传到团队空间时会先弹出确认卡防误传私人草稿）
+  - `workspace.cloud_sync.pull`（从云端拉取画布及引用素材到本地并实时刷新界面；默认安全合并，传 `forceOverwrite: true` 覆盖本地未上传改动时需经确认卡）
+  - `workspace.cloud_sync.revisions`（查画布的云端历史版本列表：版本号、操作人、设备名、摘要与时间；注意画布右上角「版本记录」是单机本地快照，跨设备回溯看「云端历史版本」）
+  - `workspace.cloud_sync.restore`（安全恢复到指定云端版本号：先自动备份本机再发布为全新的云端版本号、不删旧历史；需经用户确认卡）
+  - `workspace.cloud_sync.remove`（将画布移出云端进入 1 天回收站，**绝不删除本机文件**；需经用户确认卡）
+  - `workspace.cloud_sync.purge_trash`（立即清空个人或团队回收站释放空间，团队空间仅所有者与管理员可操作；需经用户确认卡）
+  - `workspace.cloud_sync.preferences`（`action: "push"` 上传外观、画布交互偏好、`AGENTS.md` 与快捷指令模板，绝不含密钥和代理；`action: "pull"` 拉回覆盖本机偏好时需经确认卡）
+- **同步范围与会员/团队要点（如实告知用户）**：
+  - **随画布同步**：节点、连线、提示词、参数、涂鸦、抽卡历史、画布内多轨时间线与字幕、引用到的原图/视频/音频（单文件上限 `500 MB`，超限会明确报错不静默跳过，相同素材自动去重只占一份空间）及脱敏后的私人助手会话。
+  - **仅留本机**：API Key、渠道密钥、代理设置、本地路径、挂载的本地文件夹/NAS、全局主体卡库、多集共享设定集与已装插件/技能（已放到画布里引用的参考图/音会随画布同步；迁移整套本地库可用 `.zip` 备份）。
+  - **套餐与到期规则**：Free（`¥0`，`1 GB` / `5 GB/月` / `7 天`）、Pro 个人版（`¥29/月` 或 `¥299/年`，`50 GB` / `100 GB/月` / `30 天`）、Studio 团队版（`¥299/月` 或 `¥2,980/年`，含创建者共 `5` 席位，`200 GB` 共享存储 / `1 TB/月` 共享下载 / `90 天` 历史）；全部走微信/支付宝单次扫码独立结算，不扣算力余额、无自动续费；到期后有 **14 天保护期**（仍可拉回本地、不删本机文件）；可在桌面端云同步弹窗内直接升级或前往 `beeftv.cn/console/membership` 管理团队与共享算力池。
+  - **手动界面入口**：左侧「项目」页顶栏 **「云同步」** 按钮，或画布右上角 **云朵图标**。
+
+## 7. 常见排查与权限说明
 
 - **生成失败怎么查**：先看制作现场摘要和节点的真实错误摘要（或 `task.get`），原样告知真实失败原因；可取回结果的任务提示用户优先恢复原结果，不重复扣费提交。
 - **价格与模型支持**：一律先查 `model.catalog` 和 `generation.estimate`，不凭印象猜分辨率、时长或报价。

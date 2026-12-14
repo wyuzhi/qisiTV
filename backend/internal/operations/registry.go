@@ -40,6 +40,7 @@ type Context struct {
 	WebSearch         WebSearchHost
 	LocalMount        LocalMountHost
 	WorkspaceSettings WorkspaceSettingsHost
+	CloudSync         CloudSyncHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -117,6 +118,7 @@ type Registry struct {
 	webSearch         WebSearchHost
 	localMount        LocalMountHost
 	workspaceSettings WorkspaceSettingsHost
+	cloudSync         CloudSyncHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -168,6 +170,12 @@ func (r *Registry) SetLocalMountHost(host LocalMountHost) {
 func (r *Registry) SetWorkspaceSettingsHost(host WorkspaceSettingsHost) {
 	if r != nil {
 		r.workspaceSettings = host
+	}
+}
+
+func (r *Registry) SetCloudSyncHost(host CloudSyncHost) {
+	if r != nil {
+		r.cloudSync = host
 	}
 }
 
@@ -477,11 +485,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	outcome, err := r.store.runDomainInTx(runCtx, runReq, r.binder, func(tx *gorm.DB, domain Domain) ([]byte, error) {
 		activeDomain = domain
 		// 撤销外部写入本身是回退动作，不能再记成一次新的外部写入。
-		trackCanvasWrite := !op.ReadOnly && op.ID != "skill.script.run" && op.ID != "canvas.external.write.undo" && strings.TrimSpace(target.CanvasID) != ""
+		trackCanvasWrite := !op.ReadOnly && op.ID != "skill.script.run" && op.ID != "canvas.external.write.undo" && !strings.HasPrefix(op.ID, "workspace.cloud_sync.") && strings.TrimSpace(target.CanvasID) != ""
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings, CloudSync: r.cloudSync}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

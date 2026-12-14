@@ -54,6 +54,7 @@ export type CanvasUiCommandBridgeTarget = {
     >;
     openAssistant?: () => void;
     closeAssistant?: () => void;
+    setCloudSyncOpen?: (open: boolean) => void;
     openSettings?: (section: string) => void;
     workflowsRef?: RefObject<CanvasWorkflowsHandle | null>;
     requestTimelineSeek: (timeMs: number, play?: boolean) => void;
@@ -73,6 +74,7 @@ function closeAllOverlayPanels(target: CanvasUiCommandBridgeTarget) {
     dialogs.setGenerationHistoryOpen(false);
     dialogs.setStylePickerOpen(false);
     dialogs.setNodeSearchOpen(false);
+    target.setCloudSyncOpen?.(false);
     mediaTools.setSubtitleEraseNodeId(null);
     mediaTools.closeFrameDialog();
     mediaTools.setMaskEditNodeId(null);
@@ -257,6 +259,10 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     if (target.readOnly) return false;
                     target.workflowsRef?.current?.openLibrary();
                     return true;
+                case "cloud_sync":
+                    if (target.readOnly || !target.setCloudSyncOpen) return false;
+                    target.setCloudSyncOpen(true);
+                    return true;
                 default:
                     return false;
             }
@@ -335,6 +341,10 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     return true;
                 case "workflows":
                     target.workflowsRef?.current?.closeLibrary();
+                    return true;
+                case "cloud_sync":
+                    if (!target.setCloudSyncOpen) return false;
+                    target.setCloudSyncOpen(false);
                     return true;
                 default:
                     return false;

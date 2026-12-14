@@ -3228,9 +3228,10 @@
             "node_search",
             "assistant",
             "workflows",
+            "cloud_sync",
             "all"
           ],
-          "description": "open_panel / close_panel 目标面板（all 仅用于 close_panel）"
+          "description": "open_panel / close_panel 目标面板（cloud_sync 打开画布云同步弹窗；all 仅用于 close_panel）"
         },
         "settingsSection": {
           "type": "string",
@@ -5881,9 +5882,314 @@
     "noTurnCanvas": true
   },
   {
+    "id": "workspace.cloud_sync.list",
+    "category": "workspace",
+    "summary": "列出个人空间或指定团队空间中的全部本地与云端画布同步状态（已同步、有本地改动、仅云端、未上传、已在其他空间同步）与所属项目分组",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "description": "可选团队空间 ID；留空表示列出个人云空间"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.preferences",
+    "category": "workspace",
+    "summary": "同步个人安全偏好与助手指令（外观、画布交互偏好、AGENTS.md 与快捷指令，不含密钥和代理）；action=push 上传，action=pull 从云端拉回本机（pull 需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "push 上传本机偏好到云端；pull 从云端拉取覆盖本机偏好与 AGENTS.md（需用户确认）",
+          "enum": [
+            "push",
+            "pull"
+          ],
+          "type": "string"
+        },
+        "force": {
+          "description": "action=push 时是否覆盖云端较新偏好（默认 true）",
+          "type": "boolean"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.pull",
+    "category": "workspace",
+    "summary": "从个人空间或指定团队空间拉取云端画布及引用素材到本地（默认安全合并，不丢未上传改动；forceOverwrite=true 强制覆盖本地时内置助手需先经用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "description": "要拉取的画布 ID；在画布对话中省略时默认拉取当前画布",
+          "type": "string"
+        },
+        "forceOverwrite": {
+          "description": "是否放弃本地未上传差异直接覆盖为云端最新版（默认 false；设为 true 需用户确认）",
+          "type": "boolean"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "teamId": {
+          "description": "可选团队空间 ID；留空从个人云空间拉取",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.purge_trash",
+    "category": "workspace",
+    "summary": "立即清空个人空间或团队空间的云端回收站释放存储空间（团队空间仅所有者与管理员可操作；内置助手调用需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "teamId": {
+          "description": "可选团队空间 ID；留空清空个人空间回收站",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "unsafe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.push",
+    "category": "workspace",
+    "summary": "将当前画布或指定画布（含引用原图/视频/音频、时间线与脱敏助手会话）上传到个人空间或指定团队空间；传 teamId 上传到团队空间时内置助手会先经用户确认",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "autoResolve": {
+          "description": "云端有更新时是否自动按节点合并并保留折叠冲突副本（默认 true）",
+          "type": "boolean"
+        },
+        "canvasId": {
+          "description": "要上传的画布 ID；在画布对话中省略时默认上传当前画布",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "summary": {
+          "description": "可选本次云端版本说明（如：完成第 1 集初剪）",
+          "type": "string"
+        },
+        "teamId": {
+          "description": "可选团队空间 ID；留空上传到个人云空间，填写则上传到对应团队空间（需用户确认）",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.remove",
+    "category": "workspace",
+    "summary": "将画布从云端移除进入 1 天回收站（绝不删除本机画布和素材；内置助手调用需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "description": "要移出云端的画布 ID；在画布对话中省略时默认当前画布",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "teamId": {
+          "description": "可选团队空间 ID；留空操作个人云空间",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "unsafe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.restore",
+    "category": "workspace",
+    "summary": "将画布安全恢复到指定的云端历史版本（先自动备份当前本机画布并发布为新的云端版本号，不删旧历史；内置助手调用需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "description": "目标画布 ID；在画布对话中省略时默认恢复当前画布",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "revision": {
+          "description": "要恢复的目标云端版本号（正整数，如 2）",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "teamId": {
+          "description": "可选团队空间 ID；留空操作个人云空间",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "unsafe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.revisions",
+    "category": "workspace",
+    "summary": "查看指定画布的云端历史版本列表（版本号、操作人、设备名、摘要与上传时间）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "canvasId": {
+          "type": "string",
+          "description": "目标画布 ID；在画布对话中省略时默认查当前画布"
+        },
+        "teamId": {
+          "type": "string",
+          "description": "可选团队空间 ID；留空查个人云空间"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "返回条数上限（默认 20，最多 100）"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.status",
+    "category": "workspace",
+    "summary": "查询画布云同步状态、账号连接、个人/团队空间列表、云存储与月下载流量配额、回收站数量及个人偏好同步状态",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "teamId": {
+          "type": "string",
+          "description": "可选团队空间 ID；留空表示查询个人云空间"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
     "id": "workspace.settings.get",
     "category": "workspace",
-    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -5902,7 +6208,7 @@
   {
     "id": "workspace.settings.update",
     "category": "workspace",
-    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、同时生成任务数、云同步并发数、画布偏好、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
     "readOnly": false,
     "scope": "workspace_read",
     "params": {

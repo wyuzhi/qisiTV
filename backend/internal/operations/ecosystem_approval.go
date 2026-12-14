@@ -30,6 +30,12 @@ func IsEcosystemApprovalOp(opName string) bool {
 	case "workspace.channel.upsert",
 		"workspace.web_search.configure",
 		"workspace.settings.update",
+		"workspace.cloud_sync.push",
+		"workspace.cloud_sync.pull",
+		"workspace.cloud_sync.restore",
+		"workspace.cloud_sync.remove",
+		"workspace.cloud_sync.purge_trash",
+		"workspace.cloud_sync.preferences",
 		"plugin.protocol.install",
 		"plugin.install",
 		"skill.market.install",
@@ -353,6 +359,14 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 	case "workspace.settings.update":
 		return buildWorkspaceSettingsApprovalDigest(canvasID, rawParams)
 
+	case "workspace.cloud_sync.push",
+		"workspace.cloud_sync.pull",
+		"workspace.cloud_sync.restore",
+		"workspace.cloud_sync.remove",
+		"workspace.cloud_sync.purge_trash",
+		"workspace.cloud_sync.preferences":
+		return buildCloudSyncApprovalDigest(opName, canvasID, rawParams)
+
 	case "plugin.protocol.install":
 		var args pluginProtocolInstallArgs
 		if err := json.Unmarshal(rawParams, &args); err != nil {
@@ -475,6 +489,9 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 		if json.Unmarshal(req.Params, &settingsReq) == nil && !settingsReq.RequiresApproval() {
 			return ToolPrecheckResult{Decision: "allow", Reason: "safe_workspace_preference"}, true, nil
 		}
+	}
+	if strings.HasPrefix(opName, "workspace.cloud_sync.") && !cloudSyncOpRequiresApproval(opName, req.Params) {
+		return ToolPrecheckResult{Decision: "allow", Reason: "safe_cloud_sync_operation"}, true, nil
 	}
 	canvasID := strings.TrimSpace(req.CanvasID)
 	sessionID := strings.TrimSpace(req.SessionID)

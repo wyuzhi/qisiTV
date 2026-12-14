@@ -146,6 +146,39 @@ export function assistantActionLabel(tool: string | undefined): string {
         case "skill.script.run":
         case "skill_script_run":
             return "运行技能脚本";
+        case "workspace.settings.get":
+        case "workspace_settings_get":
+            return "读取工作区设置";
+        case "workspace.settings.update":
+        case "workspace_settings_update":
+            return "修改工作区设置";
+        case "workspace.cloud_sync.status":
+        case "workspace_cloud_sync_status":
+            return "查看云同步状态";
+        case "workspace.cloud_sync.list":
+        case "workspace_cloud_sync_list":
+            return "查看云同步画布列表";
+        case "workspace.cloud_sync.push":
+        case "workspace_cloud_sync_push":
+            return "上传画布到云端";
+        case "workspace.cloud_sync.pull":
+        case "workspace_cloud_sync_pull":
+            return "从云端拉取画布";
+        case "workspace.cloud_sync.revisions":
+        case "workspace_cloud_sync_revisions":
+            return "查看云端历史版本";
+        case "workspace.cloud_sync.restore":
+        case "workspace_cloud_sync_restore":
+            return "恢复云端历史版本";
+        case "workspace.cloud_sync.remove":
+        case "workspace_cloud_sync_remove":
+            return "将画布移出云端";
+        case "workspace.cloud_sync.purge_trash":
+        case "workspace_cloud_sync_purge_trash":
+            return "清空云端回收站";
+        case "workspace.cloud_sync.preferences":
+        case "workspace_cloud_sync_preferences":
+            return "同步个人偏好与助手指令";
         default:
             return "改动画布";
     }

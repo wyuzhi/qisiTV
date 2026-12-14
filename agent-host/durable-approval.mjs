@@ -140,6 +140,9 @@ function readCaseInsensitiveString(obj, key) {
 export const ECOSYSTEM_APPROVAL_OPS = {
   workspace_channel_upsert: 'workspace.channel.upsert',
   workspace_web_search_configure: 'workspace.web_search.configure',
+  workspace_cloud_sync_restore: 'workspace.cloud_sync.restore',
+  workspace_cloud_sync_remove: 'workspace.cloud_sync.remove',
+  workspace_cloud_sync_purge_trash: 'workspace.cloud_sync.purge_trash',
   plugin_protocol_install: 'plugin.protocol.install',
   plugin_install: 'plugin.install',
   skill_market_install: 'skill.market.install',
@@ -164,6 +167,17 @@ export function resolvePaidOpForTool(call, entry = null) {
     const customDir = readCaseInsensitiveString(call?.arguments, 'autoDownloadDirectory');
     const proxyMode = readCaseInsensitiveString(call?.arguments, 'networkProxyMode');
     return customDir !== '' || proxyMode !== '' ? 'workspace.settings.update' : '';
+  }
+  if (name === 'workspace_cloud_sync_push') {
+    return readCaseInsensitiveString(call?.arguments, 'teamId') !== '' ? 'workspace.cloud_sync.push' : '';
+  }
+  if (name === 'workspace_cloud_sync_pull') {
+    const args = call?.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+    const force = Object.entries(args).some(([k, v]) => k.toLowerCase() === 'forceoverwrite' && v === true);
+    return force ? 'workspace.cloud_sync.pull' : '';
+  }
+  if (name === 'workspace_cloud_sync_preferences') {
+    return readCaseInsensitiveString(call?.arguments, 'action').toLowerCase() === 'pull' ? 'workspace.cloud_sync.preferences' : '';
   }
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
   if (name === 'canvas_generation_regenerate') return 'canvas.generation.regenerate';
@@ -245,7 +259,7 @@ export function createDurableApprovalExtension({
       }
       if (
         currentMode === 'canvas' &&
-        call.name.startsWith('canvas_') &&
+        (call.name.startsWith('canvas_') || call.name.startsWith('workspace_cloud_sync_')) &&
         !CANVAS_MULTI_READ_TOOLS.has(call.name) &&
         call.arguments &&
         typeof call.arguments === 'object' &&

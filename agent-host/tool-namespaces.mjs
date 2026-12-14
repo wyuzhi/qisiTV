@@ -43,9 +43,9 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'workspace',
-    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '提示音', '铃声', '外观', '主题', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
-    description: '工作区设置与偏好、联网搜索、渠道与协议插件、技能与底层业务接口',
-    instructions: '查询或修改自动下载、视频默认声音、外观、提示音、画布偏好、默认模型、单画布上限或网络代理用 workspace_settings_get / workspace_settings_update；联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 plugin_protocol_inspect 查范本，再用 validate / try（带样例响应）试跑后再 install；装插件/技能见 workspace 域。',
+    aliases: ['工作区', '设置', '偏好', '云同步', '团队空间', '会员', '自动下载', '提示音', '外观', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
+    description: '工作区设置、画布云同步、联网、渠道/协议插件与技能',
+    instructions: '改设置用 workspace_settings_get/update；云同步先查 workspace_cloud_sync_status（未登录开 account 设置，已登录用 list/push/pull/revisions/restore/remove/purge_trash/preferences 或开 cloud_sync 面板）；联网用 web_search/fetch；配渠道先 list/probe 再 upsert；协议先 inspect/validate/try 再 install。',
   },
 ];
 
@@ -105,6 +105,15 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'workspace.web_search.configure',
   'workspace.settings.get',
   'workspace.settings.update',
+  'workspace.cloud_sync.status',
+  'workspace.cloud_sync.list',
+  'workspace.cloud_sync.push',
+  'workspace.cloud_sync.pull',
+  'workspace.cloud_sync.revisions',
+  'workspace.cloud_sync.restore',
+  'workspace.cloud_sync.remove',
+  'workspace.cloud_sync.purge_trash',
+  'workspace.cloud_sync.preferences',
   'plugin.catalog',
   'plugin.market.search',
   'plugin.protocol.inspect',

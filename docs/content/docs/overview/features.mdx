@@ -375,3 +375,16 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 - `web/src/services/api/timeline-tasks.ts`：转写、渲染任务与只读渲染计划客户端。
 - `backend/internal/editing`：语义渲染计划编译。
 - `backend/internal/task`：本机转写/渲染/深度捕捉准入。`backend/internal/app/task_timeline.go`、`backend/internal/app/task_render.go`：领取后的转写与 native 渲染执行。
+
+## 多设备画布云同步、个人 / 团队空间与 Agent 人机同权
+
+登录 `beeftv.cn` 账号后即可免费使用画布云同步（不消耗算力余额），在 macOS、Windows 与 Linux 多台电脑间按项目或单画布手动同步画布结构、多轨时间线编排与字幕、引用的原图/视频/音频素材（单文件上限 `500 MB`，自动去重与断点续传）、脱敏后的私人助手会话及个人安全偏好（外观、画布交互、`AGENTS.md` 与快捷指令；密钥、代理与本地路径严格留在本地）。支持个人空间与 Studio 团队空间隔离、多端冲突按节点合并与折叠副本保护、云端历史版本无损恢复（先本机备份并发布新版本号）、移出云端 1 天回收站（不删本地）、设置中心调节「云同步并发数」（默认 `6`）及桌面端应用内微信/支付宝独立扫码升级。
+
+内置创作助手与外部 MCP / CLI Agent 通过统一操作层 `workspace.cloud_sync.*`（`status` / `list` / `push` / `pull` / `revisions` / `restore` / `remove` / `purge_trash` / `preferences`）和 `canvas.ui.control(action="open_panel", panel="cloud_sync")` 获得与桌面界面 1:1 的读取与操作能力；涉及上传到团队空间、强制覆盖本地拉取、恢复云端历史版本、移出云端、清空回收站及拉取覆盖本地偏好时，内置助手自动走确认卡经用户批准后生效。
+
+### 相关实现
+
+- `backend/internal/cloudsync/`、`backend/internal/handler/cloud_sync.go`：本地云同步领域服务、三路合并、媒体去重传输、偏好与会话同步及路由。
+- `backend/internal/operations/cloud_sync.go`、`backend/internal/operations/canvas_ui_control.go`、`backend/internal/agentops/scope.go`：统一操作注册、高风险确认卡保护与画布面板控制。
+- `agent-host/tool-namespaces.mjs`、`agent-host/durable-approval.mjs`：Pi 原生 `workspace` 命名空间延迟发现与审批拦截。
+- `web/src/components/cloud-sync/`、`web/src/pages/canvas/use-canvas-ui-command-bridge.ts`：桌面端云同步弹窗、应用内升级与画布指令桥接。

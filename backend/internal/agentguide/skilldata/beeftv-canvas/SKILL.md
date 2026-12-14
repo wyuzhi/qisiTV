@@ -11,13 +11,13 @@ BeefTV 画布是一份可编辑的节点图。你通过本地工具读写用户�
 
 BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百个底层接口塞满上下文：
 
-1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、界面视图引导（`canvas.ui.control`：聚焦/选中节点、缩放适配、打开或跳转时间线播放头、打开节点预览与面板）、素材绑定与外部改动撤销。
+1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、界面视图引导（`canvas.ui.control`：聚焦/选中节点、缩放适配、打开或跳转时间线播放头、打开节点预览/云同步弹窗与设置分区）、素材绑定与外部改动撤销。
 2. `storyboard`：分镜脚本准备（`canvas.script.prepare`）与按行增删改。
 3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`，与界面 1:1 覆盖图片/视频/音频全量参数，含 `audioVoice`、`audioEmotion`、`audioSpeed`、`audioPitch`、`audioVolume`、`audioInstructions`、`audioRefText`、`audioLanguage`、`audioFormat`、`audioSampleRate`、`audioOperation`）、生成提案/提交/原地重做与任务等待。
 4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、免费本地合规标识角标（`canvas.video.add_label`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
 5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
 6. `library`：素材库与项目检索、创作设定集（Creative Bible）、本地文档分页读取与文件导出。
-7. `workspace`：联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
+7. `workspace`：工作区设置与偏好（`workspace.settings.get` / `workspace.settings.update`，含 `cloudSyncConcurrency`）、画布云同步与空间管理（`workspace.cloud_sync.status` / `list` / `push` / `pull` / `revisions` / `restore` / `remove` / `purge_trash` / `preferences`）、联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
 
 如何查找不在默认列表里的工具：
 - **外部 MCP 客户端**：默认直接提供 15 个高频核心工具（工具名统一使用下划线，如 `canvas_digest`、`canvas_nodes_configure`，同时兼容旧的点号调用），外加 `beeftv_discover` 与 `beeftv_call`。先调 `beeftv_discover`（无参看 7 个分类概览；按 `category` / `query` / `readOnly` 查参数结构），再用 `beeftv_call` 调用具体操作（传 `args`，`tool` 参数同时接受点号与下划线 ID）或底层接口（传 `path` / `query` / `body` / `filePath`）。

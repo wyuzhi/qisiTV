@@ -212,11 +212,11 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 	agentops.RegisterDefaultOps(registry)
 	var typedNil *agentops.AssistantScope
 	listed := registry.List(agentops.Caller{Kind: agentops.CallerManual, Scope: typedNil})
-	if len(listed) != 93 {
+	if len(listed) != 102 {
 		t.Fatalf("空指针范围不应收窄目录，得到 %d", len(listed))
 	}
 	empty := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{}, false))
-	if len(empty) != 83 {
+	if len(empty) != 92 {
 		t.Fatalf("空助手范围应只露出助手集合，得到 %d", len(empty))
 	}
 	if got := registry.List(agentops.AssistantCaller(nil, false)); len(got) != 0 {
@@ -227,19 +227,27 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 	registry := agentops.NewRegistry(nil, nil)
 	agentops.RegisterDefaultOps(registry)
-	for mode, want := range map[string]int{"read-only": 41, "canvas": 83, "full-access": 87} {
+	for mode, want := range map[string]int{"read-only": 44, "canvas": 92, "full-access": 96} {
 		descriptors := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{PermissionMode: mode}, false))
 		if len(descriptors) != want {
 			t.Fatalf("%s catalog=%d want=%d", mode, len(descriptors), want)
 		}
 		bound := false
 		splitShots := false
+		cloudSyncStatus := false
+		cloudSyncPush := false
 		for _, d := range descriptors {
 			if d.ID == "canvas.node.bind_asset" {
 				bound = true
 			}
 			if d.ID == "canvas.video.split_shots" {
 				splitShots = true
+			}
+			if d.ID == "workspace.cloud_sync.status" {
+				cloudSyncStatus = true
+			}
+			if d.ID == "workspace.cloud_sync.push" {
+				cloudSyncPush = true
 			}
 		}
 		if bound != (mode != "read-only") {
@@ -248,7 +256,30 @@ func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 		if splitShots != (mode != "read-only") {
 			t.Fatalf("%s canvas.video.split_shots visibility=%v", mode, splitShots)
 		}
+		if !cloudSyncStatus {
+			t.Fatalf("%s should expose read-only workspace.cloud_sync.status", mode)
+		}
+		if cloudSyncPush != (mode != "read-only") {
+			t.Fatalf("%s workspace.cloud_sync.push visibility=%v", mode, cloudSyncPush)
+		}
 	}
+
+	canvasScope := &agentops.AssistantScope{PermissionMode: "canvas", CanvasID: "c-current"}
+	fullScope := &agentops.AssistantScope{PermissionMode: "full-access", CanvasID: "c-current"}
+	pushOp := &operations.Op{ID: "workspace.cloud_sync.push", AssistantCanvas: true, NoTurnCanvas: true, Scope: operations.ScopeWorkspaceRead}
+	if err := canvasScope.Allows(pushOp, json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("canvas mode should allow omitted canvasId cloud_sync.push: %v", err)
+	}
+	if err := canvasScope.Allows(pushOp, json.RawMessage(`{"canvasId":"c-current"}`)); err != nil {
+		t.Fatalf("canvas mode should allow same-canvas cloud_sync.push: %v", err)
+	}
+	if err := canvasScope.Allows(pushOp, json.RawMessage(`{"canvasId":"c-other"}`)); err == nil {
+		t.Fatalf("canvas mode must deny cross-canvas cloud_sync.push")
+	}
+	if err := fullScope.Allows(pushOp, json.RawMessage(`{"canvasId":"c-other"}`)); err != nil {
+		t.Fatalf("full-access mode should allow cross-canvas cloud_sync.push: %v", err)
+	}
+	return
 }
 
 func TestReadOnlyModeAllowsLocalTranscribeAndDeniesCloudTranscribe(t *testing.T) {

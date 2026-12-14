@@ -121,6 +121,34 @@ describe('Pi native 7-namespace host tool organization', () => {
     expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { autoDownloadDirectory: '/Users/demo/Exports' } })).toBe('workspace.settings.update');
     expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { networkProxyMode: 'direct' } })).toBe('workspace.settings.update');
 
+    for (const cloudReadOp of [
+      'workspace.cloud_sync.status',
+      'workspace.cloud_sync.list',
+      'workspace.cloud_sync.revisions',
+    ]) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(cloudReadOp)).toBe(true);
+      expect(resolveHostToolCategory({ label: cloudReadOp })).toBe('workspace');
+      expect(resolvePaidOpForTool({ name: cloudReadOp.replace(/\./g, '_'), arguments: {} })).toBe('');
+    }
+    for (const [toolName, expectedOp] of [
+      ['workspace_cloud_sync_restore', 'workspace.cloud_sync.restore'],
+      ['workspace_cloud_sync_remove', 'workspace.cloud_sync.remove'],
+      ['workspace_cloud_sync_purge_trash', 'workspace.cloud_sync.purge_trash'],
+    ]) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(expectedOp)).toBe(true);
+      expect(resolveHostToolCategory({ label: expectedOp })).toBe('workspace');
+      expect(resolvePaidOpForTool({ name: toolName, arguments: {} })).toBe(expectedOp);
+    }
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.cloud_sync.push')).toBe(true);
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1', teamId: 'team_abc' } })).toBe('workspace.cloud_sync.push');
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.cloud_sync.pull')).toBe(true);
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_pull', arguments: { canvasId: 'c1' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_pull', arguments: { canvasId: 'c1', forceOverwrite: true } })).toBe('workspace.cloud_sync.pull');
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.cloud_sync.preferences')).toBe(true);
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_preferences', arguments: { action: 'push' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_preferences', arguments: { action: 'pull' } })).toBe('workspace.cloud_sync.preferences');
+
     const redacted = redactSensitiveToolArgs({
       name: 'DeepSeek',
       baseUrl: 'https://api.deepseek.com/v1',
