@@ -1,4 +1,4 @@
-import { confinedArchivePath, createZip, readZip } from "@/lib/zip";
+import { confinedArchivePath, createZip, readZip, validateArchiveFiles } from "@/lib/zip";
 import { saveOwnedNativeArchiveFiles, saveOwnedOrBrowserBlob, type OwnedMediaSaveResult } from "@/services/desktop-media-save";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
@@ -122,7 +122,7 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
     const total = projects.reduce((count, project) => count + collectStorageKeys(project).length, 0);
     progress({ phase: "media", completed, total });
     const canUseNativeArchive = typeof window !== "undefined" && typeof window.go?.main?.DesktopApp?.SaveOwnedArchive === "function";
-    const zipFiles: { name: string; data: BlobPart; resourceId?: string }[] = [];
+    const zipFiles: { name: string; data: BlobPart; resourceId?: string; resourceBytes?: number }[] = [];
     const missingFiles: MissingExportFile[] = [];
     const exportedProjects = await Promise.all(
         projects.map(async (project) => {
@@ -143,7 +143,7 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
                         const mimeType = resource.mimeType || "application/octet-stream";
                         const path = `projects/${encodeURIComponent(project.id)}/files/${encodeURIComponent(storageKey)}.${archiveFileExtension(mimeType, resource.kind === "image" ? "png" : "bin")}`;
                         files.push({ storageKey, path, mimeType, bytes: resource.size || 0 });
-                        zipFiles.push({ name: path, data: "", resourceId });
+                        zipFiles.push({ name: path, data: "", resourceId, resourceBytes: resource.size });
                     } catch {
                         check();
                         missingStorageKeys.add(storageKey);
@@ -281,9 +281,11 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
     };
     progress({ phase: "packing" });
     const archiveFiles = [{ name: "projects.json", data: JSON.stringify(data, null, 2) }, ...zipFiles];
+    validateArchiveFiles(archiveFiles);
     const saved = await saveOwnedNativeArchiveFiles(`${safeFileName(fileName)}.zip`, archiveFiles, { signal: options.signal, onSaving: () => progress({ phase: "saving" }) });
     if (saved !== undefined) return finish(saved);
-    const zip = await step(createZip(archiveFiles));
+    if (zipFiles.some(item => item.resourceId && item.data === "")) throw new Error("本机导出服务已断开。请重新连接后导出，避免丢失原素材。");
+    const zip = await step(createZip(archiveFiles, options.signal));
     check();
     progress({ phase: "saving" });
     return finish(await saveOwnedOrBrowserBlob(`${safeFileName(fileName)}.zip`, zip));

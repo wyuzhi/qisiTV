@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { App } from "antd";
 
 import { exportTimelineFcpxmlPackage } from "@/lib/timeline/timeline-fcpxml";
 import { downloadOwnedOrBrowserMedia, saveOwnedOrBrowserVideoBlob } from "@/services/desktop-media-save";
@@ -40,6 +41,7 @@ export function useTimelineExportActions({
     onCreateAssembledNode,
     onCreateAssembledNodeFromResource,
 }: UseTimelineExportActionsOptions) {
+    const { modal } = App.useApp();
     const [exporting, setExporting] = useState(false);
     const [finalizingExport, setFinalizingExport] = useState(false);
     const [exportPercent, setExportPercent] = useState(0);
@@ -69,7 +71,7 @@ export function useTimelineExportActions({
         exportControllerRef.current = controller;
         setExportPercent(0);
         setExportDetail("准备导出");
-        return executeTimelineRender({
+        const result = await executeTimelineRender({
             projectId,
             draft,
             nodes,
@@ -79,6 +81,8 @@ export function useTimelineExportActions({
                 setExportDetail(detail);
             },
         });
+        controller.signal.throwIfAborted();
+        return result;
     }, [draft, nodes, projectId, onFeedback]);
 
     const handleExport = useCallback(async () => {
@@ -117,6 +121,24 @@ export function useTimelineExportActions({
                 nodes,
                 title: defaultBaseTitle,
                 signal: controller.signal,
+                confirmOmissions: notes => new Promise<boolean>((resolve) => {
+                    setExportDetail("等待确认工程兼容性");
+                    const finish = (accepted: boolean) => {
+                        controller.signal.removeEventListener("abort", stop);
+                        resolve(accepted);
+                    };
+                    const stop = () => {
+                        dialog.destroy();
+                        finish(false);
+                    };
+                    const dialog = modal.confirm({
+                        title: "部分效果需要在剪辑软件中重设",
+                        content: notes.join("。") + "。工程包内会附上说明。如需保留渲染效果，请返回并导出 MP4。",
+                        okText: "继续导出工程", cancelText: "返回时间线",
+                        onOk: () => finish(true), onCancel: () => finish(false),
+                    });
+                    controller.signal.addEventListener("abort", stop, { once: true });
+                }),
                 onProgress: (percent, detail) => {
                     setExportPercent(percent);
                     setExportDetail(detail);
@@ -128,7 +150,7 @@ export function useTimelineExportActions({
             });
             if (outcome.status === "download-started") onFeedback("已开始下载剪辑工程包，可在浏览器下载列表查看。");
             if (outcome.status === "saved") {
-                message.success(`剪辑工程包已导出（${outcome.mediaCount} 个素材${outcome.subtitleCount ? `、${outcome.subtitleCount} 条字幕` : ""}），可导入达芬奇 / FCP / Premiere`);
+                message.success(`剪辑工程包已导出（${outcome.mediaCount} 个素材${outcome.subtitleCount ? `、${outcome.subtitleCount} 条字幕` : ""}），请解压后查看 README.txt`);
             }
         } catch (error) {
             if (!(error instanceof DOMException && error.name === "AbortError")) {
@@ -137,7 +159,7 @@ export function useTimelineExportActions({
         } finally {
             finishExport();
         }
-    }, [defaultBaseTitle, draft, finishExport, message, nodes, onFeedback]);
+    }, [defaultBaseTitle, draft, finishExport, message, modal, nodes, onFeedback]);
 
     const handleCreateAssembledNode = useCallback(async () => {
         if (exportControllerRef.current) return;

@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { lowerCanonicalPlan } from "../src/lib/timeline/timeline-to-ffmpeg";
 import { executeTimelineRenderPlan, type TimelineRenderEngine } from "../src/lib/timeline/timeline-render-service";
 import { isSubtitleFontFailure } from "../src/lib/timeline/subtitle-font-failure";
-import { rasterizeTimelineSubtitle } from "../src/lib/timeline/timeline-subtitle-image";
 import type { CanonicalTimelinePlan } from "../src/lib/timeline/timeline-canonical-plan";
 import { loadEditingPlan } from "./helpers/editing-fixtures";
 
@@ -34,6 +34,39 @@ test("native/wasm encoder fixture is opt-in; absent runtime is skipped instead o
         expect(spawnSync("ffprobe", ["-version"]).status).toBe(0);
     }
 });
+
+test.skipIf(process.env.BEEFTV_NATIVE_FFMPEG_TEST !== "1")("trimmed 1x audio fades are relative to the retained second", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qisitv-audio-fade-"));
+    const run = (args: string[]) => {
+        const result = spawnSync("ffmpeg", ["-v", "error", "-y", ...args], { cwd: dir });
+        if (result.status !== 0) throw new Error(result.stderr.toString());
+        return result.stdout;
+    };
+    try {
+        run(["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=5", "-f", "lavfi", "-i",
+            "sine=frequency=440:sample_rate=48000:duration=5", "-c:v", "libx264", "-c:a", "aac", "source.mp4"]);
+        for (const fade of ["in", "out", "none"]) {
+            const outputName = fade + ".mp4";
+            const plan = lowerCanonicalPlan({
+                version: 1, durationMs: 1000, audio: [], subtitles: [],
+                output: { width: 320, height: 180, fps: 30, sampleRate: 48000, burnSubtitles: false },
+                segments: [{ kind: "video", clipId: "clip", sourceId: "v", startMs: 0, sourceStartMs: 3000,
+                    durationMs: 1000, hasAudio: true, volume: 1, fadeInMs: fade === "in" ? 300 : 0, fadeOutMs: fade === "out" ? 300 : 0 }],
+            }, [{ nodeId: "v", fileName: "source.mp4", durationMs: 5000, hasAudio: true }], { outputName });
+            await executeTimelineRenderPlan({ plan, engine: createNativeEngine(dir) });
+            const pcm = run(["-i", outputName, "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "pipe:1"]);
+            const samples = new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.length));
+            expect(samples.length).toBeGreaterThanOrEqual(7900);
+            const rms = (index: number) => Math.sqrt(samples.slice(index, index + 800).reduce((sum, s) => sum + s * s, 0) / 800);
+            const middle = rms(3600);
+            expect(middle).toBeGreaterThan(0.03);
+            expect(rms(240) / middle < 0.60).toBe(fade === "in");
+            expect(rms(7100) / middle < 0.65).toBe(fade === "out");
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}, 30000);
 
 // Opt-in real local encoder test, not browser E2E. No network or paid media.
 test.skipIf(process.env.BEEFTV_NATIVE_FFMPEG_TEST !== "1")("native FFmpeg: shared six-second-mix plan, original audio, voice, BGM and Chinese subtitles", async () => {
@@ -93,7 +126,16 @@ test.skipIf(process.env.BEEFTV_NATIVE_FFMPEG_TEST !== "1")("native FFmpeg: share
         const browser = await chromium.launch({ executablePath, headless: true });
         try {
             const page = await browser.newPage();
-            await page.addScriptTag({ content: `window.rasterize = ${rasterizeTimelineSubtitle.toString()}` });
+            const module = await Bun.build({
+                entrypoints: [fileURLToPath(new URL("../src/lib/timeline/timeline-subtitle-image.ts", import.meta.url))],
+                target: "browser", format: "esm",
+            });
+            if (!module.success) throw new Error(module.logs.join("\n"));
+            await page.evaluate(async (code: string) => {
+                const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+                try { (window as any).rasterize = (await import(url)).rasterizeTimelineSubtitle; }
+                finally { URL.revokeObjectURL(url); }
+            }, await module.outputs[0].text());
             const png = await page.evaluate(async () => Array.from(await (window as any).rasterize("中文字幕完整性验证", 320, 180)));
             writeFileSync(join(dir, "subtitle.png"), Buffer.from(png as number[]));
             const glyphs = await page.evaluate(async () => [Array.from(await (window as any).rasterize("中文", 320, 180)), Array.from(await (window as any).rasterize("测试", 320, 180))]);

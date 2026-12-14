@@ -237,7 +237,9 @@ function lowerVisual(
     const effFadeOut = Math.max(segment.fadeOutMs || 0, opt.videoFadeOutMs);
     const aFade = audioFadeFilter({ fadeInMs: effFadeIn, fadeOutMs: effFadeOut, durationMs: renderDurMs });
 
-    const needsFilterTrim = hasSpeed || opt.tailExtendMs > 0 || opt.videoFadeInMs > 0 || opt.videoFadeOutMs > 0;
+    // Output-side -ss acts after afade. Rebase both streams first, or a
+    // late in-point can cut away the entire audible part of a fade-out.
+    const needsFilterTrim = hasSpeed || opt.tailExtendMs > 0 || !!vFade || !!aFade;
 
     if (segment.kind === "image") {
         args = ["-loop", "1", "-t", String(durationSec), "-i", fileName, "-f", "lavfi", "-i", anullsrc, "-map", "0:v:0", "-map", "1:a:0", "-t", String(durationSec), "-shortest"];

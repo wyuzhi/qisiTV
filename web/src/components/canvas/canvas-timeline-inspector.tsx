@@ -472,7 +472,7 @@ export function CanvasTimelineInspector({
                     {projectExportAction !== undefined ? (
                         projectExportAction
                     ) : onExportFcpxml ? (
-                        <Tooltip title="导出 FCPXML 工程 + 有序素材 + SRT 字幕包，可直接导入达芬奇 / Final Cut Pro / Premiere 精剪">
+                        <Tooltip title="导出 FCPXML 1.10、原始素材和 SRT 字幕，用于支持此格式的剪辑软件">
                             <Button size="small" icon={<FolderArchive className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExportFcpxml}>
                                 导出剪辑工程
                             </Button>

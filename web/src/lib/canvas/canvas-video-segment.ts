@@ -31,15 +31,17 @@ function assertValidRange(range: VideoSegmentRange, durationMs?: number) {
     if (durationMs !== undefined && endMs > Math.round(durationMs)) throw new Error("片段结束时间超过视频时长");
 }
 
-async function readVideoSourceBlob(source: VideoSegmentSource) {
+async function readVideoSourceBlob(source: VideoSegmentSource, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const ownedId = ownedResourceIdFromMediaRef(source.storageKey, source.url);
     const effectiveKey = source.storageKey || (ownedId ? resourceStorageKey(ownedId) : "");
     if (effectiveKey) {
         const stored = await getMediaBlob(effectiveKey);
+        signal?.throwIfAborted();
         if (stored) return stored;
     }
     if (source.url) {
-        const response = await fetch(source.url, { credentials: videoFrameFetchCredentials(source.url) });
+        const response = await fetch(source.url, { signal, credentials: videoFrameFetchCredentials(source.url) });
         if (!response.ok) throw new Error(`视频资源请求失败（${response.status}）`);
         return response.blob();
     }
@@ -54,7 +56,8 @@ function leaseProgress(onProgress?: (progress: VideoSegmentProgress) => void) {
 
 type SegmentJobDeps = {
     leaseRunner?: typeof withFFmpegLease;
-    readSourceBlob?: (source: VideoSegmentSource) => Promise<Blob>;
+    readSourceBlob?: (source: VideoSegmentSource, signal?: AbortSignal) => Promise<Blob>;
+    signal?: AbortSignal;
 };
 
 type SegmentJobOptions = SegmentJobDeps & {
@@ -79,7 +82,8 @@ async function runSegmentJob(
     return leaseRunner(async ({ ffmpeg, filePrefix }) => {
         const inputName = `${filePrefix}${INPUT_NAME}`;
         const resolvedOutput = `${filePrefix}${outputName}`;
-        const blob = await readBlob(source);
+        const blob = await readBlob(source, options?.signal);
+        options?.signal?.throwIfAborted();
         onProgress?.({ phase: "reading", progress: 45 });
         await ffmpeg.writeFile(inputName, new Uint8Array(await blob.arrayBuffer()));
         const startSec = range ? String(range.startMs / 1000) : "0";
@@ -117,12 +121,12 @@ async function runSegmentJob(
             const cleanup = [inputName, `${filePrefix}${OUTPUT_NAME}`, resolvedOutput, ...(options?.extraCleanupFiles?.(filePrefix) ?? [])];
             await Promise.all(cleanup.map((file) => ffmpeg.deleteFile(file).catch(() => undefined)));
         }
-    }, { onProgress: leaseProgress(onProgress) });
+    }, { onProgress: leaseProgress(onProgress), signal: options?.signal });
 }
 
 /** 按片段范围截取视频，输出统一编码 MP4（复用时间线 trim 的参数模板）。 */
-export async function trimVideoSegment(source: VideoSegmentSource, range: VideoSegmentRange, durationMs?: number, onProgress?: (progress: VideoSegmentProgress) => void) {
-    return runSegmentJob(source, range, durationMs, (startSec, durationSec, inputName, outputName) => buildSegmentTrimArgs(startSec, durationSec, inputName, outputName), onProgress);
+export async function trimVideoSegment(source: VideoSegmentSource, range: VideoSegmentRange, durationMs?: number, onProgress?: (progress: VideoSegmentProgress) => void, signal?: AbortSignal) {
+    return runSegmentJob(source, range, durationMs, (startSec, durationSec, inputName, outputName) => buildSegmentTrimArgs(startSec, durationSec, inputName, outputName), onProgress, { signal });
 }
 
 /** 一次加载原视频并按多个区间顺序切分，避免批量分段时重复把整段原视频写入 WASM 内存。 */
@@ -131,7 +135,7 @@ export async function trimVideoSegments(
     ranges: readonly VideoSegmentRange[],
     durationMs?: number,
     onProgress?: (progress: VideoSegmentProgress) => void,
-    options?: SegmentJobDeps & { signal?: AbortSignal },
+    options?: SegmentJobDeps,
 ): Promise<Blob[]> {
     if (!ranges.length) throw new Error("请至少指定一个视频片段");
     for (const range of ranges) assertValidRange(range, durationMs);
@@ -145,7 +149,7 @@ export async function trimVideoSegments(
     return leaseRunner(async ({ ffmpeg, filePrefix }) => {
         const inputName = `${filePrefix}${INPUT_NAME}`;
         const createdOutputs: string[] = [];
-        const blob = await readBlob(source);
+        const blob = await readBlob(source, signal);
         assertNotAborted();
         onProgress?.({ phase: "reading", progress: 40, segmentIndex: 0, segmentTotal: ranges.length });
         await ffmpeg.writeFile(inputName, new Uint8Array(await blob.arrayBuffer()));
@@ -275,9 +279,11 @@ export async function cropVideo(source: VideoSegmentSource, crop: VideoCropRect,
         const { fetchFile } = await import("@ffmpeg/util");
         const inputName = `${filePrefix}${INPUT_NAME}`;
         const cropName = `${filePrefix}${CROP_OUTPUT_NAME}`;
-        const blob = await readVideoSourceBlob(source);
+        const blob = await readVideoSourceBlob(source, signal);
+        signal?.throwIfAborted();
         onProgress?.({ phase: "reading", progress: 45 });
         await ffmpeg.writeFile(inputName, await fetchFile(blob));
+        signal?.throwIfAborted();
         onProgress?.({ phase: "encoding", progress: 55 });
         try {
             const exitCode = await ffmpeg.exec(["-y", ...buildVideoCropArgs(crop.x, crop.y, crop.width, crop.height, inputName, cropName)]);
