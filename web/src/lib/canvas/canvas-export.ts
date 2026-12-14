@@ -1,5 +1,5 @@
 import { confinedArchivePath, createZip, readZip, validateArchiveFiles } from "@/lib/zip";
-import { saveOwnedNativeArchiveFiles, saveOwnedOrBrowserBlob, type OwnedMediaSaveResult } from "@/services/desktop-media-save";
+import { mediaSaveNotice, saveOwnedNativeArchiveFiles, saveOwnedOrBrowserBlob, type OwnedMediaSaveResult } from "@/services/desktop-media-save";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
 import type { CanvasExportAsset, CanvasExportFile, CanvasProjectExportItem } from "@/types/canvas-export";
@@ -101,7 +101,7 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
     }
     const operation = startOperation("导出画布", { detail: "正在读取画布与媒体文件", totalFiles: projects.reduce((sum, project) => sum + collectStorageKeys(project).length, 0) });
     const finish = (result: OwnedMediaSaveResult) => {
-        if (result === "cancelled") operation.dismiss(); else operation.done("画布备份已保存");
+        if (result === "cancelled") operation.dismiss(); else operation.done(mediaSaveNotice(result, "画布备份已保存"));
         return result;
     };
     try {

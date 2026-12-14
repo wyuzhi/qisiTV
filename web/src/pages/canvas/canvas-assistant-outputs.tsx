@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { getResourceBlob, getResourceVideoPoster, resourceStorageKey } from "@/services/api/resources";
-import { downloadOwnedOrBrowserMedia, isWailsNativeShell } from "@/services/desktop-media-save";
+import { downloadOwnedOrBrowserMedia, isWailsNativeShell, mediaSaveNotice, saveOwnedOrBrowserBlob } from "@/services/desktop-media-save";
 import type { AssistantTurnOutput } from "@/services/api/agent-assistant";
 import { CanvasAssistantTurnMenu, type AssistantTurnMenuItems } from "./canvas-assistant-turn-menu";
 import { useNearViewport } from "@/components/canvas/use-near-viewport";
@@ -80,22 +80,15 @@ export function AssistantFileDeliverableCard({
 
     async function download() {
         if (!resourceId) return;
-        let url = "";
         setLoading(true);
         setFeedback("");
         try {
-            if (!isWailsNativeShell()) {
-                const blob = await getResourceBlob(resourceStorageKey(resourceId));
-                if (!blob) throw Error("missing deliverable");
-                url = URL.createObjectURL(blob);
-            }
-            const result = await downloadOwnedOrBrowserMedia({ fileName, resourceId, browserUrl: url || undefined });
-            if (result === "saved") setFeedback("文件已保存");
+            const result = await downloadOwnedOrBrowserMedia({ fileName, resourceId });
+            setFeedback(mediaSaveNotice(result, "文件已保存"));
         } catch {
             setFeedback("文件下载未完成，请重试");
         } finally {
             setLoading(false);
-            if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
     }
 
@@ -171,8 +164,7 @@ function AssistantProjectDownload({ output }: { output: Extract<AssistantTurnOut
         setFeedback("");
         try {
             const result = await downloadAssistantProject(output);
-            if (result === "saved") setFeedback("工程已保存，可在 qisiTV 导入后继续编辑");
-            if (result === "download-started") setFeedback("工程下载已开始，请在浏览器下载列表中查看");
+            setFeedback(mediaSaveNotice(result, "工程已保存，可在 qisiTV 导入后继续编辑"));
         } catch {
             setFeedback("工程下载未完成，请重试");
         } finally {
@@ -210,7 +202,6 @@ function AssistantVideoResults({ outputs, items, menuTriggerRef }: {
     const [records, setRecords] = useState<{ identity: string; tasks: Record<string, GenerationTask>; unread: string[] }>({ identity: "", tasks: {}, unread: [] });
     const [activePlay, setActivePlay] = useState<{ identity: string; taskId: string } | null>(null);
     const [feedback, setFeedback] = useState<{ identity: string; text: string } | null>(null);
-    const ownedURLs = useRef(new Set<string>());
     const requestSerial = useRef(0);
     const [retry, setRetry] = useState(0);
     const [expandedVersions, setExpandedVersions] = useState(false);
@@ -237,8 +228,7 @@ function AssistantVideoResults({ outputs, items, menuTriggerRef }: {
         return () => { cancelled = true; controller.abort(); if (timer) clearTimeout(timer); };
     }, [identity, signature, retry]);
     useEffect(() => {
-        const urls = ownedURLs.current;
-        return () => { requestSerial.current++; for (const url of urls) URL.revokeObjectURL(url); urls.clear(); };
+        return () => { requestSerial.current++; };
     }, [identity]);
     const tasks = records.identity === identity ? records.tasks : {};
     const playingTaskId = activePlay?.identity === identity ? activePlay.taskId : "";
@@ -264,23 +254,19 @@ function AssistantVideoResults({ outputs, items, menuTriggerRef }: {
         const resourceId = assistantOutputResource(tasks[taskId]);
         if (!resourceId) return;
         const serial = requestSerial.current;
-        let url = "";
         try {
-            if (!isWailsNativeShell()) {
+            const fileName = `${title}.mp4`;
+            let result;
+            if (isWailsNativeShell()) result = await downloadOwnedOrBrowserMedia({ fileName, resourceId });
+            else {
                 const blob = await getResourceBlob(resourceStorageKey(resourceId));
                 if (serial !== requestSerial.current || currentIdentity.current !== identity) return;
-                if (!blob) throw Error("missing media");
-                url = URL.createObjectURL(blob);
-                ownedURLs.current.add(url);
+                if (!blob?.size) throw Error("missing media");
+                result = await saveOwnedOrBrowserBlob(fileName, blob);
             }
-            const result = await downloadOwnedOrBrowserMedia({ fileName: `${title}.mp4`, resourceId, browserUrl: url || undefined });
-            if (result === "saved" && currentIdentity.current === identity) setFeedback({ identity, text: "成片已保存" });
+            if (currentIdentity.current === identity) setFeedback({ identity, text: mediaSaveNotice(result, "成片已保存") });
         } catch {
             if (currentIdentity.current === identity) setFeedback({ identity, text: "下载没有完成，请再试一次" });
-        } finally {
-            // The browser starts reading the clicked link asynchronously.
-            // Scope/unmount cleanup can revoke earlier; otherwise let it start first.
-            if (url) { const savedURL = url; setTimeout(() => { URL.revokeObjectURL(savedURL); ownedURLs.current.delete(savedURL); }, 1000); }
         }
     }
     const entries = outputs.map((output, index) => ({

@@ -9,6 +9,11 @@ import { startOperation } from "@/stores/use-operation-progress";
 
 export type OwnedMediaSaveResult = "saved" | "cancelled" | "download-started";
 
+export function mediaSaveNotice(status: OwnedMediaSaveResult, savedText = "已保存到所选位置") {
+    if (status === "download-started") return "已发起下载，请在浏览器下载列表查看";
+    return status === "saved" ? savedText : "";
+}
+
 export type DiagnosticBundleSaveOutcome = {
     status: OwnedMediaSaveResult;
     savedPath: string;
@@ -173,7 +178,7 @@ export async function downloadBrowserMediaSafely(options: {
             );
             if (!blob) throw new Error("无法读取可下载的本地文件");
             saveAs(blob, fileName);
-            op?.done("下载完成");
+            op?.done("已发起下载，请在浏览器下载列表查看");
             return "saved";
         } catch (error) {
             op?.fail(error instanceof Error && error.message.trim() ? error.message : "下载没有完成，请重试");
@@ -423,8 +428,8 @@ export function reportOwnedMediaSave(message: { success: (text: string) => void;
     const dismiss = message.loading?.("正在准备文件…", 0);
     return result
         .then((status) => {
-            if (status === "download-started") message.success("已发起下载，请在浏览器下载列表查看");
-            if (status === "saved" && isWailsNativeShell()) message.success("已保存到所选位置");
+            const text = mediaSaveNotice(status);
+            if (text) message.success(text);
         })
         .catch((error) => {
             message.error(error instanceof Error && error.message.trim() ? error.message : "保存没有完成，请再试一次");

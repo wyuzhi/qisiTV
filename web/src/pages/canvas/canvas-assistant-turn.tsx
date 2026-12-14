@@ -18,6 +18,7 @@ import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-ass
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
 import { videoPricingDisplayLines } from "@/lib/video-pricing";
 import { CanvasAssistantAttachments, CanvasAssistantAttachmentThumbnails } from "./canvas-assistant-attachments";
+import { mediaSaveNotice } from "@/services/desktop-media-save";
 import { AssistantFileDeliverableCard, CanvasAssistantFileOutputs, CanvasAssistantVideoOutputs, downloadAssistantProject } from "./canvas-assistant-outputs";
 import { CanvasAssistantPlan } from "./canvas-assistant-plan";
 import { CanvasAssistantTurnMenu, type AssistantTurnMenuItems } from "./canvas-assistant-turn-menu";
@@ -174,7 +175,8 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                     if (downloadingProjects.current.has(output.resourceId)) return;
                     downloadingProjects.current.add(output.resourceId);
                     try {
-                        if (await downloadAssistantProject(output) === "saved") message.success("工程已保存");
+                        const notice = mediaSaveNotice(await downloadAssistantProject(output), "工程已保存");
+                        if (notice) message.success(notice);
                     } catch {
                         message.error("工程下载未完成，请重试");
                     } finally {

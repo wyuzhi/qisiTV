@@ -8,19 +8,18 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { resolveCanvasImageBatchPreview } from "@/lib/canvas/canvas-batch-preview";
 import { activeImageHistoryIndex, getPrimarySwitchBlockReason, isActiveImageHistoryItem, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { discoverNodeImageHistoryFromTasks, filterPersistableDiscoveredHistoryItems } from "@/lib/canvas/canvas-image-history-tasks";
-import { buildCanvasMediaDownloadFileName, firstKnownMediaMimeType } from "@/lib/canvas/canvas-media-download";
+import { saveOriginalImage } from "./save-original-image";
 import { extractOwnedResourceId } from "@/lib/canvas/canvas-resource-id";
 import { imageHistoryItemSupportsTransparency } from "@/lib/media-transparency";
 import { getResource, isProtectedResourceFileUrl, ownedResourceStorageKey } from "@/services/api/resources";
 import { listGenerationTasks } from "@/services/api/task-center";
-import { downloadOwnedOrBrowserMedia, isWailsNativeShell, saveOwnedOrBrowserBlob } from "@/services/desktop-media-save";
 import { writeImageToClipboard } from "@/services/image-clipboard";
 import { resolveImageUrl } from "@/services/image-storage";
 import { canUseSameOriginResourceAsset, resourcePreviewAssetUrl } from "@/services/media-asset-url";
 import { cacheResourceObjectUrl, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
-import { CanvasNodeType, type CanvasImageHistoryItem, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
+import { type CanvasImageHistoryItem, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 
 import { CanvasImageCompareStage, type CanvasImageBackdropMode, type CanvasImageViewerMode, type ResolvedViewerImage } from "./canvas-image-compare-stage";
 import { CanvasImageInfoSidebar, type SupplementedMediaMetrics } from "./canvas-image-info-sidebar";
@@ -608,25 +607,9 @@ export function CanvasImageViewerModal({
         if (!response.ok) throw new Error("原图读取失败，请重试");
         return response.blob();
     };
-    const downloadOriginal = async () => {
-        const target = sidebarItem;
-        const resourceId = extractOwnedResourceId(target.storageKey, target.content);
-        const nativeResource = resourceId && isWailsNativeShell();
-        const blob = nativeResource ? undefined : await loadOriginal();
-        const fileName = buildCanvasMediaDownloadFileName({
-            type: CanvasNodeType.Image,
-            title: sidebarNode?.title || node?.title || alt,
-            metadata: { mimeType: firstKnownMediaMimeType(blob?.type, target.mimeType, metricsById[target.id]?.mimeType), content: target.content },
-        });
-        const status = blob ? await saveOwnedOrBrowserBlob(fileName, blob) : await downloadOwnedOrBrowserMedia({ fileName, resourceId });
-        if (status === "saved") {
-            if (isWailsNativeShell()) {
-                message.success("已保存原图");
-                return "已保存原图";
-            }
-            return "已开始下载";
-        }
-    };
+    const downloadOriginal = () => saveOriginalImage(
+        sidebarItem, sidebarNode?.title || node?.title || alt, metricsById[sidebarItem.id]?.mimeType, loadOriginal,
+    );
 
     return (
         <CanvasMediaViewer

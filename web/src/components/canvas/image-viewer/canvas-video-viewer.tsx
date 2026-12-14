@@ -1,4 +1,3 @@
-import { App } from "antd";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -10,7 +9,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { formatImageRatio } from "@/lib/image-display-format";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { isProtectedResourceFileUrl } from "@/services/api/resources";
-import { downloadOwnedOrBrowserMedia, isWailsNativeShell } from "@/services/desktop-media-save";
+import { downloadOwnedOrBrowserMedia, mediaSaveNotice } from "@/services/desktop-media-save";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
 import type { CanvasNodeData } from "@/types/canvas";
@@ -38,7 +37,6 @@ type Props = {
 };
 
 export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenNodeInfo }: Props) {
-    const { message } = App.useApp();
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
     const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -130,16 +128,11 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
             : (fallback || playback.url);
         const result = await downloadOwnedOrBrowserMedia({
             resourceId: resourceId || undefined,
+            storageKey: metadata?.storageKey,
             browserUrl,
             fileName,
         });
-        if (result === "saved") {
-            if (isWailsNativeShell()) {
-                message.success("已保存视频");
-                return "已保存视频";
-            }
-            return "已开始下载";
-        }
+        return mediaSaveNotice(result, "已保存视频");
     };
 
     const loading = <span role="status">正在加载视频…</span>;

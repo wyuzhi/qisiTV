@@ -29,7 +29,7 @@ import {
 } from "@/lib/canvas/canvas-project-groups";
 import { resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 import { isCanvasEditorPath } from "@/lib/workspace-routes";
-import { isWailsNativeShell } from "@/services/desktop-media-save";
+import { mediaSaveNotice } from "@/services/desktop-media-save";
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import {
@@ -428,7 +428,7 @@ export function WorkspaceActiveProjects({
             );
             if (saved !== "cancelled") {
                 if (skippedCount > 0) message.warning(`已导出项目备份，自动跳过 ${skippedCount} 个缺失素材`);
-                else if (saved === "saved" && isWailsNativeShell()) message.success("项目备份已保存");
+                else message.success(mediaSaveNotice(saved, "项目备份已保存"));
             }
         } catch (error) {
             showWorkspaceArchiveToast({
