@@ -154,7 +154,7 @@ type Snapshot struct {
 // Event is pushed to subscribed UI listeners when preferences change or a
 // background auto-download fails.
 type Event struct {
-	Kind              string    `json:"kind"` // "settings.updated" | "auto_download.error"
+	Kind              string    `json:"kind"` // "settings.updated" | "auto_download.error" | "beeftv.connection_changed"
 	Snapshot          *Snapshot `json:"snapshot,omitempty"`
 	AutoDownloadError string    `json:"autoDownloadError,omitempty"`
 }
@@ -514,6 +514,18 @@ func (s *Service) ReleaseAutoDownload(key string) {
 			break
 		}
 	}
+}
+
+// PublishConnectionChanged notifies subscribed UI clients that the BeefTV
+// connection or active workspace space changed (e.g. via assistant or MCP).
+func (s *Service) PublishConnectionChanged() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+	broadcastEvent(subs, Event{Kind: "beeftv.connection_changed"})
 }
 
 // Subscribe registers an SSE listener for preference updates and returns an unsubscribe func.

@@ -293,6 +293,11 @@ func registerAssistantRuntimeRoutes(r gin.IRouter, svc assistantRuntimeRouteServ
 			processor, _ := svc.(operations.MediaProcessor)
 			operations.PrefetchPaidToolQuote(c.Request.Context(), dbProvider.Database(), binder.BindDomain(dbProvider.Database()), processor, user.ID, &req)
 		}
+		if deps, ok := runtimeDependencies(c); ok && deps.BeefTV != nil {
+			if summary := deps.BeefTV.Status(); strings.TrimSpace(summary.ActiveTeamInvalidReason) == "" {
+				req.ActiveTeamID = strings.TrimSpace(summary.ActiveTeamID)
+			}
+		}
 		var precheck operations.ToolPrecheckResult
 		if err := dbProvider.Database().Transaction(func(tx *gorm.DB) error {
 			var domain operations.Domain

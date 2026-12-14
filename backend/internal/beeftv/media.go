@@ -318,6 +318,7 @@ type MediaProjectionPort interface {
 type MediaClient struct {
 	BaseURL                     string
 	APIKey                      string
+	TeamID                      string
 	Headers                     http.Header
 	Client                      *http.Client
 	AllowHTTPTest               bool
@@ -405,10 +406,13 @@ func (c *MediaClient) request(ctx context.Context, method, path string, body any
 			req.Header.Add(name, v)
 		}
 	}
-	for _, key := range []string{"Idempotency-Key", "X-Idempotency-Key", "Content-Length", "Transfer-Encoding"} {
+	for _, key := range []string{"Idempotency-Key", "X-Idempotency-Key", "Content-Length", "Transfer-Encoding", TeamIDHeader} {
 		req.Header.Del(key)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if teamID := strings.TrimSpace(c.TeamID); teamID != "" && shouldAttachMediaTeamHeader(method, path) {
+		req.Header.Set(TeamIDHeader, teamID)
+	}
 	req.Header.Set(MediaProtocolHeader, MediaProtocolVersion)
 	req.Header.Set(PublicMediaProtocolHeader, MediaProtocolVersion)
 	if body != nil {
@@ -416,6 +420,21 @@ func (c *MediaClient) request(ctx context.Context, method, path string, body any
 	}
 	req.GetBody = nil
 	return req, nil
+}
+
+func shouldAttachMediaTeamHeader(method, path string) bool {
+	if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
+		return false
+	}
+	trimmed := strings.TrimSpace(path)
+	if idx := strings.IndexByte(trimmed, '?'); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	trimmed = strings.TrimRight(strings.TrimPrefix(trimmed, "/v1"), "/")
+	if strings.HasSuffix(trimmed, "/estimate") || strings.HasSuffix(trimmed, "/cancel") || strings.HasSuffix(trimmed, "/uploads/abort") {
+		return false
+	}
+	return true
 }
 
 func (c *MediaClient) networkContext(ctx context.Context) context.Context {

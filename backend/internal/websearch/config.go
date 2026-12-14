@@ -56,6 +56,12 @@ type ManagedCredentialProvider interface {
 	ManagedSearchCredential() (baseURL string, apiKey string, err error)
 }
 
+// ManagedTeamProvider is optionally implemented by ManagedCredentialProvider to
+// supply the active Studio team public ID for X-BeefTV-Team-ID billing routing.
+type ManagedTeamProvider interface {
+	ManagedActiveTeamID() string
+}
+
 type StoredConfig struct {
 	Mode            Mode     `json:"mode"`
 	Provider        Provider `json:"provider"`

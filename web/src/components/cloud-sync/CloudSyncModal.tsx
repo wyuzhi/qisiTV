@@ -1,17 +1,16 @@
-import { Alert, App, Button, Spin } from "antd";
+import { Alert, App, Button } from "antd";
 import {
     Cloud,
     CloudDownload,
     CloudUpload,
     Folder,
-    History,
     RefreshCw,
-    RotateCcw,
     Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
+import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { hydrateCanvasLibraryFolders } from "@/lib/canvas/canvas-folder-storage";
 export { useCloudSyncAvailable } from "./use-cloud-sync-available";
 import { useCloudSyncAccountKey } from "./use-cloud-sync-available";
@@ -23,9 +22,11 @@ import { CloudSyncListLoading, CloudSyncProgress } from "./CloudSyncProgress";
 import { CloudSyncMembershipModal } from "./CloudSyncMembershipModal";
 import { CloudSyncPreferencesStrip } from "./CloudSyncPreferencesStrip";
 import { CloudSyncQuotaCard } from "./CloudSyncQuotaCard";
+import { CloudSyncRevisionsSection } from "./CloudSyncRevisionsSection";
 import { CloudSyncCanvasList, formatSyncTime, stateBadgeStyle } from "./CloudSyncCanvasList";
 import { groupCloudSyncCanvases, type CloudSyncProjectGroup } from "./cloud-sync-project-groups";
 import { ApiError } from "@/services/api/request";
+import { teamSpaceInvalidReasonLabel } from "@/services/api/beeftv-connection";
 import {
     cloudSyncStateMeta,
     deleteCloudSyncCanvas,
@@ -60,31 +61,6 @@ type CloudSyncModalProps = {
     onCanvasUpdated?: (canvasId: string) => void;
 };
 
-const CLOUD_SYNC_SPACE_STORAGE_PREFIX = "beeftv:cloud-sync-space:";
-
-function readStoredTeamId(accountKey: string): string {
-    if (!accountKey || typeof window === "undefined") return "";
-    try {
-        return window.localStorage.getItem(`${CLOUD_SYNC_SPACE_STORAGE_PREFIX}${accountKey}`)?.trim() || "";
-    } catch {
-        return "";
-    }
-}
-
-function writeStoredTeamId(accountKey: string, teamId: string): void {
-    if (!accountKey || typeof window === "undefined") return;
-    try {
-        const key = `${CLOUD_SYNC_SPACE_STORAGE_PREFIX}${accountKey}`;
-        if (teamId) {
-            window.localStorage.setItem(key, teamId);
-        } else {
-            window.localStorage.removeItem(key);
-        }
-    } catch {
-        // Ignore storage quota / private mode errors.
-    }
-}
-
 export function CloudSyncModal({
     open,
     canvasId,
@@ -93,8 +69,13 @@ export function CloudSyncModal({
     onCanvasUpdated,
 }: CloudSyncModalProps) {
     const { message } = App.useApp();
+    const beefConnectionCtx = useOptionalBeefTVConnection();
+    const beefConnection = beefConnectionCtx?.connection;
     const accountKey = useCloudSyncAccountKey();
-    const [selectedTeamId, setSelectedTeamId] = useState<string>(() => readStoredTeamId(accountKey));
+    const rawActiveTeamId = beefConnection?.activeTeamId?.trim() || "";
+    const activeTeamInvalidReason = beefConnection?.activeTeamInvalidReason || "";
+    const globalActiveTeamId = activeTeamInvalidReason ? "" : rawActiveTeamId;
+    const [selectedTeamId, setSelectedTeamId] = useState<string>(() => globalActiveTeamId);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState("");
     const [status, setStatus] = useState<CloudSyncStatus | null>(null);
@@ -125,10 +106,9 @@ export function CloudSyncModal({
     }, [selectedTeamId]);
 
     useEffect(() => {
-        const saved = readStoredTeamId(accountKey);
-        selectedTeamIdRef.current = saved;
-        setSelectedTeamId(saved);
-    }, [accountKey]);
+        selectedTeamIdRef.current = globalActiveTeamId;
+        setSelectedTeamId(globalActiveTeamId);
+    }, [accountKey, globalActiveTeamId]);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -177,7 +157,6 @@ export function CloudSyncModal({
                     activeTeamId = "";
                     selectedTeamIdRef.current = "";
                     setSelectedTeamId("");
-                    writeStoredTeamId(accountKey, "");
                     st = await getCloudSyncStatus(controller.signal);
                 } else {
                     throw err;
@@ -194,7 +173,6 @@ export function CloudSyncModal({
                 activeTeamId = "";
                 selectedTeamIdRef.current = "";
                 setSelectedTeamId("");
-                writeStoredTeamId(accountKey, "");
                 st = await getCloudSyncStatus(controller.signal);
                 if (controller.signal.aborted || !mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
             }
@@ -247,11 +225,26 @@ export function CloudSyncModal({
         }
     }, []);
 
-    const handleSelectTeamId = useCallback((nextTeamId: string) => {
+    const handleSelectTeamId = useCallback(async (nextTeamId: string) => {
         if (busyRef.current) return;
+        if (beefConnectionCtx && nextTeamId !== rawActiveTeamId) {
+            busyRef.current = true;
+            setBusyKey("switch-space");
+            let switched = false;
+            try {
+                switched = await beefConnectionCtx.switchActiveSpace(nextTeamId);
+            } finally {
+                busyRef.current = false;
+                if (mountedRef.current) {
+                    setBusyKey(null);
+                }
+            }
+            if (!mountedRef.current || !switched) {
+                return;
+            }
+        }
         selectedTeamIdRef.current = nextTeamId;
         setSelectedTeamId(nextTeamId);
-        writeStoredTeamId(accountKey, nextTeamId);
         setCanvases([]);
         setActiveRevisionCanvasId(canvasId ?? null);
         setConfirmRestoreRev(null);
@@ -261,22 +254,27 @@ export function CloudSyncModal({
         setRevisionsError("");
         setLoadError("");
         void refreshAll(nextTeamId);
-    }, [accountKey, canvasId, refreshAll]);
+    }, [beefConnectionCtx, canvasId, rawActiveTeamId, refreshAll]);
 
     useEffect(() => {
         if (!open) return;
+        const defaultTeamId = beefConnection?.activeTeamInvalidReason
+            ? ""
+            : (beefConnection?.activeTeamId?.trim() ?? "");
+        selectedTeamIdRef.current = defaultTeamId;
+        setSelectedTeamId(defaultTeamId);
         setActiveRevisionCanvasId(canvasId ?? null);
         setConfirmRestoreRev(null);
         setConfirmDeleteCanvasId(null);
         setConfirmPurgeTrash(false);
         setRevisions([]);
         setRevisionsError("");
-        void refreshAll();
+        void refreshAll(defaultTeamId);
         return () => {
             refreshAbortRef.current?.abort();
             refreshAbortRef.current = null;
         };
-    }, [open, canvasId, refreshAll]);
+    }, [open, canvasId, refreshAll, beefConnection?.activeTeamId, beefConnection?.activeTeamInvalidReason]);
 
     const currentCanvas = useMemo(
         () => (canvasId ? canvases.find((item) => item.canvasId === canvasId) ?? null : null),
@@ -701,6 +699,26 @@ export function CloudSyncModal({
             )}
         >
             <div className="flex flex-col gap-4 py-1" data-canvas-keyboard-scope>
+                {activeTeamInvalidReason && rawActiveTeamId ? (
+                    <Alert
+                        type="warning"
+                        showIcon
+                        title={`${teamSpaceInvalidReasonLabel(activeTeamInvalidReason)}，当前已暂停团队共享池扣费`}
+                        description={`请切回个人空间以恢复个人余额扣费与云同步（受影响团队：${beefConnection?.activeTeamName || rawActiveTeamId}）。`}
+                        action={(
+                            <Button
+                                size="small"
+                                type="primary"
+                                loading={busyKey === "switch-space"}
+                                disabled={Boolean(busyKey)}
+                                onClick={() => void handleSelectTeamId("")}
+                            >
+                                切回个人空间
+                            </Button>
+                        )}
+                    />
+                ) : null}
+
                 {loadError ? (
                     <Alert
                         type="error"
@@ -715,7 +733,7 @@ export function CloudSyncModal({
                     spaceReady={spaceReady}
                     status={status}
                     selectedTeamId={selectedTeamId}
-                    onSelectTeamId={handleSelectTeamId}
+                    onSelectTeamId={(nextTeamId) => void handleSelectTeamId(nextTeamId)}
                     busyKey={busyKey}
                     confirmPurgeTrash={confirmPurgeTrash}
                     onRequestPurgeTrash={() => setConfirmPurgeTrash(true)}
@@ -841,107 +859,21 @@ export function CloudSyncModal({
 
                 {/* Cloud revision history panel */}
                 {syncReady && activeRevisionCanvasId && activeRevisionTarget?.cloudExists ? (
-                    <section
-                        className="rounded-lg border p-3.5"
-                        style={{
-                            background: "var(--user-surface)",
-                            borderColor: "var(--user-border)",
-                        }}
-                    >
-                        <div className="mb-2.5 flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color: "var(--user-ink)" }}>
-                                <History className="size-4" aria-hidden="true" />
-                                <span>云端历史版本{!canvasId ? ` · ${activeRevisionTarget.title}` : ""}</span>
-                            </span>
-                            {!canvasId ? (
-                                <Button size="small" type="text" onClick={() => setActiveRevisionCanvasId(null)}>
-                                    收起
-                                </Button>
-                            ) : null}
-                        </div>
-
-                        {revisionsError ? (
-                            <p className="text-xs" role="alert" style={{ color: "var(--status-warning)" }}>{revisionsError}</p>
-                        ) : revisionsLoading ? (
-                            <div className="flex items-center gap-2 py-2 text-xs" style={{ color: "var(--user-ink-muted)" }}>
-                                <Spin size="small" />
-                                <span>正在加载历史版本…</span>
-                            </div>
-                        ) : revisions.length === 0 ? (
-                            <p className="py-2 text-xs" style={{ color: "var(--user-ink-muted)" }}>暂无历史版本记录。</p>
-                        ) : (
-                            <div className="flex flex-col divide-y" style={{ borderColor: "var(--user-border)" }}>
-                                {revisions.map((rev) => {
-                                    const confirming = confirmRestoreRev === rev.cloud_revision;
-                                    const restoring = busyKey === `restore:${activeRevisionCanvasId}:${rev.cloud_revision}`;
-                                    const isLatest = Boolean(
-                                        activeRevisionTarget?.cloudExists &&
-                                        rev.cloud_revision === activeRevisionTarget.cloudRevision,
-                                    );
-                                    return (
-                                        <div key={rev.cloud_revision} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                                    <span className="font-medium tabular-nums" style={{ color: "var(--user-ink)" }}>
-                                                        v{rev.cloud_revision}
-                                                    </span>
-                                                    <span style={{ color: "var(--user-ink-muted)" }}>
-                                                        {rev.actor_name || "当前账号"}{rev.device_name ? ` · ${rev.device_name}` : ""}
-                                                    </span>
-                                                    <span className="tabular-nums" style={{ color: "var(--user-ink-muted)" }}>
-                                                        {formatSyncTime(rev.created_at)}
-                                                    </span>
-                                                </div>
-                                                {rev.summary ? (
-                                                    <p className="mt-0.5 truncate text-xs" style={{ color: "var(--user-ink-muted)" }} title={rev.summary}>
-                                                        {rev.summary}
-                                                    </p>
-                                                ) : null}
-                                            </div>
-                                            <div className="flex items-center gap-1.5">
-                                                {isLatest ? (
-                                                    <span
-                                                        className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
-                                                        style={stateBadgeStyle("neutral")}
-                                                    >
-                                                        当前版本
-                                                    </span>
-                                                ) : confirming ? (
-                                                    <>
-                                                        <Button
-                                                            size="small"
-                                                            type="primary"
-                                                            loading={restoring}
-                                                            disabled={Boolean(busyKey) && !restoring}
-                                                            onClick={() => void handleRestore(activeRevisionCanvasId, rev.cloud_revision)}
-                                                        >
-                                                            确认恢复
-                                                        </Button>
-                                                        <Button
-                                                            size="small"
-                                                            disabled={restoring}
-                                                            onClick={() => setConfirmRestoreRev(null)}
-                                                        >
-                                                            取消
-                                                        </Button>
-                                                    </>
-                                                ) : (
-                                                    <Button
-                                                        size="small"
-                                                        icon={<RotateCcw className="size-3.5" aria-hidden="true" />}
-                                                        disabled={!canWrite || Boolean(busyKey)}
-                                                        onClick={() => setConfirmRestoreRev(rev.cloud_revision)}
-                                                    >
-                                                        恢复此版本
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </section>
+                    <CloudSyncRevisionsSection
+                        canvasId={canvasId}
+                        activeRevisionCanvasId={activeRevisionCanvasId}
+                        activeRevisionTarget={activeRevisionTarget}
+                        revisions={revisions}
+                        revisionsLoading={revisionsLoading}
+                        revisionsError={revisionsError}
+                        confirmRestoreRev={confirmRestoreRev}
+                        canWrite={canWrite}
+                        busyKey={busyKey}
+                        onClosePanel={() => setActiveRevisionCanvasId(null)}
+                        onRequestRestore={(rev) => setConfirmRestoreRev(rev)}
+                        onCancelRestore={() => setConfirmRestoreRev(null)}
+                        onConfirmRestore={(targetId, rev) => void handleRestore(targetId, rev)}
+                    />
                 ) : null}
 
                 <CloudSyncProgress busy={Boolean(busyKey)} onCancel={canCancelTransfer ? handleCancelTransfer : undefined} />
@@ -980,7 +912,7 @@ export function CloudSyncModal({
                 onSettled={(targetTeamId) => {
                     message.success("云同步会员已生效，空间配额已同步更新");
                     if (targetTeamId !== undefined && targetTeamId !== selectedTeamIdRef.current) {
-                        handleSelectTeamId(targetTeamId);
+                        void handleSelectTeamId(targetTeamId);
                         return;
                     }
                     void refreshAll();

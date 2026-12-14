@@ -3,6 +3,7 @@ package generation
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -435,10 +436,10 @@ func ResolveManagedBeefTVSecrets(input map[string]any, beef *beeftv.Service, rea
 	if cred.APIKey == "" || (!explicitManaged && incomingKey != "" && incomingKey != cred.APIKey) {
 		return input, nil
 	}
-	next := make(map[string]any, len(config)+5)
+	next := make(map[string]any, len(config)+6)
 	for key, value := range config {
 		switch key {
-		case "apiKey", "credentialRef", "managedAccountId", "managedAccountEmail", "managedTokenId":
+		case "apiKey", "credentialRef", "managedAccountId", "managedAccountEmail", "managedTokenId", "managedTeamId":
 			continue
 		default:
 			next[key] = value
@@ -460,6 +461,9 @@ func ResolveManagedBeefTVSecrets(input map[string]any, beef *beeftv.Service, rea
 	}
 	if cred.TokenID != "" {
 		next["managedTokenId"] = cred.TokenID
+	}
+	if strings.TrimSpace(cred.ActiveTeamID) != "" {
+		next["managedTeamId"] = strings.TrimSpace(cred.ActiveTeamID)
 	}
 	input["config"] = next
 	return input, nil
@@ -547,20 +551,32 @@ func ResolveChannelModelsRequest(input *ChannelModelsRequest, beef *beeftv.Servi
 }
 
 func ResolveCustomRelayKey(targetURL, incoming string, beef *beeftv.Service, readLocalConfig func() ([]byte, error)) (string, error) {
-	if strings.TrimSpace(incoming) != "" {
-		return incoming, nil
+	apiKey, _, _, err := ResolveCustomRelayCredential(targetURL, incoming, beef, readLocalConfig)
+	return apiKey, err
+}
+
+func ResolveCustomRelayCredential(targetURL, incoming string, beef *beeftv.Service, readLocalConfig func() ([]byte, error)) (apiKey, activeTeamID string, managed bool, err error) {
+	trimmedIncoming := strings.TrimSpace(incoming)
+	if trimmedIncoming != "" {
+		if beef != nil && beef.HasManagedCredential() && SameCredentialOrigin(targetURL, beef.Origin()) {
+			if cred, resolveErr := beef.Resolve(); resolveErr == nil && cred.APIKey != "" &&
+				subtle.ConstantTimeCompare([]byte(trimmedIncoming), []byte(cred.APIKey)) == 1 {
+				return cred.APIKey, strings.TrimSpace(cred.ActiveTeamID), true, nil
+			}
+		}
+		return incoming, "", false, nil
 	}
 	if beef != nil && beef.HasManagedCredential() && !SameCredentialOrigin(targetURL, beef.Origin()) {
-		return incoming, nil
+		return incoming, "", false, nil
 	}
-	apiKey, baseURL, _, _, err := LookupBeefTVCredential(beef, readLocalConfig)
+	cred, err := lookupBeefTVCredentialSnapshot(beef, readLocalConfig)
 	if err != nil {
-		return "", err
+		return "", "", false, err
 	}
-	if apiKey == "" || !SameCredentialOrigin(targetURL, baseURL) {
-		return incoming, nil
+	if cred.APIKey == "" || !SameCredentialOrigin(targetURL, cred.BaseURL) {
+		return incoming, "", false, nil
 	}
-	return apiKey, nil
+	return cred.APIKey, strings.TrimSpace(cred.ActiveTeamID), true, nil
 }
 
 func SameCredentialOrigin(targetURL, baseURL string) bool {

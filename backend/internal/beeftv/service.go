@@ -52,6 +52,7 @@ type Service struct {
 	hostname            string
 	fetchCatalog        func(apiKey, baseURL string) ([]CatalogModel, error)
 	persistFn           func(persistedState) error
+	onSpaceChanged      func()
 	catalogSyncInterval time.Duration
 
 	mu                       sync.Mutex
@@ -312,6 +313,133 @@ func (s *Service) ManagedSearchCredential() (string, string, error) {
 	return TokenBaseURL(cred.BaseURL), cred.APIKey, nil
 }
 
+// ActiveTeamID returns the currently selected Studio team public ID ("" for Personal Space).
+func (s *Service) ActiveTeamID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.state.hasCredential() || s.state.Status == StateRevoked {
+		return ""
+	}
+	return strings.TrimSpace(s.state.ActiveTeamID)
+}
+
+// SetOnSpaceChanged registers a best-effort callback invoked after SetActiveSpace persists.
+func (s *Service) SetOnSpaceChanged(fn func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onSpaceChanged = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) notifySpaceChanged() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	fn := s.onSpaceChanged
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// ManagedActiveTeamID satisfies websearch.ManagedTeamProvider without coupling websearch to beeftv.
+func (s *Service) ManagedActiveTeamID() string {
+	return s.ActiveTeamID()
+}
+
+// SetActiveSpace switches the active desktop workspace & official compute billing pool.
+// Passing "" selects Personal Space; passing a Studio team public ID selects that Team Space.
+// Never silently falls back to personal wallet if the requested team is unavailable or frozen.
+func (s *Service) SetActiveSpace(ctx context.Context, teamID string) (Summary, error) {
+	if s == nil {
+		return Summary{}, kernel.Unauthorized(errNotConnected.Error())
+	}
+	if _, err := s.Resolve(); err != nil {
+		return s.Status(), mapResolveError(err)
+	}
+	target := strings.TrimSpace(teamID)
+	if target == "" {
+		s.mu.Lock()
+		if !s.state.hasCredential() {
+			summary := s.summaryLocked()
+			s.mu.Unlock()
+			return summary, kernel.Unauthorized(errNotConnected.Error())
+		}
+		prevID := s.state.ActiveTeamID
+		prevName := s.state.ActiveTeamName
+		s.state.ActiveTeamID = ""
+		s.state.ActiveTeamName = ""
+		if err := s.persistState(s.state); err != nil {
+			s.state.ActiveTeamID = prevID
+			s.state.ActiveTeamName = prevName
+			summary := s.summaryLocked()
+			s.mu.Unlock()
+			return summary, kernel.WrapAppError(http.StatusInternalServerError, "保存当前空间设置失败，请重试", err)
+		}
+		summary := s.summaryLocked()
+		s.mu.Unlock()
+		s.notifySpaceChanged()
+		return summary, nil
+	}
+
+	findTeam := func() (TeamSpaceSummary, bool, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, item := range s.state.Teams {
+			if item.ID == target {
+				return item, true, s.state.TeamsSynced
+			}
+		}
+		return TeamSpaceSummary{}, false, s.state.TeamsSynced
+	}
+	team, found, synced := findTeam()
+	if !found || !synced {
+		if _, refreshErr := s.RefreshBalance(ctx); refreshErr != nil && !found {
+			return s.Status(), refreshErr
+		}
+		team, found, _ = findTeam()
+	}
+	if !found {
+		return s.Status(), kernel.NotFound("未找到目标团队空间，请确认已加入该团队并刷新")
+	}
+	if team.Status != "active" {
+		return s.Status(), kernel.Forbidden("该团队空间暂不可用或已停用，无法切换使用")
+	}
+	if team.MemberStatus != "active" {
+		if team.MemberStatus == "frozen" {
+			return s.Status(), kernel.Forbidden("你在该团队的成员权限已被冻结，无法切换使用")
+		}
+		return s.Status(), kernel.Forbidden("你当前不是该团队的有效成员，无法切换使用")
+	}
+	s.mu.Lock()
+	if !s.state.hasCredential() {
+		summary := s.summaryLocked()
+		s.mu.Unlock()
+		return summary, kernel.Unauthorized(errNotConnected.Error())
+	}
+	prevID := s.state.ActiveTeamID
+	prevName := s.state.ActiveTeamName
+	s.state.ActiveTeamID = team.ID
+	s.state.ActiveTeamName = team.Name
+	if err := s.persistState(s.state); err != nil {
+		s.state.ActiveTeamID = prevID
+		s.state.ActiveTeamName = prevName
+		summary := s.summaryLocked()
+		s.mu.Unlock()
+		return summary, kernel.WrapAppError(http.StatusInternalServerError, "保存当前空间设置失败，请重试", err)
+	}
+	summary := s.summaryLocked()
+	s.mu.Unlock()
+	s.notifySpaceChanged()
+	return summary, nil
+}
+
 func (s *Service) Resolve() (Credential, error) {
 	s.mu.Lock()
 	state := s.state
@@ -344,6 +472,7 @@ func (s *Service) Resolve() (Credential, error) {
 		AccountEmail: AccountLabel(state.Account),
 		TokenID:      state.TokenID,
 		KeyName:      state.KeyName,
+		ActiveTeamID: strings.TrimSpace(state.ActiveTeamID),
 	}, nil
 }
 
@@ -692,6 +821,37 @@ func (s *Service) summaryLocked() Summary {
 		summary.CredentialRef = CredentialRef
 		summary.WalletURL = WalletURL(walletOrigin)
 		summary.BalanceCNY = s.state.BalanceCNY
+		if len(s.state.Teams) > 0 {
+			teamsCopy := make([]TeamSpaceSummary, len(s.state.Teams))
+			copy(teamsCopy, s.state.Teams)
+			summary.Teams = teamsCopy
+		}
+		if activeID := strings.TrimSpace(s.state.ActiveTeamID); activeID != "" && s.state.Status != StateRevoked {
+			summary.ActiveTeamID = activeID
+			summary.ActiveTeamName = strings.TrimSpace(s.state.ActiveTeamName)
+			matched := false
+			for _, team := range s.state.Teams {
+				if team.ID == activeID {
+					matched = true
+					if strings.TrimSpace(team.Name) != "" {
+						summary.ActiveTeamName = strings.TrimSpace(team.Name)
+					}
+					if team.Status != "active" {
+						summary.ActiveTeamInvalidReason = "disabled"
+					} else if team.MemberStatus != "active" {
+						if team.MemberStatus == "" || team.MemberStatus == "unknown" {
+							summary.ActiveTeamInvalidReason = "unavailable"
+						} else {
+							summary.ActiveTeamInvalidReason = team.MemberStatus
+						}
+					}
+					break
+				}
+			}
+			if !matched && s.state.TeamsSynced {
+				summary.ActiveTeamInvalidReason = "removed"
+			}
+		}
 		if s.state.Account != nil {
 			account := *s.state.Account
 			summary.Account = &account

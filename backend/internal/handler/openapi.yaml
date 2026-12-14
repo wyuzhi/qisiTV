@@ -179,6 +179,23 @@ paths:
       responses:
         "200":
           description: 当前连接摘要
+  /beeftv/connection/active-space:
+    put:
+      tags: [beeftv]
+      summary: 切换当前工作空间与官方算力余额池（个人空间或已加入的 Studio 团队空间）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                teamId:
+                  type: string
+                  description: 空字符串表示切回个人空间，非空表示切换到指定团队空间 ID
+      responses:
+        "200":
+          description: 切换后的最新连接摘要
   /beeftv/connection/open-wallet:
     post:
       tags: [beeftv]

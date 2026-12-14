@@ -424,6 +424,7 @@ func newMediaProtocolClient(ctx context.Context, config Config, includeManagedAu
 	// Official BeefTV upload cache, OAuth credential refresh, and account hints must
 	// never attach to third-party or custom-key managed-media-v1 gateways.
 	if includeManagedAuth {
+		client.TeamID = strings.TrimSpace(config.ManagedTeamID)
 		if cachePort, ok := runtime.ManagedMedia.(beeftv.MediaUploadCachePort); ok {
 			client.UploadCache = cachePort.UploadCache()
 		}

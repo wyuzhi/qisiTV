@@ -186,6 +186,7 @@ type Activity interface {
 // require Catalog, Secrets, Media, or TextReplay.
 type Dependencies struct {
 	BindTranscriptionModel func(string) (string, error)
+	ActiveManagedTeamID    func() string
 	Catalog                Catalog
 	Secrets                Secrets
 	Media                  Media

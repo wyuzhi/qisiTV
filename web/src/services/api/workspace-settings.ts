@@ -160,6 +160,7 @@ function parseSnapshot(raw: string): WorkspaceSettingsSnapshot | null {
 export function subscribeWorkspaceSettingsEvents(callbacks: {
     onSnapshot: (snapshot: WorkspaceSettingsSnapshot, meta?: { fromReady?: boolean }) => void;
     onAutoDownloadError?: (message: string) => void;
+    onBeefTVConnectionChanged?: () => void;
 }): () => void {
     if (typeof window === "undefined" || typeof globalThis.fetch !== "function") return () => {};
     let disposed = false;
@@ -188,13 +189,18 @@ export function subscribeWorkspaceSettingsEvents(callbacks: {
                     // Ignore malformed error frame.
                 }
             };
+            const handleBeefTVChanged = () => {
+                callbacks.onBeefTVConnectionChanged?.();
+            };
             source.addEventListener("ready", handleReady as EventListener);
             source.addEventListener("settings.updated", handleUpdated as EventListener);
             source.addEventListener("auto_download.error", handleAutoErr as EventListener);
+            source.addEventListener("beeftv.connection_changed", handleBeefTVChanged as EventListener);
             return () => {
                 source.removeEventListener("ready", handleReady as EventListener);
                 source.removeEventListener("settings.updated", handleUpdated as EventListener);
                 source.removeEventListener("auto_download.error", handleAutoErr as EventListener);
+                source.removeEventListener("beeftv.connection_changed", handleBeefTVChanged as EventListener);
                 source.close();
             };
         }
@@ -277,6 +283,8 @@ export function subscribeWorkspaceSettingsEvents(callbacks: {
                             } catch {
                                 // Ignore malformed payload.
                             }
+                        } else if (lines.some((line) => line.trim() === "event: beeftv.connection_changed")) {
+                            callbacks.onBeefTVConnectionChanged?.();
                         }
                         boundary = buffer.indexOf("\n\n");
                     }

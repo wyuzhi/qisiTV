@@ -110,10 +110,11 @@ description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口�
   - 先调 `workspace.cloud_sync.status` 检查连接状态：
     - 若 `connected: false`（未登录 `beeftv.cn`）：直接说明登录即免费启用，并调 `canvas.ui.control(action="open_settings", settingsSection="account")` 帮用户原地弹开 **「设置 → 账号与余额」** 登录页。
     - 若 `connected: true`（已登录）：回报当前空间套餐、已用存储/月下载流量、可切换的个人/团队空间，并按用户要求直接调用 `workspace.cloud_sync.push` 上传当前画布，或调 `canvas.ui.control(action="open_panel", panel="cloud_sync")` 弹开云同步窗口。
-- **人机同权的 9 个云同步工具（内置助手与外部 MCP 共用；默认「画布」模式聚焦同步当前画布，跨画布同步或拉取其他「仅云端」画布请切「全部」模式或调用 `canvas.ui.control(open_panel, cloud_sync)` 弹开云同步窗）**：
-  - `workspace.cloud_sync.status`（查登录、个人/团队空间、存储与月下载配额、回收站与偏好状态）
-  - `workspace.cloud_sync.list`（列出个人空间或指定 `teamId` 团队空间的本地/云端画布同步状态：`synced` / `ahead` / `behind` / `diverged` / `local_only` / `cloud_only` 与 `syncedInOtherSpace`）
-  - `workspace.cloud_sync.push`（上传当前画布或指定 `canvasId`，默认上传个人空间且自动按节点安全合并并保留折叠冲突副本；传 `teamId` 上传到团队空间时会先弹出确认卡防误传私人草稿）
+- **人机同权的 10 个云同步与空间工具（内置助手与外部 MCP 共用；默认「画布」模式聚焦同步当前画布，跨画布同步或拉取其他「仅云端」画布请切「全部」模式或调用 `canvas.ui.control(open_panel, cloud_sync)` 弹开云同步窗）**：
+  - `workspace.cloud_sync.status`（查登录、当前工作空间与算力扣费池 `activeSpace`、个人/团队空间列表、存储与月下载配额、回收站与偏好状态；汇报余额时区分 `activeSpace.personalBalanceCny` 个人余额与 `activeSpace.activeTeamBalanceCny` 团队共享池余额 / `activeSpace.activeTeamRemainingLimitCny` 个人团队限额，切勿把个人余额报成团队池余额）
+  - `workspace.cloud_sync.set_space`（切换当前工作空间与官方算力扣费池：`teamId=""` 切回个人空间消耗个人余额，传 `teamId` 切到对应 Studio 团队空间消耗团队共享算力池且云同步默认跟随该团队空间；绝不静默降级扣个人钱包，内置助手调用需经确认卡）
+  - `workspace.cloud_sync.list`（列出当前生效空间或指定 `teamId` / `personal` 空间的本地/云端画布同步状态：`synced` / `ahead` / `behind` / `diverged` / `local_only` / `cloud_only` 与 `syncedInOtherSpace`）
+  - `workspace.cloud_sync.push`（上传当前画布或指定 `canvasId`；省略 `teamId` 默认上传到当前生效空间，传 `personal` 强制上传个人空间；自动按节点安全合并并保留折叠冲突副本；上传到团队空间时内置助手会先弹出确认卡防误传私人草稿）
   - `workspace.cloud_sync.pull`（从云端拉取画布及引用素材到本地并实时刷新界面；默认安全合并，传 `forceOverwrite: true` 覆盖本地未上传改动时需经确认卡）
   - `workspace.cloud_sync.revisions`（查画布的云端历史版本列表：版本号、操作人、设备名、摘要与时间；注意画布右上角「版本记录」是单机本地快照，跨设备回溯看「云端历史版本」）
   - `workspace.cloud_sync.restore`（安全恢复到指定云端版本号：先自动备份本机再发布为全新的云端版本号、不删旧历史；需经用户确认卡）

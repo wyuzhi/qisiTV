@@ -15,7 +15,8 @@ import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-refer
 import type { CanvasNodeData } from "@/types/canvas";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-assistant";
-import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
+import { MANAGED_BEEFTV_CREDENTIAL_REF, modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
+import { isBeefTVAuthenticated } from "@/services/api/beeftv-connection";
 import { videoPricingDisplayLines } from "@/lib/video-pricing";
 import { CanvasAssistantAttachments, CanvasAssistantAttachmentThumbnails } from "./canvas-assistant-attachments";
 import { AssistantFileDeliverableCard, CanvasAssistantFileOutputs, CanvasAssistantVideoOutputs, downloadAssistantProject } from "./canvas-assistant-outputs";
@@ -26,6 +27,7 @@ import { CanvasAssistantMcpVisuals } from "./canvas-assistant-mcp-visuals";
 import { resolveTurnComparisonGroup, type AssistantCompareCandidate } from "./canvas-assistant-version-compare";
 import { CanvasAssistantVersionCompareCard } from "./canvas-assistant-version-compare-card";
 import { AssistantReasoning } from "@/components/ai/message-reasoning";
+import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { formatAssistantDiagnostics } from "@/services/diagnostics/assistant-diagnostics";
 
@@ -89,6 +91,10 @@ export function CanvasAssistantUserMessage({ text, selectedCount, continuationId
 
 export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onReproposeProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, references, onCheckResults, onPickVersionCandidate, plan, beforeFilm, reasoningOpen, onReasoningOpenChange }: Props) {
     const { message } = App.useApp();
+    const beefConnection = useOptionalBeefTVConnection()?.connection;
+    const activeTeamBillingName = isBeefTVAuthenticated(beefConnection) && beefConnection?.activeTeamId
+        ? (beefConnection.activeTeamName || beefConnection.activeTeamId)
+        : "";
     const [copiedReply, setCopiedReply] = useState(false);
     const [detailsOpen, setDetailsOpen] = useState(false);
     const detailsRef = useRef<HTMLElement>(null);
@@ -208,7 +214,9 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
         progressPhase,
     }: (typeof proposalEntries)[number]) => {
         const selectedModel = proposal.modelKey || proposal.model;
-        const channelProfile = resolveModelChannel(config, selectedModel).modelProfiles?.find((item) => item.model === modelOptionName(selectedModel));
+        const resolvedChannel = resolveModelChannel(config, selectedModel);
+        const channelProfile = resolvedChannel.modelProfiles?.find((item) => item.model === modelOptionName(selectedModel));
+        const isOfficialProposalChannel = resolvedChannel.id === "beeftv" || resolvedChannel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF;
         const profile = proposal.kind === "video" ? channelProfile : undefined;
         const configuredModelLabel = channelProfile?.displayName?.trim();
         const running = Boolean(runningProposalIds?.has(proposal.proposalId));
@@ -266,7 +274,17 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                         <span className="canvas-assistant-status-dot" data-tone={statusTone} aria-hidden="true" />
                         <span>{statusHeading}</span>
                     </span>
-                    {estimateBadge ? <span className="canvas-assistant-status-pill">{estimateBadge}</span> : null}
+                    <span className="flex items-center gap-1.5">
+                        {awaitingConfirmation && activeTeamBillingName && isOfficialProposalChannel ? (
+                            <span
+                                className="canvas-assistant-status-pill"
+                                title={`当前工作于「${activeTeamBillingName}」，本次将从团队共享余额池扣费`}
+                            >
+                                团队池扣费
+                            </span>
+                        ) : null}
+                        {estimateBadge ? <span className="canvas-assistant-status-pill">{estimateBadge}</span> : null}
+                    </span>
                 </div>
                 {legacyProposalNote ? (
                     <div className="canvas-assistant-proposal-note">

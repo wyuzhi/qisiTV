@@ -275,6 +275,33 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 		}
 		ok(c, summary)
 	})
+	r.PUT("/beeftv/connection/active-space", func(c *gin.Context) {
+		if _, err := workspaceForLocalRequest(c, connections); err != nil {
+			fail(c, http.StatusUnauthorized, err)
+			return
+		}
+		if !enforceRateLimit(c, "beeftv-active-space", 60, time.Minute) {
+			return
+		}
+		connection, err := requestBeefTV(c, connections)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			TeamID string `json:"teamId"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			failService(c, kernel.BadAuthRequest("空间切换参数格式无效"))
+			return
+		}
+		summary, err := connection.SetActiveSpace(c.Request.Context(), req.TeamID)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, summary)
+	})
 	r.POST("/beeftv/connection/open-wallet", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {
 			fail(c, http.StatusUnauthorized, err)

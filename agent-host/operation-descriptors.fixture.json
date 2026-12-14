@@ -5892,7 +5892,7 @@
       "properties": {
         "teamId": {
           "type": "string",
-          "description": "可选团队空间 ID；留空表示列出个人云空间"
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制查个人空间，传团队 ID 查指定团队空间"
         }
       },
       "additionalProperties": false
@@ -5966,7 +5966,7 @@
           "type": "string"
         },
         "teamId": {
-          "description": "可选团队空间 ID；留空从个人云空间拉取",
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制从个人空间拉取",
           "type": "string"
         }
       },
@@ -5996,7 +5996,7 @@
           "type": "string"
         },
         "teamId": {
-          "description": "可选团队空间 ID；留空清空个人空间回收站",
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制清空个人空间回收站",
           "type": "string"
         }
       },
@@ -6038,7 +6038,7 @@
           "type": "string"
         },
         "teamId": {
-          "description": "可选团队空间 ID；留空上传到个人云空间，填写则上传到对应团队空间（需用户确认）",
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制上传个人空间，传团队 ID 上传对应团队空间（上传到团队空间时内置助手需用户确认）",
           "type": "string"
         }
       },
@@ -6072,7 +6072,7 @@
           "type": "string"
         },
         "teamId": {
-          "description": "可选团队空间 ID；留空操作个人云空间",
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制操作个人空间",
           "type": "string"
         }
       },
@@ -6111,7 +6111,7 @@
           "type": "integer"
         },
         "teamId": {
-          "description": "可选团队空间 ID；留空操作个人云空间",
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制操作个人空间",
           "type": "string"
         }
       },
@@ -6143,7 +6143,7 @@
         },
         "teamId": {
           "type": "string",
-          "description": "可选团队空间 ID；留空查个人云空间"
+          "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制查个人空间"
         },
         "limit": {
           "type": "integer",
@@ -6157,6 +6157,36 @@
     "assistantModes": [
       "full-access",
       "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.cloud_sync.set_space",
+    "category": "workspace",
+    "summary": "切换当前工作空间与官方算力扣费池（个人空间或已加入的 Studio 团队空间）；切换后云同步默认空间与官方生成/助手/搜索扣费池联动变更，内置助手调用需用户确认",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "teamId": {
+          "description": "目标团队空间 ID（如 team_xxx）；留空表示切回个人空间（消耗个人余额）",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
       "canvas"
     ],
     "replay": "safe",

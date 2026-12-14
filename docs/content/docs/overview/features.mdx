@@ -384,7 +384,7 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 
 登录 `beeftv.cn` 账号后即可免费使用画布云同步（不消耗算力余额），在 macOS、Windows 与 Linux 多台电脑间按项目或单画布手动同步画布结构、多轨时间线编排与字幕、引用的原图/视频/音频素材（单文件上限 `500 MB`，自动去重与断点续传）、脱敏后的私人助手会话及个人安全偏好（外观、画布交互、`AGENTS.md` 与快捷指令；密钥、代理与本地路径严格留在本地）。支持个人空间与 Studio 团队空间隔离、多端冲突按节点合并与折叠副本保护、云端历史版本无损恢复（先本机备份并发布新版本号）、移出云端 1 天回收站（不删本地）、设置中心调节「云同步并发数」（默认 `6`）及桌面端应用内微信/支付宝独立扫码升级。
 
-内置创作助手与外部 MCP / CLI Agent 通过统一操作层 `workspace.cloud_sync.*`（`status` / `list` / `push` / `pull` / `revisions` / `restore` / `remove` / `purge_trash` / `preferences`）和 `canvas.ui.control(action="open_panel", panel="cloud_sync")` 获得与桌面界面 1:1 的读取与操作能力；涉及上传到团队空间、强制覆盖本地拉取、恢复云端历史版本、移出云端、清空回收站及拉取覆盖本地偏好时，内置助手自动走确认卡经用户批准后生效。
+内置创作助手与外部 MCP / CLI Agent 通过统一操作层 `workspace.cloud_sync.*`（`status` / `list` / `push` / `pull` / `revisions` / `restore` / `remove` / `purge_trash` / `preferences` / `set_space`）和 `canvas.ui.control(action="open_panel", panel="cloud_sync")` 获得与桌面界面 1:1 的读取与操作能力；支持将当前工作空间与官方算力扣费池在个人空间和已加入的 Studio 团队空间之间一键联动切换（触达团队限额或池余额不足时绝不静默转扣个人余额）；涉及切换工作空间与扣费池、上传到团队空间、强制覆盖本地拉取、恢复云端历史版本、移出云端、清空回收站及拉取覆盖本地偏好时，内置助手自动走确认卡经用户批准后生效。
 
 ### 相关实现
 

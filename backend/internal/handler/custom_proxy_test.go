@@ -3,7 +3,9 @@ package handler
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/beeftv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -283,6 +286,138 @@ func TestCustomRelayReportsProviderFailureCategory(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), "billing_hard_limit_reached") {
 		t.Fatalf("upstream body should be forwarded, got %s", response.Body.String())
+	}
+}
+
+func TestCustomRelayActiveTeamHeaderRoutingAndBYOKStripping(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var lastMethod, lastPath, lastAuth, lastTeamHeader string
+	var srvURL string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/oauth/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code": "dev-relay-1", "user_code": "RLY-1234",
+				"verification_uri": srvURL + "/desktop-auth", "expires_in": 600, "interval": 1,
+			})
+		case "/api/oauth/device/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"api_key": "sk-managed-relay-key", "base_url": srvURL + "/v1",
+				"market": "enterprise", "group": "enterprise", "key_name": "BeefTV - Test",
+				"token_id": 11, "quota_per_unit": 500000, "balance_cny": "50.00",
+				"account": map[string]any{"id": 7, "username": "sunny", "email": "r@beeftv.cn"},
+				"teams": []map[string]any{{
+					"team":      map[string]any{"id": "team_relay_77", "name": "中转团队", "status": "active", "pool_has_balance": true, "balance_cny": "300.00"},
+					"my_role":   "owner",
+					"my_member": map[string]any{"role": "owner", "status": "active", "limit_mode": "unlimited"},
+				}},
+			})
+		case "/api/oauth/device/complete":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		case "/v1/beeftv/connection":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"connected": true, "token_id": 11, "quota_per_unit": 500000, "balance_cny": "50.00",
+				"account": map[string]any{"id": 7, "username": "sunny", "email": "r@beeftv.cn"},
+				"teams": []map[string]any{{
+					"team":      map[string]any{"id": "team_relay_77", "name": "中转团队", "status": "active", "pool_has_balance": true, "balance_cny": "300.00"},
+					"my_role":   "owner",
+					"my_member": map[string]any{"role": "owner", "status": "active", "limit_mode": "unlimited"},
+				}},
+			})
+		default:
+			lastMethod, lastPath = r.Method, r.URL.Path
+			lastAuth = r.Header.Get("Authorization")
+			lastTeamHeader = r.Header.Get(beeftv.TeamIDHeader)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}
+	}))
+	defer upstream.Close()
+	srvURL = upstream.URL
+	useCustomRelayTestClient(t, upstream.Client())
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+
+	svc := app.NewLocal(nil, t.TempDir())
+	beef, err := beeftv.New(beeftv.Options{
+		DataDir:    svc.DataDir(),
+		Origin:     srvURL,
+		HTTPClient: upstream.Client(),
+		OpenURL:    func(string) error { return nil },
+		Sleep:      func(time.Duration) {},
+		FetchCatalog: func(string, string) ([]beeftv.CatalogModel, error) {
+			return []beeftv.CatalogModel{{ID: "gpt-4o", ModelType: "text", SupportedEndpointTypes: []string{"openai"}}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("beeftv.New: %v", err)
+	}
+	defer beef.Close()
+	svc.SetBeefTV(beef)
+	if _, err := beef.Start(context.Background()); err != nil {
+		t.Fatalf("beef.Start: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for beef.Status().State != beeftv.StateConnected {
+		if time.Now().After(deadline) {
+			t.Fatalf("did not connect: %+v", beef.Status())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := beef.SetActiveSpace(context.Background(), "team_relay_77"); err != nil {
+		t.Fatalf("SetActiveSpace: %v", err)
+	}
+
+	callRelay := func(method, path, authHeader, customHeadersB64 string) *httptest.ResponseRecorder {
+		lastMethod, lastPath, lastAuth, lastTeamHeader = "", "", "", ""
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader(`{"model":"gpt-4o","messages":[]}`)
+		}
+		req := httptest.NewRequest(method, "/api/ai/custom", body)
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("X-Canvas-Upstream-URL", srvURL+path)
+		req.Header.Set("X-Canvas-Upstream-Format", "openai")
+		if customHeadersB64 != "" {
+			req.Header.Set(app.CustomRelayHeadersHeader, customHeadersB64)
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = req
+		proxyCustomRelayRequestWithService(c, defaultCustomRelayTestPolicy(), svc)
+		return rec
+	}
+
+	// 1. Managed POST with empty Authorization -> injects managed key + X-BeefTV-Team-ID
+	rec := callRelay(http.MethodPost, "/v1/chat/completions", "", "")
+	if rec.Code != http.StatusOK || lastAuth != "Bearer sk-managed-relay-key" || lastTeamHeader != "team_relay_77" {
+		t.Fatalf("managed POST failed: code=%d auth=%q team=%q body=%s", rec.Code, lastAuth, lastTeamHeader, rec.Body.String())
+	}
+
+	// 2. Managed GET /v1/models -> omits X-BeefTV-Team-ID
+	rec = callRelay(http.MethodGet, "/v1/models", "", "")
+	if rec.Code != http.StatusOK || lastMethod != http.MethodGet || lastPath != "/v1/models" || lastTeamHeader != "" {
+		t.Fatalf("managed GET /models must omit team header: code=%d team=%q", rec.Code, lastTeamHeader)
+	}
+
+	// 3. Manual BYOK key with client-forged X-BeefTV-Team-ID -> MUST strip X-BeefTV-Team-ID!
+	forgedHeaders := base64.StdEncoding.EncodeToString([]byte(`[{"name":"X-BeefTV-Team-ID","value":"team_forged"}]`))
+	rec = callRelay(http.MethodPost, "/v1/chat/completions", "Bearer sk-user-byok-key", forgedHeaders)
+	if rec.Code != http.StatusOK || lastAuth != "Bearer sk-user-byok-key" || lastTeamHeader != "" {
+		t.Fatalf("BYOK POST leaked team header: code=%d auth=%q team=%q", rec.Code, lastAuth, lastTeamHeader)
+	}
+
+	// 4. Managed Personal Space with client-forged X-BeefTV-Team-ID -> MUST strip!
+	if _, err := beef.SetActiveSpace(context.Background(), ""); err != nil {
+		t.Fatalf("SetActiveSpace(personal): %v", err)
+	}
+	rec = callRelay(http.MethodPost, "/v1/chat/completions", "", forgedHeaders)
+	if rec.Code != http.StatusOK || lastAuth != "Bearer sk-managed-relay-key" || lastTeamHeader != "" {
+		t.Fatalf("Personal Space POST leaked forged team header: code=%d auth=%q team=%q", rec.Code, lastAuth, lastTeamHeader)
 	}
 }
 

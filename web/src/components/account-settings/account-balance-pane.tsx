@@ -2,6 +2,7 @@ import { App, Button, InputNumber } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
+import { AccountWorkspaceSpaceCard } from "@/components/account-settings/account-workspace-space-card";
 import {
     AccountCheckoutModal,
     AlipayIcon,
@@ -16,6 +17,7 @@ import {
 import {
     beefTVConnectionLabel,
     closeBeefTVTopUpWindow,
+    findActiveBeefTVTeam,
     getBeefTVConnectionEpoch,
     getBeefTVTopUpInfo,
     getBeefTVTopUpStatus,
@@ -513,6 +515,8 @@ export function AccountBalancePane() {
     const activeMethodKey = showingWaitingOrder ? pendingOrder.paymentMethod : method;
     const currentMethodLabel = ALL_PAYMENT_OPTIONS.find((item) => item.key === activeMethodKey)?.label || "在线支付";
     const displayedBalanceCny = connection?.balanceCny;
+    const activeTeam = findActiveBeefTVTeam(connection);
+    const activeTeamLabel = connection?.activeTeamName || activeTeam?.name || connection?.activeTeamId || "";
     const actionBusy = busy || accountActionBusy;
 
     const handleSwitchAccount = async () => {
@@ -565,9 +569,16 @@ export function AccountBalancePane() {
             {connection?.verificationUri ? <Button onClick={() => { void navigator.clipboard.writeText(connection.verificationUri!).then(() => message.success("授权地址已复制")).catch(() => message.error("复制失败，请重试")); }}>复制授权地址</Button> : null}
             <Button loading={busy} onClick={() => void account.cancel()}>取消本次登录</Button>
         </div> : null}
+        {connected ? (
+            <AccountWorkspaceSpaceCard
+                connection={connection}
+                busy={actionBusy}
+                onSwitchSpace={account.switchActiveSpace}
+            />
+        ) : null}
         <div className="account-balance-overview">
-            <div><span className="account-balance-label">可用余额</span><div className="account-balance-value">{formatBalanceDisplay(connected, connection?.balance, displayedBalanceCny)}</div>
-                {!connected ? <p>登录后查看账户余额</p> : balanceRefreshFailed && topUpState !== "ready" ? <p role="status">余额同步失败，当前展示上次记录</p> : connection?.balance === "zero" || displayedBalanceCny === "0.00" ? <p>充值后即可使用</p> : null}
+            <div><span className="account-balance-label">{connection?.activeTeamId ? "个人可用余额" : "可用余额"}</span><div className="account-balance-value">{formatBalanceDisplay(connected, connection?.balance, displayedBalanceCny)}</div>
+                {!connected ? <p>登录后查看账户余额</p> : balanceRefreshFailed && topUpState !== "ready" ? <p role="status">余额同步失败，当前展示上次记录</p> : connection?.activeTeamId ? (connection.activeTeamInvalidReason ? <p>当前所选团队「{activeTeamLabel}」暂不可用，官方生成已暂停；下方充值入账个人余额</p> : <p>当前工作于「{activeTeamLabel}」，官方生成将消耗团队共享池；下方充值入账个人余额</p>) : connection?.balance === "zero" || displayedBalanceCny === "0.00" ? <p>充值后即可使用</p> : null}
             </div>
             <Button disabled={!connected || busy} onClick={() => void account.openAccount()}>余额与用量</Button>
         </div>

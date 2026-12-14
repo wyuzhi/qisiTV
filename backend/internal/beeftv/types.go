@@ -22,6 +22,7 @@ const (
 	BalanceZero          = "zero"
 	BalanceAvailable     = "available"
 	CatalogETagHeader    = "X-BeefTV-Catalog-ETag"
+	TeamIDHeader         = "X-BeefTV-Team-ID"
 	connectionSchema     = 1
 	connectionStoreFile  = "beeftv-connection.json"
 )
@@ -31,6 +32,30 @@ type Account struct {
 	Username    string `json:"username,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
 	Email       string `json:"email,omitempty"`
+}
+
+// TeamSpaceSummary describes one Studio team workspace the connected user belongs to.
+// Role-based privacy is strictly preserved: BalanceCNY is populated ONLY when the server
+// sent it (active owner/admin), never synthesized for regular members or frozen admins.
+type TeamSpaceSummary struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Status            string `json:"status"`
+	Role              string `json:"role"`
+	MemberStatus      string `json:"memberStatus"`
+	PoolHasBalance    bool   `json:"poolHasBalance"`
+	BalanceCNY        string `json:"balanceCny,omitempty"`
+	LimitMode         string `json:"limitMode,omitempty"`
+	HasLimit          bool   `json:"hasLimit,omitempty"`
+	SpendLimitCNY     string `json:"spendLimitCny,omitempty"`
+	RemainingLimitCNY string `json:"remainingLimitCny,omitempty"`
+	MonthUsedCNY      string `json:"monthUsedCny,omitempty"`
+	TotalUsedCNY      string `json:"totalUsedCny,omitempty"`
+	UsageMonth        string `json:"usageMonth,omitempty"`
+	SeatUsed          int    `json:"seatUsed,omitempty"`
+	SeatLimit         int    `json:"seatLimit,omitempty"`
+	PlanCode          string `json:"planCode,omitempty"`
+	MembershipActive  bool   `json:"membershipActive,omitempty"`
 }
 
 type Summary struct {
@@ -45,7 +70,14 @@ type Summary struct {
 	WalletURL       string   `json:"walletUrl,omitempty"`
 	Balance         string   `json:"balance,omitempty"`
 	BalanceCNY      string   `json:"balanceCny,omitempty"`
-	CatalogFailed   bool     `json:"catalogFailed,omitempty"`
+	ActiveTeamID    string   `json:"activeTeamId,omitempty"`
+	ActiveTeamName  string   `json:"activeTeamName,omitempty"`
+	// ActiveTeamInvalidReason is non-empty when the user previously selected a team space
+	// that is now unavailable (removed / disabled / frozen). The client never silently falls
+	// back to the personal wallet; the UI surfaces this reason with an explicit switch-back action.
+	ActiveTeamInvalidReason string             `json:"activeTeamInvalidReason,omitempty"`
+	Teams                   []TeamSpaceSummary `json:"teams,omitempty"`
+	CatalogFailed           bool               `json:"catalogFailed,omitempty"`
 	// CatalogConfigRevision shares the monotonic revision space of local-model-config.json
 	// (advanced only when a managed catalog write changes config); do not add a parallel counter.
 	CatalogConfigRevision int64  `json:"catalogConfigRevision,omitempty"`
@@ -63,6 +95,7 @@ type Credential struct {
 	AccountEmail string
 	TokenID      string
 	KeyName      string
+	ActiveTeamID string
 }
 
 // AccountLabel returns the user-facing account label (email first, falling back
@@ -126,9 +159,13 @@ type persistedState struct {
 	CatalogSyncedAt         string           `json:"catalogSyncedAt,omitempty"`
 	CatalogClientVersion    string           `json:"catalogClientVersion,omitempty"`
 	AssistantDefaultPending bool             `json:"assistantDefaultPending,omitempty"`
-	Balance                 string           `json:"balance,omitempty"`
-	BalanceCNY              string           `json:"balanceCny,omitempty"`
-	LastError               string           `json:"lastError,omitempty"`
+	Balance                 string             `json:"balance,omitempty"`
+	BalanceCNY              string             `json:"balanceCny,omitempty"`
+	ActiveTeamID            string             `json:"activeTeamId,omitempty"`
+	ActiveTeamName          string             `json:"activeTeamName,omitempty"`
+	Teams                   []TeamSpaceSummary `json:"teams,omitempty"`
+	TeamsSynced             bool               `json:"teamsSynced,omitempty"`
+	LastError               string             `json:"lastError,omitempty"`
 	ConnectedAt             string           `json:"connectedAt,omitempty"`
 	UpdatedAt               string           `json:"updatedAt,omitempty"`
 }

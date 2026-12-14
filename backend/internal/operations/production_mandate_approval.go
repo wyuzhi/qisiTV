@@ -84,6 +84,7 @@ type ToolPrecheckRequest struct {
 	CallID          string             `json:"callId"`
 	Params          json.RawMessage    `json:"params"`
 	PrefetchedQuote *ToolPrecheckQuote `json:"-"`
+	ActiveTeamID    string             `json:"-"`
 }
 
 // ToolPrecheckResult tells beforeTool whether to proceed, sleep for owner

@@ -22,6 +22,27 @@ export type BeefTVAccount = {
 
 export type BeefTVConnectionState = "disconnected" | "connecting" | "connection_error" | "pending" | "connected" | "expired" | "cancelled" | "rejected" | "store_error" | "catalog_failed" | "revoked";
 
+export type BeefTVTeamSpaceSummary = {
+    id: string;
+    name: string;
+    status: "active" | "disabled" | string;
+    role: "owner" | "admin" | "member" | string;
+    memberStatus: "active" | "frozen" | "removed" | string;
+    poolHasBalance: boolean;
+    balanceCny?: string;
+    limitMode?: "unlimited" | "monthly" | "total" | string;
+    hasLimit?: boolean;
+    spendLimitCny?: string;
+    remainingLimitCny?: string;
+    monthUsedCny?: string;
+    totalUsedCny?: string;
+    usageMonth?: string;
+    seatUsed?: number;
+    seatLimit?: number;
+    planCode?: string;
+    membershipActive?: boolean;
+};
+
 export type BeefTVConnectionSummary = {
     state: BeefTVConnectionState | string;
     userCode?: string;
@@ -34,6 +55,10 @@ export type BeefTVConnectionSummary = {
     walletUrl?: string;
     balance?: "unknown" | "zero" | "available" | string;
     balanceCny?: string;
+    activeTeamId?: string;
+    activeTeamName?: string;
+    activeTeamInvalidReason?: string;
+    teams?: BeefTVTeamSpaceSummary[];
     catalogFailed?: boolean;
     catalogConfigRevision?: number;
     catalogSyncing?: boolean;
@@ -172,6 +197,39 @@ export function disconnectBeefTVConnection(signal?: AbortSignal) {
 
 export function openBeefTVWallet(signal?: AbortSignal) {
     return http.post<{ opened: boolean }>("/beeftv/connection/open-wallet", {}, { signal });
+}
+
+export function setBeefTVActiveSpace(teamId: string, signal?: AbortSignal) {
+    return http.put<BeefTVConnectionSummary>("/beeftv/connection/active-space", { teamId }, { signal });
+}
+
+export function hasBeefTVTeamSpaces(summary: BeefTVConnectionSummary | null | undefined): boolean {
+    return Boolean(summary && ((summary.teams && summary.teams.length > 0) || summary.activeTeamId));
+}
+
+export function findActiveBeefTVTeam(summary: BeefTVConnectionSummary | null | undefined): BeefTVTeamSpaceSummary | null {
+    const activeId = summary?.activeTeamId?.trim();
+    if (!activeId || !summary?.teams?.length) return null;
+    return summary.teams.find((item) => item.id === activeId) ?? null;
+}
+
+export function teamSpaceInvalidReasonLabel(reason?: string): string {
+    switch ((reason || "").trim()) {
+        case "frozen":
+            return "你在该团队的成员权限已被冻结";
+        case "disabled":
+            return "该团队空间已停用";
+        case "removed":
+            return "你已不在该团队成员名单中";
+        default:
+            return reason ? "当前团队空间暂不可用" : "";
+    }
+}
+
+export function isTeamBillingFailureMessage(text?: string | null): boolean {
+    const raw = (text || "").trim();
+    if (!raw) return false;
+    return /团队共享余额|团队的消费限额|团队消费限额|个人团队消费限额|团队成员权限|团队空间已停用|团队已停用|团队空间不存在|绑定固定团队|不是该团队的有效成员|切回个人空间|team_quota_insufficient|team_member_limit_exceeded/.test(raw);
 }
 
 export function isBeefTVAuthenticated(summary: BeefTVConnectionSummary | null | undefined) {

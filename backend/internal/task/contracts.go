@@ -79,6 +79,7 @@ type TimelineRenderInput struct {
 type TimelineTranscriptionInput struct {
 	Model          string `json:"model,omitempty"`
 	ManagedTokenID string `json:"managedTokenId,omitempty"`
+	ManagedTeamID  string `json:"managedTeamId,omitempty"`
 	ResourceID     string `json:"resourceId"`
 	Language       string `json:"language"`
 }

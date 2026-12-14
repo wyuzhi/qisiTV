@@ -479,6 +479,9 @@ func RegisterWorkspaceSettingsRoutes(
 						_, _ = fmt.Fprintf(c.Writer, "event: auto_download.error\ndata: %s\n\n", encoded)
 						flusher.Flush()
 					}
+				case "beeftv.connection_changed":
+					_, _ = fmt.Fprint(c.Writer, "event: beeftv.connection_changed\ndata: {}\n\n")
+					flusher.Flush()
 				}
 			case <-heartbeat.C:
 				_, _ = fmt.Fprint(c.Writer, ": keepalive\n\n")

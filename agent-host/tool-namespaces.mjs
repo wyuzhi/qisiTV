@@ -45,7 +45,7 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
     name: 'workspace',
     aliases: ['工作区', '设置', '偏好', '云同步', '团队空间', '会员', '自动下载', '提示音', '外观', '代理', '存储', '清理', '缓存', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
     description: '工作区设置、存储清理、画布云同步、联网、渠道/协议插件与技能',
-    instructions: '设置用 workspace_settings_get/update；清理空间用 workspace_storage_inspect/cleanup；云同步查 workspace_cloud_sync_status（未登录开 account，已登录用 list/push/pull/revisions/restore/remove/purge_trash/preferences 或开 cloud_sync）；联网用 web_search/fetch；渠道先 list/probe 再 upsert；协议先 inspect/validate/try 再 install。',
+    instructions: '设置用 workspace_settings_get/update；清理空间用 workspace_storage_inspect/cleanup；云同步查 workspace_cloud_sync_status（未登录开 account，已登录用 set_space 切空间与算力池，或用 list/push/pull/revisions/restore/remove/purge_trash/preferences 或开 cloud_sync）；联网用 web_search/fetch；渠道先 list/probe 再 upsert；协议先 inspect/validate/try 再 install。',
   },
 ];
 
@@ -116,6 +116,7 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'workspace.cloud_sync.remove',
   'workspace.cloud_sync.purge_trash',
   'workspace.cloud_sync.preferences',
+  'workspace.cloud_sync.set_space',
   'plugin.catalog',
   'plugin.market.search',
   'plugin.protocol.inspect',

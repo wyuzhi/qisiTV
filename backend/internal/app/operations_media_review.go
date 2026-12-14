@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/operations"
@@ -22,6 +23,7 @@ func (s *operationSession) ReviewMedia(ctx context.Context, part operations.Medi
 	if reason != "" {
 		return operations.MediaReviewObservation{}, operations.Unsupported("media_review_unavailable", "请在设置的默认模型中选择支持该媒体类型的多模态模型")
 	}
+	provider.Headers = beeftv.WithTeamHeader(provider.Headers, provider.ChannelID, provider.BaseURL, s.service.beefTV.ActiveTeamID())
 	return reviewMediaWithOptions(ctx, provider, part, question, generation.ReviewMediaOptions{ReferenceStorage: s.service.newReferenceStoragePort()})
 }
 

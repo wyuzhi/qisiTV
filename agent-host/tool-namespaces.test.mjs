@@ -141,13 +141,15 @@ describe('Pi native 7-namespace host tool organization', () => {
       ['workspace_cloud_sync_restore', 'workspace.cloud_sync.restore'],
       ['workspace_cloud_sync_remove', 'workspace.cloud_sync.remove'],
       ['workspace_cloud_sync_purge_trash', 'workspace.cloud_sync.purge_trash'],
+      ['workspace_cloud_sync_set_space', 'workspace.cloud_sync.set_space'],
     ]) {
       expect(DEFERRED_HOST_TOOL_LABELS.has(expectedOp)).toBe(true);
       expect(resolveHostToolCategory({ label: expectedOp })).toBe('workspace');
       expect(resolvePaidOpForTool({ name: toolName, arguments: {} })).toBe(expectedOp);
     }
     expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.cloud_sync.push')).toBe(true);
-    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1', teamId: 'personal' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1' } })).toBe('workspace.cloud_sync.push');
     expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_push', arguments: { canvasId: 'c1', teamId: 'team_abc' } })).toBe('workspace.cloud_sync.push');
     expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.cloud_sync.pull')).toBe(true);
     expect(resolvePaidOpForTool({ name: 'workspace_cloud_sync_pull', arguments: { canvasId: 'c1' } })).toBe('');

@@ -187,7 +187,25 @@ func ClassifyHTTP(status int, statusText string, body string) Failure {
 		failure.Action = "请先到供应商或中转后台核对状态，不要立即重新提交；若频繁超时，请检查中转网关超时或连接保活（keep-alive）配置，确认未出图后再重新生成"
 	}
 	_ = statusText
+	applyTeamBillingReason(&failure, firstNonEmpty(fields.Message, failure.ProviderMessage))
 	return normalizeFailure(failure)
+}
+
+func applyTeamBillingReason(failure *Failure, rawMessage string) {
+	if failure == nil || failure.Uncertain || strings.TrimSpace(failure.ServerMessage) != "" {
+		return
+	}
+	msg := sanitizeProviderText(rawMessage)
+	if msg == "" {
+		return
+	}
+	for _, token := range []string{"团队共享余额", "团队消费限额", "团队的消费限额", "个人团队消费限额", "团队成员权限", "团队空间已停用", "团队已停用", "团队空间不存在", "绑定固定团队", "该团队"} {
+		if strings.Contains(msg, token) {
+			failure.Reason = msg
+			failure.Action = "请联系团队管理员或切回个人空间后重试"
+			return
+		}
+	}
 }
 
 func classifyHTTPErrorCause(err error) Failure {
@@ -244,6 +262,9 @@ func ClassifyError(err error) Failure {
 				}
 				failure = normalizeFailure(failure)
 			}
+		}
+		if !uncertain {
+			applyTeamBillingReason(&failure, managed.Message)
 		}
 		return failure
 	}

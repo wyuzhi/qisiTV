@@ -114,6 +114,26 @@ func (s *Service) SetTempDir(dir string) {
 	s.tempDir = strings.TrimSpace(dir)
 }
 
+func (s *Service) ActiveSpaceSummary() ActiveSpaceSummary {
+	if s == nil || s.creds == nil {
+		return ActiveSpaceSummary{Mode: "personal"}
+	}
+	if switcher, ok := s.creds.(SpaceSwitcher); ok {
+		return switcher.ActiveSpaceSummary()
+	}
+	return ActiveSpaceSummary{Mode: "personal"}
+}
+
+func (s *Service) SetActiveSpace(ctx context.Context, teamID string) (ActiveSpaceSummary, error) {
+	if s == nil || s.creds == nil {
+		return ActiveSpaceSummary{Mode: "personal"}, ErrNotConnected()
+	}
+	if switcher, ok := s.creds.(SpaceSwitcher); ok {
+		return switcher.SetActiveSpace(ctx, teamID)
+	}
+	return ActiveSpaceSummary{Mode: "personal"}, kernel.NewAppError(http.StatusNotImplemented, "当前环境不支持切换工作空间")
+}
+
 func (s *Service) SetOnCanvasChanged(fn func(userID, canvasID string, revision int64)) {
 	if s == nil {
 		return

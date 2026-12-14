@@ -201,6 +201,73 @@ func (p *BeefTVCredentialProvider) ResolveCloudSyncCredential() (Credential, err
 	}, nil
 }
 
+// ActiveSpaceSummary reports the unified active workspace & official compute billing pool.
+type ActiveSpaceSummary struct {
+	Mode                        string                    `json:"mode"` // "personal" | "team"
+	ActiveTeamID                string                    `json:"activeTeamId,omitempty"`
+	ActiveTeamName              string                    `json:"activeTeamName,omitempty"`
+	InvalidReason               string                    `json:"invalidReason,omitempty"`
+	PersonalBalanceCNY          string                    `json:"personalBalanceCny,omitempty"`
+	ActiveTeamBalanceCNY        string                    `json:"activeTeamBalanceCny,omitempty"`
+	ActiveTeamRemainingLimitCNY string                    `json:"activeTeamRemainingLimitCny,omitempty"`
+	Teams                       []beeftv.TeamSpaceSummary `json:"teams,omitempty"`
+}
+
+// SpaceSwitcher is optionally implemented by CredentialProvider (BeefTVCredentialProvider)
+// so CloudSync / operations can inspect and switch the active workspace & billing pool.
+type SpaceSwitcher interface {
+	ActiveSpaceSummary() ActiveSpaceSummary
+	SetActiveSpace(ctx context.Context, teamID string) (ActiveSpaceSummary, error)
+}
+
+func activeSpaceSummaryFromBeefTV(summary beeftv.Summary) ActiveSpaceSummary {
+	activeTeamID := strings.TrimSpace(summary.ActiveTeamID)
+	mode := "personal"
+	activeTeamBalance := ""
+	activeTeamRemaining := ""
+	if activeTeamID != "" {
+		mode = "team"
+		for _, team := range summary.Teams {
+			if strings.TrimSpace(team.ID) != activeTeamID {
+				continue
+			}
+			activeTeamBalance = strings.TrimSpace(team.BalanceCNY)
+			if team.HasLimit {
+				activeTeamRemaining = strings.TrimSpace(team.RemainingLimitCNY)
+			}
+			break
+		}
+	}
+	return ActiveSpaceSummary{
+		Mode:                        mode,
+		ActiveTeamID:                activeTeamID,
+		ActiveTeamName:              strings.TrimSpace(summary.ActiveTeamName),
+		InvalidReason:               strings.TrimSpace(summary.ActiveTeamInvalidReason),
+		PersonalBalanceCNY:          strings.TrimSpace(summary.BalanceCNY),
+		ActiveTeamBalanceCNY:        activeTeamBalance,
+		ActiveTeamRemainingLimitCNY: activeTeamRemaining,
+		Teams:                       summary.Teams,
+	}
+}
+
+func (p *BeefTVCredentialProvider) ActiveSpaceSummary() ActiveSpaceSummary {
+	if p == nil || p.service == nil {
+		return ActiveSpaceSummary{Mode: "personal"}
+	}
+	return activeSpaceSummaryFromBeefTV(p.service.Status())
+}
+
+func (p *BeefTVCredentialProvider) SetActiveSpace(ctx context.Context, teamID string) (ActiveSpaceSummary, error) {
+	if p == nil || p.service == nil || !p.service.HasManagedCredential() {
+		return ActiveSpaceSummary{Mode: "personal"}, ErrNotConnected()
+	}
+	summary, err := p.service.SetActiveSpace(ctx, teamID)
+	if err != nil {
+		return activeSpaceSummaryFromBeefTV(summary), err
+	}
+	return activeSpaceSummaryFromBeefTV(summary), nil
+}
+
 // SyncSpaceSummary describes one accessible personal or team cloud sync space.
 type SyncSpaceSummary struct {
 	SpaceType                 string `json:"space_type"`

@@ -177,6 +177,7 @@ func EvaluatePaidToolPrecheckInTx(
 		OpName:        opName,
 		CallID:        callID,
 		Params:        req.Params,
+		ActiveTeamID:  req.ActiveTeamID,
 	}); handled {
 		return ecoRes, ecoErr
 	}

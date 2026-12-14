@@ -177,7 +177,7 @@ func (s *Service) searchWithConfig(ctx context.Context, cfg ResolvedConfig, req 
 	if cfg.Mode == ModeAuto && s.managedReady() {
 		baseURL, token, credErr := s.managed.ManagedSearchCredential()
 		if credErr == nil && strings.TrimSpace(baseURL) != "" && strings.TrimSpace(token) != "" {
-			items, status, callErr := s.callDeepSeekCompatibleSearch(ctx, baseURL, token, req)
+			items, status, callErr := s.callDeepSeekCompatibleSearch(ctx, baseURL, token, s.managedActiveTeamID(), req)
 			if callErr == nil {
 				return SearchResult{Source: "managed", Provider: ProviderDeepSeek, Query: req.Query, Results: items}, nil
 			}
@@ -218,7 +218,7 @@ func (s *Service) callCustomProviderSearch(ctx context.Context, cfg ResolvedConf
 	case ProviderExa:
 		items, err = s.callExaSearch(ctx, baseURL, cfg.APIKey, req)
 	default:
-		items, _, err = s.callDeepSeekCompatibleSearch(ctx, baseURL, cfg.APIKey, req)
+		items, _, err = s.callDeepSeekCompatibleSearch(ctx, baseURL, cfg.APIKey, "", req)
 	}
 	if err != nil {
 		return SearchResult{}, err
@@ -258,13 +258,25 @@ func (s *Service) doJSONPost(ctx context.Context, targetURL string, headers map[
 	return resp.StatusCode, raw, nil
 }
 
+func (s *Service) managedActiveTeamID() string {
+	if s == nil || s.managed == nil {
+		return ""
+	}
+	if tp, ok := s.managed.(ManagedTeamProvider); ok {
+		return strings.TrimSpace(tp.ManagedActiveTeamID())
+	}
+	return ""
+}
+
 func mapSearchHTTPError(status int, _ []byte) *Error {
 	// Never echo raw upstream error bodies (providers may reflect API keys in 4xx payloads).
 	switch status {
 	case http.StatusBadRequest:
 		return newSearchError(http.StatusBadGateway, "search_bad_request", "搜索服务拒绝了请求参数（HTTP 400），请检查接口类型与地址是否正确")
+	case http.StatusPaymentRequired:
+		return newSearchError(http.StatusPaymentRequired, "search_insufficient_quota", "当前算力余额不足或已达到团队消费限额，请充值或切回个人空间后重试")
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return newSearchError(http.StatusBadGateway, "search_auth_failed", "搜索 API 鉴权失败，请检查 API Key 是否有效或有余额")
+		return newSearchError(http.StatusBadGateway, "search_auth_failed", "搜索 API 鉴权失败，请检查 API Key 是否有效、权限是否被冻结或余额是否充足")
 	case http.StatusTooManyRequests:
 		return newSearchError(http.StatusTooManyRequests, "search_rate_limited", "搜索接口触发限流，请稍后重试")
 	case http.StatusNotFound, http.StatusNotImplemented, http.StatusMethodNotAllowed:
@@ -274,7 +286,7 @@ func mapSearchHTTPError(status int, _ []byte) *Error {
 	}
 }
 
-func (s *Service) callDeepSeekCompatibleSearch(ctx context.Context, baseURL, apiKey string, req SearchRequest) ([]SearchItem, int, error) {
+func (s *Service) callDeepSeekCompatibleSearch(ctx context.Context, baseURL, apiKey, teamID string, req SearchRequest) ([]SearchItem, int, error) {
 	endpoint, err := resolveEndpointURL(baseURL, "/tools/search")
 	if err != nil {
 		return nil, 0, newSearchError(http.StatusBadRequest, "invalid_base_url", err.Error())
@@ -282,6 +294,9 @@ func (s *Service) callDeepSeekCompatibleSearch(ctx context.Context, baseURL, api
 	headers := map[string]string{}
 	if strings.TrimSpace(apiKey) != "" {
 		headers["Authorization"] = "Bearer " + strings.TrimSpace(apiKey)
+	}
+	if strings.TrimSpace(teamID) != "" {
+		headers["X-BeefTV-Team-ID"] = strings.TrimSpace(teamID)
 	}
 	payload := map[string]any{
 		"query":        req.Query,

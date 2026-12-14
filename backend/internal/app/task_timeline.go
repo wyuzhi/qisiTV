@@ -35,10 +35,6 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 	return s.taskDomain().CreateTimelineTranscriptionTask(userID, req)
 }
 
-func (s *Service) bindTranscriptionModel(modelID string) (string, error) {
-	return localtask.BindTranscriptionModelWithConfig(s.beefTV, s.ReadLocalModelConfig, s.protocolRegistry(), modelID)
-}
-
 type TimelineRenderCreateRequest = localtask.TimelineRenderCreateRequest
 type timelineRenderInput = localtask.TimelineRenderInput
 type TimelineRenderPlanRequest = localtask.TimelineRenderPlanRequest

@@ -37,6 +37,7 @@ func IsEcosystemApprovalOp(opName string) bool {
 		"workspace.cloud_sync.remove",
 		"workspace.cloud_sync.purge_trash",
 		"workspace.cloud_sync.preferences",
+		"workspace.cloud_sync.set_space",
 		"plugin.protocol.install",
 		"plugin.install",
 		"skill.market.install",
@@ -277,7 +278,11 @@ func decodeMCPPrecheckArgs(raw json.RawMessage) (any, error) {
 // ComputeEcosystemApprovalDigest builds a secret-free human summary and strict
 // parameter digest for owner confirmation cards. Raw API keys are hashed into
 // the digest and never stored or displayed in ToolApprovalRecord.
-func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawMessage) (digest, kind, summary string, err error) {
+func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawMessage, defaultTeamID ...string) (digest, kind, summary string, err error) {
+	defaultSpace := ""
+	if len(defaultTeamID) > 0 {
+		defaultSpace = defaultTeamID[0]
+	}
 	opName = strings.TrimSpace(opName)
 	canvasID = strings.TrimSpace(canvasID)
 	switch opName {
@@ -368,8 +373,9 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 		"workspace.cloud_sync.restore",
 		"workspace.cloud_sync.remove",
 		"workspace.cloud_sync.purge_trash",
-		"workspace.cloud_sync.preferences":
-		return buildCloudSyncApprovalDigest(opName, canvasID, rawParams)
+		"workspace.cloud_sync.preferences",
+		"workspace.cloud_sync.set_space":
+		return buildCloudSyncApprovalDigest(opName, canvasID, rawParams, defaultSpace)
 
 	case "plugin.protocol.install":
 		var args pluginProtocolInstallArgs
@@ -494,7 +500,7 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 			return ToolPrecheckResult{Decision: "allow", Reason: "safe_workspace_preference"}, true, nil
 		}
 	}
-	if strings.HasPrefix(opName, "workspace.cloud_sync.") && !cloudSyncOpRequiresApproval(opName, req.Params) {
+	if strings.HasPrefix(opName, "workspace.cloud_sync.") && !cloudSyncOpRequiresApproval(opName, req.Params, req.ActiveTeamID) {
 		return ToolPrecheckResult{Decision: "allow", Reason: "safe_cloud_sync_operation"}, true, nil
 	}
 	canvasID := strings.TrimSpace(req.CanvasID)
@@ -502,7 +508,7 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 	turnID := strings.TrimSpace(req.TurnID)
 	callID := strings.TrimSpace(req.CallID)
 
-	digest, kind, summary, err := ComputeEcosystemApprovalDigest(opName, canvasID, req.Params)
+	digest, kind, summary, err := ComputeEcosystemApprovalDigest(opName, canvasID, req.Params, req.ActiveTeamID)
 	if err != nil {
 		opErr := AsError(err)
 		return ToolPrecheckResult{Decision: "deny", Reason: opErr.Reason, Message: opErr.Message}, true, nil
@@ -608,7 +614,7 @@ func requireAndConsumeEcosystemApproval(ctx *Context, opName string, rawParams j
 	if canvasID == "" {
 		canvasID = lookupTurnCanvasID(db, ctx.UserID, turnID)
 	}
-	digest, _, _, err := ComputeEcosystemApprovalDigest(opName, canvasID, rawParams)
+	digest, _, _, err := ComputeEcosystemApprovalDigest(opName, canvasID, rawParams, resolveActiveCloudSyncDefaultTeamID(ctx))
 	if err != nil {
 		return err
 	}

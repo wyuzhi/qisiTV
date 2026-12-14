@@ -78,7 +78,7 @@ func PrepareRetryCredentials(host CompileHost, run model.CanvasWorkflowRun, node
 func CredentialFingerprint(input map[string]any) string {
 	config, _ := input["config"].(map[string]any)
 	credentials := map[string]any{}
-	for _, key := range []string{"apiKey", "secretKey", "headers", "baseUrl", "credentialRef"} {
+	for _, key := range []string{"apiKey", "secretKey", "headers", "baseUrl", "credentialRef", "managedTeamId"} {
 		if value, ok := config[key]; ok {
 			credentials[key] = value
 		}
@@ -146,6 +146,12 @@ func RefreshCredentials(host CompileHost, input map[string]any, channelID string
 		delete(config, "managedAccountId")
 		delete(config, "managedAccountEmail")
 		delete(config, "managedTokenId")
+		delete(config, "managedTeamId")
+		if teamHost, ok := host.(interface{ ManagedActiveTeamID() string }); ok {
+			if teamID := strings.TrimSpace(teamHost.ManagedActiveTeamID()); teamID != "" {
+				config["managedTeamId"] = teamID
+			}
+		}
 		return nil
 	}
 	snapshot, e := host.ProviderConfig()

@@ -69,6 +69,10 @@ func stageManagedBeefTVReviewMedia(
 	if len(provider.Headers) > 0 {
 		client.Headers = make(http.Header, len(provider.Headers))
 		for _, h := range provider.Headers {
+			if strings.EqualFold(strings.TrimSpace(h.Name), beeftv.TeamIDHeader) {
+				client.TeamID = strings.TrimSpace(h.Value)
+				continue
+			}
 			client.Headers.Add(h.Name, h.Value)
 		}
 	}

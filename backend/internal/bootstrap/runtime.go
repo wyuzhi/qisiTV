@@ -297,6 +297,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		_ = agentconnect.RetryStaleOneClickCredentials(agentops.NewClientRegistry(svc.DataDir()), svc.DataDir())
 	}
 	workspaceSettingsSvc := workspacesettings.NewService(svc.DataDir())
+	beefTVConnection.SetOnSpaceChanged(workspaceSettingsSvc.PublishConnectionChanged)
 	transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
 	svc.SetLocalWorkerConcurrencyProvider(workspaceSettingsSvc.TaskWorkerConcurrency)
 	cloudSyncSvc.SetConcurrencyProvider(workspaceSettingsSvc.CloudSyncConcurrency)

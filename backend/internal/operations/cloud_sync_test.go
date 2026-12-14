@@ -36,6 +36,27 @@ type fakeCloudSyncHost struct {
 	purgeCount       int
 	prefsPushCount   int
 	prefsPullCount   int
+	activeSpace      cloudsync.ActiveSpaceSummary
+	setSpaceCount    int
+	lastSetTeamID    string
+}
+
+func (f *fakeCloudSyncHost) ActiveSpaceSummary() cloudsync.ActiveSpaceSummary {
+	if f.activeSpace.Mode == "" {
+		return cloudsync.ActiveSpaceSummary{Mode: "personal"}
+	}
+	return f.activeSpace
+}
+
+func (f *fakeCloudSyncHost) SetActiveSpace(_ context.Context, teamID string) (cloudsync.ActiveSpaceSummary, error) {
+	f.setSpaceCount++
+	f.lastSetTeamID = teamID
+	if teamID == "" {
+		f.activeSpace = cloudsync.ActiveSpaceSummary{Mode: "personal"}
+	} else {
+		f.activeSpace = cloudsync.ActiveSpaceSummary{Mode: "team", ActiveTeamID: teamID, ActiveTeamName: "团队 " + teamID}
+	}
+	return f.activeSpace, nil
 }
 
 func (f *fakeCloudSyncHost) StatusForSpace(_ context.Context, _, teamID string) (cloudsync.SyncStatus, error) {
@@ -382,6 +403,7 @@ func TestCloudSyncOpsAndRealSQLiteApprovalLifecycle(t *testing.T) {
 		{"workspace.cloud_sync.purge_trash", "ext-purge-1", `{"teamId":"team_9"}`},
 		{"workspace.cloud_sync.preferences", "ext-prefs-pull-1", `{"action":"pull"}`},
 		{"workspace.cloud_sync.pull", "ext-force-pull-1", `{"canvasId":"` + h.canvasID + `","forceOverwrite":true}`},
+		{"workspace.cloud_sync.set_space", "ext-set-space-1", `{"teamId":"team_9"}`},
 	} {
 		if _, err := h.registry.Execute(operations.Request{
 			UserID: h.userID,
@@ -393,9 +415,139 @@ func TestCloudSyncOpsAndRealSQLiteApprovalLifecycle(t *testing.T) {
 			t.Fatalf("external %s failed: %v", step.op, err)
 		}
 	}
-	if host.restoreCount != 1 || host.removeCount != 1 || host.purgeCount != 1 || host.prefsPullCount != 1 || host.pullCount != 2 {
-		t.Fatalf("unexpected external counts: restore=%d remove=%d purge=%d prefsPull=%d pull=%d",
-			host.restoreCount, host.removeCount, host.purgeCount, host.prefsPullCount, host.pullCount)
+	if host.restoreCount != 1 || host.removeCount != 1 || host.purgeCount != 1 || host.prefsPullCount != 1 || host.pullCount != 2 || host.setSpaceCount != 1 || host.lastSetTeamID != "team_9" {
+		t.Fatalf("unexpected external counts: restore=%d remove=%d purge=%d prefsPull=%d pull=%d setSpace=%d",
+			host.restoreCount, host.removeCount, host.purgeCount, host.prefsPullCount, host.pullCount, host.setSpaceCount)
+	}
+
+	// 8a. After set_space switched to team_9, omitted teamId defaults to team_9
+	//     (requiring approval on assistant push), while teamId="personal" targets Personal Space!
+	listAfterTeam, err := h.registry.Execute(operations.Request{
+		UserID: h.userID,
+		Caller: externalCaller,
+		Op:     "workspace.cloud_sync.list",
+		Params: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("list after set_space: %v", err)
+	}
+	if listAfterTeam.Result.(map[string]any)["space"] != "team_9" {
+		t.Fatalf("expected default cloud_sync.list space=team_9 after set_space, got %#v", listAfterTeam.Result)
+	}
+	if _, err := h.registry.Execute(operations.Request{
+		UserID:       h.userID,
+		Caller:       assistantCaller,
+		Op:           "workspace.cloud_sync.push",
+		OpID:         "call-default-team-push-unapproved",
+		TurnID:       turnID,
+		TurnCanvasID: h.canvasID,
+		Params:       json.RawMessage(`{"summary":"团队默认空间上传"}`),
+	}); err == nil || operations.AsError(err).Reason != "approval_required" {
+		t.Fatalf("omitted teamId push while in Team Space must require approval, got %v", err)
+	}
+	if _, err := h.registry.Execute(operations.Request{
+		UserID:       h.userID,
+		Caller:       assistantCaller,
+		Op:           "workspace.cloud_sync.push",
+		OpID:         "call-explicit-personal-push",
+		TurnID:       turnID,
+		TurnCanvasID: h.canvasID,
+		Params:       json.RawMessage(`{"teamId":"personal","summary":"强制个人空间"}`),
+	}); err != nil {
+		t.Fatalf("explicit teamId=personal push while in Team Space should succeed without approval: %v", err)
+	}
+	if host.lastPushOpts.TeamID != "" {
+		t.Fatalf("explicit teamId=personal must map to empty teamID, got %q", host.lastPushOpts.TeamID)
+	}
+
+	// 8b. Built-in assistant calling workspace.cloud_sync.set_space MUST require approval first,
+	//     and "personal" normalizes cleanly to "" across precheck -> approve -> execute.
+	if _, err := h.registry.Execute(operations.Request{
+		UserID:       h.userID,
+		Caller:       assistantCaller,
+		Op:           "workspace.cloud_sync.set_space",
+		OpID:         "call-set-space-unapproved",
+		TurnID:       turnID,
+		TurnCanvasID: h.canvasID,
+		Params:       json.RawMessage(`{"teamId":""}`),
+	}); err == nil || operations.AsError(err).Reason != "approval_required" {
+		t.Fatalf("assistant workspace.cloud_sync.set_space must require approval, got %v", err)
+	}
+
+	// 8c. Real precheck -> approve -> execute roundtrip while ActiveTeamID="team_9" and teamId is OMITTED
+	//     across every approval-gated cloud sync op (proving production_mandate_precheck forwards ActiveTeamID).
+	for _, tc := range []struct {
+		op     string
+		callID string
+		params string
+	}{
+		{"workspace.cloud_sync.push", "call-active-team-push", `{"summary":"默认团队推送"}`},
+		{"workspace.cloud_sync.pull", "call-active-team-pull", `{"forceOverwrite":true}`},
+		{"workspace.cloud_sync.restore", "call-active-team-restore", `{"revision":2}`},
+		{"workspace.cloud_sync.remove", "call-active-team-remove", `{}`},
+		{"workspace.cloud_sync.purge_trash", "call-active-team-purge", `{}`},
+	} {
+		pre, preErr := operations.EvaluatePaidToolPrecheckInTx(db, h.service.BindDomain(db), h.userID, operations.ToolPrecheckRequest{
+			CanvasID:     h.canvasID,
+			SessionID:    "sess-cs-1",
+			TurnID:       turnID,
+			CallID:       tc.callID,
+			ToolName:     strings.ReplaceAll(tc.op, ".", "_"),
+			OpName:       tc.op,
+			Params:       json.RawMessage(tc.params),
+			ActiveTeamID: "team_9",
+		})
+		if preErr != nil || pre.Decision != "approval_required" || pre.ProposalID == "" {
+			t.Fatalf("%s active-team precheck expected approval_required, got %+v err=%v", tc.op, pre, preErr)
+		}
+		if _, _, decErr := operations.DecideToolApprovalInTx(db, h.userID, pre.ProposalID, "approve", "ui", "", nil); decErr != nil {
+			t.Fatalf("%s approve failed: %v", tc.op, decErr)
+		}
+		if _, execErr := h.registry.Execute(operations.Request{
+			UserID:       h.userID,
+			Caller:       assistantCaller,
+			Op:           tc.op,
+			OpID:         tc.callID,
+			TurnID:       turnID,
+			TurnCanvasID: h.canvasID,
+			Params:       json.RawMessage(tc.params),
+		}); execErr != nil {
+			t.Fatalf("%s approved active-team execute failed: %v", tc.op, execErr)
+		}
+	}
+	if host.lastPushOpts.TeamID != "team_9" || host.lastPullOpts.TeamID != "team_9" || host.lastPurgedTeamID != "team_9" {
+		t.Fatalf("active-team roundtrip lost team_9 routing: push=%q pull=%q purge=%q", host.lastPushOpts.TeamID, host.lastPullOpts.TeamID, host.lastPurgedTeamID)
+	}
+
+	prePersonalSwitch, err := operations.EvaluatePaidToolPrecheckInTx(db, h.service.BindDomain(db), h.userID, operations.ToolPrecheckRequest{
+		CanvasID:     h.canvasID,
+		SessionID:    "sess-cs-1",
+		TurnID:       turnID,
+		CallID:       "call-set-space-personal-alias",
+		ToolName:     "workspace_cloud_sync_set_space",
+		OpName:       "workspace.cloud_sync.set_space",
+		Params:       json.RawMessage(`{"teamId":"personal"}`),
+		ActiveTeamID: "team_9",
+	})
+	if err != nil || prePersonalSwitch.Decision != "approval_required" || prePersonalSwitch.ProposalID == "" {
+		t.Fatalf("set_space personal alias precheck failed: %+v err=%v", prePersonalSwitch, err)
+	}
+	if _, _, err := operations.DecideToolApprovalInTx(db, h.userID, prePersonalSwitch.ProposalID, "approve", "ui", "", nil); err != nil {
+		t.Fatalf("approve set_space personal alias: %v", err)
+	}
+	if _, err := h.registry.Execute(operations.Request{
+		UserID:       h.userID,
+		Caller:       assistantCaller,
+		Op:           "workspace.cloud_sync.set_space",
+		OpID:         "call-set-space-personal-alias",
+		TurnID:       turnID,
+		TurnCanvasID: h.canvasID,
+		Params:       json.RawMessage(`{"teamId":"personal"}`),
+	}); err != nil {
+		t.Fatalf("execute approved set_space personal alias failed: %v", err)
+	}
+	if host.lastSetTeamID != "" {
+		t.Fatalf("set_space teamId=personal must normalize to empty teamID, got %q", host.lastSetTeamID)
 	}
 
 	// 9. canvas.ui.control supports opening the cloud_sync panel.

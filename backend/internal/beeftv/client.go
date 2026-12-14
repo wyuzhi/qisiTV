@@ -34,17 +34,140 @@ type tokenRequest struct {
 	DeviceCode string `json:"device_code"`
 }
 
+type connectionTeamEntry struct {
+	Team struct {
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Status         string `json:"status"`
+		PoolHasBalance bool   `json:"pool_has_balance"`
+		Quota          *int64 `json:"quota,omitempty"`
+		BalanceCNY     string `json:"balance_cny,omitempty"`
+		SeatUsed       int    `json:"seat_used,omitempty"`
+	} `json:"team"`
+	MyRole   string `json:"my_role"`
+	MyMember struct {
+		Role                string `json:"role"`
+		Status              string `json:"status"`
+		LimitMode           string `json:"limit_mode"`
+		SpendLimitQuota     int64  `json:"spend_limit_quota"`
+		TotalUsedQuota      int64  `json:"total_used_quota"`
+		MonthUsedQuota      int64  `json:"month_used_quota"`
+		UsageMonth          string `json:"usage_month"`
+		HasLimit            bool   `json:"has_limit"`
+		RemainingLimitQuota int64  `json:"remaining_limit_quota"`
+		SpendLimitCNY       string `json:"spend_limit_cny,omitempty"`
+		RemainingLimitCNY   string `json:"remaining_limit_cny,omitempty"`
+		MonthUsedCNY        string `json:"month_used_cny,omitempty"`
+		TotalUsedCNY        string `json:"total_used_cny,omitempty"`
+	} `json:"my_member"`
+	Membership *struct {
+		PlanCode  string `json:"plan_code"`
+		Status    string `json:"status"`
+		SeatLimit int    `json:"seat_limit"`
+		IsActive  bool   `json:"is_active"`
+	} `json:"membership,omitempty"`
+}
+
+func formatQuotaAsCNY(quota int64, quotaPerUnit int64) string {
+	if quotaPerUnit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.2f", float64(quota)/float64(quotaPerUnit))
+}
+
+func normalizeConnectionTeams(entries []connectionTeamEntry, quotaPerUnit int64) []TeamSpaceSummary {
+	if entries == nil {
+		return nil
+	}
+	out := make([]TeamSpaceSummary, 0, len(entries))
+	for _, entry := range entries {
+		id := strings.TrimSpace(entry.Team.ID)
+		if id == "" {
+			continue
+		}
+		role := strings.TrimSpace(entry.MyMember.Role)
+		if role == "" {
+			role = strings.TrimSpace(entry.MyRole)
+		}
+		memberStatus := strings.TrimSpace(entry.MyMember.Status)
+		if memberStatus == "" {
+			memberStatus = "unknown"
+		}
+		teamStatus := strings.TrimSpace(entry.Team.Status)
+		if teamStatus == "" {
+			teamStatus = "unknown"
+		}
+		// Strict role-based privacy: never expose or synthesize team cash balance
+		// for regular members or frozen/inactive admins.
+		isActiveManager := memberStatus == "active" && (role == "owner" || role == "admin")
+		balanceCNY := ""
+		if isActiveManager {
+			balanceCNY = strings.TrimSpace(entry.Team.BalanceCNY)
+			if balanceCNY == "" && entry.Team.Quota != nil && quotaPerUnit > 0 {
+				balanceCNY = formatQuotaAsCNY(*entry.Team.Quota, quotaPerUnit)
+			}
+		}
+		spendLimitCNY := ""
+		if entry.MyMember.HasLimit {
+			spendLimitCNY = strings.TrimSpace(entry.MyMember.SpendLimitCNY)
+			if spendLimitCNY == "" && quotaPerUnit > 0 {
+				spendLimitCNY = formatQuotaAsCNY(entry.MyMember.SpendLimitQuota, quotaPerUnit)
+			}
+		}
+		remainingCNY := ""
+		if entry.MyMember.HasLimit {
+			remainingCNY = strings.TrimSpace(entry.MyMember.RemainingLimitCNY)
+			if remainingCNY == "" && quotaPerUnit > 0 {
+				remainingCNY = formatQuotaAsCNY(entry.MyMember.RemainingLimitQuota, quotaPerUnit)
+			}
+		}
+		monthUsedCNY := strings.TrimSpace(entry.MyMember.MonthUsedCNY)
+		if monthUsedCNY == "" && quotaPerUnit > 0 {
+			monthUsedCNY = formatQuotaAsCNY(entry.MyMember.MonthUsedQuota, quotaPerUnit)
+		}
+		totalUsedCNY := strings.TrimSpace(entry.MyMember.TotalUsedCNY)
+		if totalUsedCNY == "" && quotaPerUnit > 0 {
+			totalUsedCNY = formatQuotaAsCNY(entry.MyMember.TotalUsedQuota, quotaPerUnit)
+		}
+		item := TeamSpaceSummary{
+			ID:                id,
+			Name:              strings.TrimSpace(entry.Team.Name),
+			Status:            teamStatus,
+			Role:              role,
+			MemberStatus:      memberStatus,
+			PoolHasBalance:    entry.Team.PoolHasBalance,
+			BalanceCNY:        balanceCNY,
+			LimitMode:         strings.TrimSpace(entry.MyMember.LimitMode),
+			HasLimit:          entry.MyMember.HasLimit,
+			SpendLimitCNY:     spendLimitCNY,
+			RemainingLimitCNY: remainingCNY,
+			MonthUsedCNY:      monthUsedCNY,
+			TotalUsedCNY:      totalUsedCNY,
+			UsageMonth:        strings.TrimSpace(entry.MyMember.UsageMonth),
+			SeatUsed:          entry.Team.SeatUsed,
+		}
+		if entry.Membership != nil {
+			item.PlanCode = strings.TrimSpace(entry.Membership.PlanCode)
+			item.SeatLimit = entry.Membership.SeatLimit
+			item.MembershipActive = entry.Membership.IsActive || strings.EqualFold(strings.TrimSpace(entry.Membership.Status), "active")
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 type tokenSuccess struct {
-	APIKey       string  `json:"api_key"`
-	BaseURL      string  `json:"base_url"`
-	Market       string  `json:"market"`
-	Group        string  `json:"group"`
-	KeyName      string  `json:"key_name"`
-	TokenID      wireID  `json:"token_id"`
-	Account      Account `json:"account"`
-	BalanceCNY   string  `json:"balance_cny"`
-	Quota        *int64  `json:"quota"`
-	QuotaPerUnit int64   `json:"quota_per_unit"`
+	APIKey       string                `json:"api_key"`
+	BaseURL      string                `json:"base_url"`
+	Market       string                `json:"market"`
+	Group        string                `json:"group"`
+	KeyName      string                `json:"key_name"`
+	TokenID      wireID                `json:"token_id"`
+	Account      Account               `json:"account"`
+	BalanceCNY   string                `json:"balance_cny"`
+	Quota        *int64                `json:"quota"`
+	QuotaPerUnit int64                 `json:"quota_per_unit"`
+	Teams        []connectionTeamEntry `json:"teams,omitempty"`
 }
 
 type completeRequest struct {
@@ -59,14 +182,15 @@ type oauthError struct {
 }
 
 type connectionView struct {
-	Market       string  `json:"market"`
-	Account      Account `json:"account"`
-	TokenID      wireID  `json:"token_id"`
-	KeyName      string  `json:"key_name"`
-	BalanceCNY   string  `json:"balance_cny"`
-	Quota        *int64  `json:"quota"`
-	QuotaPerUnit int64   `json:"quota_per_unit"`
-	CatalogETag  string  `json:"catalog_etag,omitempty"`
+	Market       string                `json:"market"`
+	Account      Account               `json:"account"`
+	TokenID      wireID                `json:"token_id"`
+	KeyName      string                `json:"key_name"`
+	BalanceCNY   string                `json:"balance_cny"`
+	Quota        *int64                `json:"quota"`
+	QuotaPerUnit int64                 `json:"quota_per_unit"`
+	CatalogETag  string                `json:"catalog_etag,omitempty"`
+	Teams        []connectionTeamEntry `json:"teams,omitempty"`
 }
 
 type catalogFetchResult struct {

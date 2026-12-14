@@ -117,7 +117,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		"workspace.settings.get", "workspace.settings.update",
 		"workspace.storage.inspect", "workspace.storage.cleanup",
 		"workspace.cloud_sync.status", "workspace.cloud_sync.list",
-		"workspace.cloud_sync.purge_trash", "workspace.cloud_sync.preferences",
+		"workspace.cloud_sync.purge_trash", "workspace.cloud_sync.preferences", "workspace.cloud_sync.set_space",
 		"plugin.catalog", "plugin.market.search", "plugin.protocol.inspect", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install":
 		return nil

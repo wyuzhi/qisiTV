@@ -26,7 +26,10 @@ func (s *Service) TaskService() *localtask.Service { return s.taskDomain() }
 
 func (s *Service) taskDependencies() localtask.Dependencies {
 	return localtask.Dependencies{
-		BindTranscriptionModel: s.bindTranscriptionModel,
+		BindTranscriptionModel: func(m string) (string, error) {
+			return localtask.BindTranscriptionModelWithConfig(s.beefTV, s.ReadLocalModelConfig, s.protocolRegistry(), m)
+		},
+		ActiveManagedTeamID: func() string { return s.beefTV.ActiveTeamID() },
 		Catalog:                taskCatalogAdapter{s},
 		Secrets:                taskSecretsAdapter{s},
 		Media:                  taskMediaAdapter{s},

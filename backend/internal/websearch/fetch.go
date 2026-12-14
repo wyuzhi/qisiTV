@@ -115,7 +115,7 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 		if cfg, err := s.LoadResolved(); err == nil && cfg.Mode != ModeOff {
 			if cfg.Mode == ModeAuto && s.managedReady() {
 				if baseURL, token, credErr := s.managed.ManagedSearchCredential(); credErr == nil && baseURL != "" && token != "" {
-					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, token, rawURL); ok {
+					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, token, s.managedActiveTeamID(), rawURL); ok {
 						return paginateFetch(rawURL, rawURL, title, content, "managed", offset, maxChars), nil
 					}
 				}
@@ -123,7 +123,7 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 			if (cfg.Provider == ProviderDeepSeek || cfg.Provider == ProviderCustom) && customConfigReady(cfg.Provider, cfg.BaseURL, cfg.APIKey != "") {
 				baseURL := EffectiveBaseURL(cfg.Provider, cfg.BaseURL)
 				if baseURL != "" {
-					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, cfg.APIKey, rawURL); ok {
+					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, cfg.APIKey, "", rawURL); ok {
 						return paginateFetch(rawURL, rawURL, title, content, "custom", offset, maxChars), nil
 					}
 				}
@@ -139,7 +139,7 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 	return paginateFetch(rawURL, finalURL, title, content, "local", offset, maxChars), nil
 }
 
-func (s *Service) tryRemoteFetch(ctx context.Context, baseURL, apiKey, targetURL string) (string, string, bool) {
+func (s *Service) tryRemoteFetch(ctx context.Context, baseURL, apiKey, teamID, targetURL string) (string, string, bool) {
 	endpoint, err := resolveEndpointURL(baseURL, "/tools/fetch")
 	if err != nil {
 		return "", "", false
@@ -147,6 +147,9 @@ func (s *Service) tryRemoteFetch(ctx context.Context, baseURL, apiKey, targetURL
 	headers := map[string]string{}
 	if strings.TrimSpace(apiKey) != "" {
 		headers["Authorization"] = "Bearer " + strings.TrimSpace(apiKey)
+	}
+	if strings.TrimSpace(teamID) != "" {
+		headers["X-BeefTV-Team-ID"] = strings.TrimSpace(teamID)
 	}
 	status, raw, err := s.doJSONPost(ctx, endpoint, headers, map[string]any{"url": targetURL})
 	if err != nil || status < 200 || status >= 300 {

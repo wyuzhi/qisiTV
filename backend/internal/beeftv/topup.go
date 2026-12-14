@@ -230,6 +230,18 @@ func (s *Service) applyRemoteConnectionViewIfCurrent(seq uint64, view connection
 		s.state.QuotaPerUnit = view.QuotaPerUnit
 	}
 	s.state.Balance, s.state.BalanceCNY = normalizeRemoteBalance(view.BalanceCNY, view.Quota, s.state.Balance, s.state.BalanceCNY)
+	if view.Teams != nil {
+		s.state.Teams = normalizeConnectionTeams(view.Teams, s.state.QuotaPerUnit)
+		s.state.TeamsSynced = true
+		if activeID := strings.TrimSpace(s.state.ActiveTeamID); activeID != "" {
+			for _, team := range s.state.Teams {
+				if team.ID == activeID && strings.TrimSpace(team.Name) != "" {
+					s.state.ActiveTeamName = team.Name
+					break
+				}
+			}
+		}
+	}
 	_ = s.persistState(s.state)
 }
 

@@ -144,7 +144,8 @@ type CompileHostConfig struct {
 	EncryptSetting     func(string) (string, error)
 	DecryptTaskInput   func(string) (string, error)
 	ProtectTaskSecrets func(any) error
-	ManagedCredential  func() (string, string, error)
+	ManagedCredential   func() (string, string, error)
+	ManagedActiveTeamID func() string
 	UpscaleAvailable   func(string) error
 	ValidateCapability func(map[string]any) error
 	DecodeShape        func([]byte) (modelcatalog.TaskInput, error)
@@ -166,6 +167,12 @@ func (h compileHost) ProviderConfig() (map[string]any, error) {
 }
 func (h compileHost) LocalMode() bool                            { return h.cfg.LocalMode }
 func (h compileHost) ManagedCredential() (string, string, error) { return h.cfg.ManagedCredential() }
+func (h compileHost) ManagedActiveTeamID() string {
+	if h.cfg.ManagedActiveTeamID == nil {
+		return ""
+	}
+	return h.cfg.ManagedActiveTeamID()
+}
 func (h compileHost) ManagedCredentialRef() string               { return h.cfg.ManagedCredRef }
 func (h compileHost) UpscaleAvailable(name string) error         { return h.cfg.UpscaleAvailable(name) }
 func (h compileHost) ValidateTaskShape(in map[string]any) (string, bool, error) {

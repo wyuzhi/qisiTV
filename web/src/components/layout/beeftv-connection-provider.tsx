@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 
 import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog } from "@/lib/managed-beeftv-catalog";
 import { localWorkspaceConfig } from "@/lib/user-session";
-import { cancelBeefTVConnection, disconnectBeefTVConnection, getBeefTVConnection, getBeefTVConnectionEpoch, openBeefTVWallet, startBeefTVConnection, syncBeefTVConnection, type BeefTVConnectionSummary } from "@/services/api/beeftv-connection";
+import { cancelBeefTVConnection, disconnectBeefTVConnection, getBeefTVConnection, getBeefTVConnectionEpoch, openBeefTVWallet, setBeefTVActiveSpace, startBeefTVConnection, syncBeefTVConnection, type BeefTVConnectionSummary } from "@/services/api/beeftv-connection";
 import { getLocalModelConfig } from "@/services/api/workspace";
 import { acceptExternalModelConfig, getModelConfigPersistenceState, withoutModelConfigAutosave } from "@/services/model-config-repository";
 import { normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
@@ -231,9 +231,23 @@ function useConnectionState() {
         const onOnline = () => {
             void syncOnWake();
         };
+        const onExternalConnectionRefresh = () => {
+            if (stopped || actionPending.current) return;
+            const epoch = getBeefTVConnectionEpoch();
+            const seq = mutationSeq.current;
+            void getBeefTVConnection()
+                .then((summary) => {
+                    if (!stopped && !actionPending.current && epoch === getBeefTVConnectionEpoch() && seq === mutationSeq.current) {
+                        return applyConnection(summary);
+                    }
+                    return undefined;
+                })
+                .catch(() => {});
+        };
         if (typeof window !== "undefined") {
             window.addEventListener("focus", onVisible);
             window.addEventListener("online", onOnline);
+            window.addEventListener("beeftv:connection-refresh", onExternalConnectionRefresh);
         }
         if (typeof document !== "undefined") {
             document.addEventListener("visibilitychange", onVisible);
@@ -246,6 +260,7 @@ function useConnectionState() {
             if (typeof window !== "undefined") {
                 window.removeEventListener("focus", onVisible);
                 window.removeEventListener("online", onOnline);
+                window.removeEventListener("beeftv:connection-refresh", onExternalConnectionRefresh);
             }
             if (typeof document !== "undefined") {
                 document.removeEventListener("visibilitychange", onVisible);
@@ -322,6 +337,32 @@ function useConnectionState() {
         return true;
     };
 
+    const switchActiveSpace = async (teamId: string): Promise<boolean> => {
+        if (actionPending.current) return false;
+        actionPending.current = true;
+        mutationSeq.current += 1;
+        setBusy(true);
+        const previous = currentConnection.current;
+        try {
+            const next = await setBeefTVActiveSpace(teamId);
+            await applyConnection(next);
+            if (next.activeTeamId) {
+                const label = next.activeTeamName || next.activeTeamId;
+                message.success(`已切换到「${label}」，官方算力将从团队共享池扣费`);
+            } else {
+                message.success("已切回个人空间，官方算力将消耗个人余额");
+            }
+            return true;
+        } catch (error) {
+            if (previous) setConnection(previous);
+            message.error(error instanceof Error ? error.message : "切换工作空间失败，请重试");
+            return false;
+        } finally {
+            actionPending.current = false;
+            setBusy(false);
+        }
+    };
+
     return {
         connection,
         busy,
@@ -335,6 +376,7 @@ function useConnectionState() {
         disconnect: () => runAction(disconnectBeefTVConnection),
         refresh: () => runAction(getBeefTVConnection, { allowRetry: true }),
         refreshBalance,
+        switchActiveSpace,
         noteCatalogConfigRevision: recordCatalogConfigRevision,
         getMutationSeq,
         applySummary,

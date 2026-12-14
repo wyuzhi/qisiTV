@@ -20,7 +20,8 @@ func (s *Service) compileHost() cw.CompileHost {
 		Repo: s.repo, DataDir: s.dataDir, LocalMode: s.IsLocalMode(), ManagedCredRef: managedBeefTVRef,
 		DecryptSetting: s.decryptSettingSecret, EncryptSetting: s.encryptSettingSecret,
 		DecryptTaskInput: s.decryptTaskInputJSON, ProtectTaskSecrets: s.protectTaskSecrets,
-		ManagedCredential:  func() (string, string, error) { k, b, _, _, err := s.lookupBeefTVCredential(); return k, b, err },
+		ManagedCredential:   func() (string, string, error) { k, b, _, _, err := s.lookupBeefTVCredential(); return k, b, err },
+		ManagedActiveTeamID: func() string { return s.beefTV.ActiveTeamID() },
 		UpscaleAvailable:   func(name string) error { _, err := s.upscaleConfig(name); return err },
 		ValidateCapability: s.ValidateTaskCapability, ModelLookup: s.channelModelLookup(),
 		DecodeShape: func(raw []byte) (modelcatalog.TaskInput, error) {

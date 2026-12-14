@@ -185,6 +185,9 @@ export function assistantActionLabel(tool: string | undefined): string {
         case "workspace.cloud_sync.preferences":
         case "workspace_cloud_sync_preferences":
             return "同步个人偏好与助手指令";
+        case "workspace.cloud_sync.set_space":
+        case "workspace_cloud_sync_set_space":
+            return "切换工作空间与算力余额池";
         default:
             return "改动画布";
     }

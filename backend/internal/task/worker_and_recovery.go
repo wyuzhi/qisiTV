@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -495,12 +496,11 @@ func ProcessTimelineTranscription(
 			if err != nil || input.ManagedTokenID == "" || cred.TokenID != input.ManagedTokenID {
 				return FailTimelineTask(repo, logInfo, task, "转写失败", "BeefTV 连接已改变，请重新提交转写")
 			}
-			executor.Client = transcription.NewClient(cred.BaseURL)
-			if _, err := outbound.ValidateOutboundURL(cred.BaseURL); err != nil {
-				return FailTimelineTask(repo, logInfo, task, "转写失败", "云端转写地址不可用，请重新连接 BeefTV")
+			client, err := newManagedTranscriptionClient(cred, modelID, input.ManagedTeamID)
+			if err != nil {
+				return FailTimelineTask(repo, logInfo, task, "转写失败", err.Error())
 			}
-			executor.Client.HTTP = outbound.OutboundHTTPClient(20 * time.Minute)
-			executor.Client.Model, executor.Client.APIKey = modelID, cred.APIKey
+			executor.Client = client
 			executor.Client.WordTimestamps = true
 		}
 	}
@@ -561,6 +561,20 @@ func BindTranscriptionModel(beef *beeftv.Service, modelID string) (string, error
 	return cred.TokenID, nil
 }
 
+func newManagedTranscriptionClient(cred beeftv.Credential, modelID, teamID string) (*transcription.Client, error) {
+	if _, err := outbound.ValidateOutboundURL(cred.BaseURL); err != nil {
+		return nil, kernel.BadAuthRequest("云端转写地址不可用，请重新连接 BeefTV")
+	}
+	client := transcription.NewClient(cred.BaseURL)
+	client.HTTP = outbound.OutboundHTTPClient(20 * time.Minute)
+	client.Model = modelID
+	client.APIKey = cred.APIKey
+	if trimmed := strings.TrimSpace(teamID); trimmed != "" {
+		client.Headers = http.Header{beeftv.TeamIDHeader: {trimmed}}
+	}
+	return client, nil
+}
+
 // ResolveTranscriptionClient constructs a transcription.Client for either free
 // local whisper.cpp (modelID == "") or a catalog-verified paid cloud Whisper model.
 func ResolveTranscriptionClient(ctx context.Context, beef *beeftv.Service, modelID string) (*transcription.Client, error) {
@@ -581,14 +595,7 @@ func ResolveTranscriptionClient(ctx context.Context, beef *beeftv.Service, model
 	if err != nil || tokenID == "" || cred.TokenID != tokenID {
 		return nil, kernel.BadAuthRequest("BeefTV 连接已改变，请重新提交转写")
 	}
-	if _, err := outbound.ValidateOutboundURL(cred.BaseURL); err != nil {
-		return nil, kernel.BadAuthRequest("云端转写地址不可用，请重新连接 BeefTV")
-	}
-	client := transcription.NewClient(cred.BaseURL)
-	client.HTTP = outbound.OutboundHTTPClient(20 * time.Minute)
-	client.Model = modelID
-	client.APIKey = cred.APIKey
-	return client, nil
+	return newManagedTranscriptionClient(cred, modelID, cred.ActiveTeamID)
 }
 
 type TimelineRenderPlanRequest struct {

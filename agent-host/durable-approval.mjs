@@ -144,6 +144,7 @@ export const ECOSYSTEM_APPROVAL_OPS = {
   workspace_cloud_sync_restore: 'workspace.cloud_sync.restore',
   workspace_cloud_sync_remove: 'workspace.cloud_sync.remove',
   workspace_cloud_sync_purge_trash: 'workspace.cloud_sync.purge_trash',
+  workspace_cloud_sync_set_space: 'workspace.cloud_sync.set_space',
   plugin_protocol_install: 'plugin.protocol.install',
   plugin_install: 'plugin.install',
   skill_market_install: 'skill.market.install',
@@ -170,7 +171,7 @@ export function resolvePaidOpForTool(call, entry = null) {
     return customDir !== '' || proxyMode !== '' ? 'workspace.settings.update' : '';
   }
   if (name === 'workspace_cloud_sync_push') {
-    return readCaseInsensitiveString(call?.arguments, 'teamId') !== '' ? 'workspace.cloud_sync.push' : '';
+    return readCaseInsensitiveString(call?.arguments, 'teamId').toLowerCase() === 'personal' ? '' : 'workspace.cloud_sync.push';
   }
   if (name === 'workspace_cloud_sync_pull') {
     const args = call?.arguments && typeof call.arguments === 'object' ? call.arguments : {};

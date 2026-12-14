@@ -28,7 +28,8 @@ import { evaluateProviderExternalAssetCompatibility } from "@/lib/provider-exter
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { resolveCanvasVideoSettingsConstraints, type VideoSettingsConstraints } from "@/lib/video-settings-constraints";
 import type { Asset } from "@/stores/use-asset-store";
-import { resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { isBeefTVAuthenticated } from "@/services/api/beeftv-connection";
+import { MANAGED_BEEFTV_CREDENTIAL_REF, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
@@ -48,6 +49,7 @@ export type CanvasNodeGenerationPanelPreview = {
     resolvedRequirements: ModelRequirements;
     priceChannel: ModelChannel;
     costDisplay: InlineCostDisplay | null;
+    activeTeamBillingLabel: string;
     costRefreshing: boolean;
     currentModelCompatibilityError: string;
     livePreflightError: string;
@@ -161,7 +163,12 @@ export function useCanvasNodeGenerationPreview({
         }),
         [config, effectiveAudioTarget, effectivePreviewPrompt, mode, requirements.input?.characterCount, requirements.input?.imageCount, requirements.input?.videoCount],
     );
-    const catalogConfigRevision = useOptionalBeefTVConnection()?.catalogConfigRevision ?? 0;
+    const beefConnection = useOptionalBeefTVConnection()?.connection;
+    const catalogConfigRevision = beefConnection?.catalogConfigRevision ?? 0;
+    const isOfficialBeefTVChannel = priceChannel.id === "beeftv" || priceChannel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF;
+    const activeTeamBillingLabel = isOfficialBeefTVChannel && isBeefTVAuthenticated(beefConnection) && beefConnection?.activeTeamId
+        ? (beefConnection.activeTeamName || beefConnection.activeTeamId)
+        : "";
     const { estimate, previousEstimate } = useGenerationCostEstimateState(costTarget, {
         refreshKey: `${priceChannel.modelProfiles?.length || 0}:${catalogConfigRevision}`,
     });
@@ -208,6 +215,7 @@ export function useCanvasNodeGenerationPreview({
         availableModels,
         resolvedRequirements,
         priceChannel,
+        activeTeamBillingLabel,
         costDisplay,
         costRefreshing,
         currentModelCompatibilityError,
@@ -369,6 +377,18 @@ export function CanvasNodePromptFooterControls({
                         className={`canvas-node-composer-submit-cost pr-1 font-medium${mode === "image" ? " canvas-image-submit-cost" : ""}`}
                         style={{ color: isSubmitDisabled ? theme.node.muted : theme.node.text }}
                     />
+                ) : null}
+                {preview.activeTeamBillingLabel ? (
+                    <span
+                        className="mr-1 rounded-full px-1.5 py-0.5 text-xs font-medium leading-tight"
+                        style={{
+                            background: theme.toolbar.itemHover,
+                            color: theme.node.muted,
+                        }}
+                        title={`当前工作于「${preview.activeTeamBillingLabel}」，本次官方生成将从团队共享余额池扣费`}
+                    >
+                        团队池
+                    </span>
                 ) : null}
                 {button}
             </div>

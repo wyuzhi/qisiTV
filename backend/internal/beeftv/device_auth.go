@@ -125,6 +125,16 @@ func (s *Service) acceptToken(ctx context.Context, deviceCode string, token toke
 	s.balanceSeq++
 	s.state.QuotaPerUnit = token.QuotaPerUnit
 	s.state.Balance, s.state.BalanceCNY = normalizeRemoteBalance(token.BalanceCNY, token.Quota, BalanceUnknown, "")
+	if previousAccount == "" || previousAccount != accountID {
+		s.state.ActiveTeamID = ""
+		s.state.ActiveTeamName = ""
+		s.state.Teams = nil
+		s.state.TeamsSynced = false
+	}
+	if token.Teams != nil {
+		s.state.Teams = normalizeConnectionTeams(token.Teams, token.QuotaPerUnit)
+		s.state.TeamsSynced = true
+	}
 	s.state.LastError = ""
 	if rev, changed, syncErr := syncBeefTVBaseURL(s.provider, s.state.ProviderBaseURL); syncErr == nil && rev > 0 && changed {
 		s.state.CatalogConfigRevision = rev
@@ -264,6 +274,10 @@ func (s *Service) markDoomedCredential(status, message string) {
 	s.state.Device = nil
 	s.state.TokenID = ""
 	s.state.Account = nil
+	s.state.ActiveTeamID = ""
+	s.state.ActiveTeamName = ""
+	s.state.Teams = nil
+	s.state.TeamsSynced = false
 	if persistErr := s.persistState(s.state); persistErr != nil {
 		s.state.Status = StateStoreError
 		s.state.LastError = "保存连接失败，请重试"

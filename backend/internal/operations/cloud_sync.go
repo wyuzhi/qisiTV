@@ -27,6 +27,13 @@ type CloudSyncHost interface {
 	PullPreferences(ctx context.Context) (cloudsync.PreferencesSyncStatus, error)
 }
 
+// CloudSyncSpaceHost is optionally implemented by CloudSyncHost to read and switch
+// the unified active workspace & official compute billing pool.
+type CloudSyncSpaceHost interface {
+	ActiveSpaceSummary() cloudsync.ActiveSpaceSummary
+	SetActiveSpace(ctx context.Context, teamID string) (cloudsync.ActiveSpaceSummary, error)
+}
+
 func registerCloudSyncOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.cloud_sync.status",
@@ -57,7 +64,7 @@ func registerCloudSyncOps(r *Registry) {
 		Params: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空表示列出个人云空间"}
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制查个人空间，传团队 ID 查指定团队空间"}
 			},
 			"additionalProperties": false
 		}`),
@@ -77,7 +84,7 @@ func registerCloudSyncOps(r *Registry) {
 			"type": "object",
 			"properties": {
 				"canvasId": {"type": "string", "description": "要上传的画布 ID；在画布对话中省略时默认上传当前画布"},
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空上传到个人云空间，填写则上传到对应团队空间（需用户确认）"},
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制上传个人空间，传团队 ID 上传对应团队空间（上传到团队空间时内置助手需用户确认）"},
 				"summary": {"type": "string", "description": "可选本次云端版本说明（如：完成第 1 集初剪）"},
 				"autoResolve": {"type": "boolean", "description": "云端有更新时是否自动按节点合并并保留折叠冲突副本（默认 true）"}
 			},
@@ -99,7 +106,7 @@ func registerCloudSyncOps(r *Registry) {
 			"type": "object",
 			"properties": {
 				"canvasId": {"type": "string", "description": "要拉取的画布 ID；在画布对话中省略时默认拉取当前画布"},
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空从个人云空间拉取"},
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制从个人空间拉取"},
 				"forceOverwrite": {"type": "boolean", "description": "是否放弃本地未上传差异直接覆盖为云端最新版（默认 false；设为 true 需用户确认）"}
 			},
 			"additionalProperties": false
@@ -119,7 +126,7 @@ func registerCloudSyncOps(r *Registry) {
 			"type": "object",
 			"properties": {
 				"canvasId": {"type": "string", "description": "目标画布 ID；在画布对话中省略时默认查当前画布"},
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空查个人云空间"},
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制查个人空间"},
 				"limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "返回条数上限（默认 20，最多 100）"}
 			},
 			"additionalProperties": false
@@ -141,7 +148,7 @@ func registerCloudSyncOps(r *Registry) {
 			"properties": {
 				"canvasId": {"type": "string", "description": "目标画布 ID；在画布对话中省略时默认恢复当前画布"},
 				"revision": {"type": "integer", "minimum": 1, "description": "要恢复的目标云端版本号（正整数，如 2）"},
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空操作个人云空间"}
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制操作个人空间"}
 			},
 			"required": ["revision"],
 			"additionalProperties": false
@@ -162,7 +169,7 @@ func registerCloudSyncOps(r *Registry) {
 			"type": "object",
 			"properties": {
 				"canvasId": {"type": "string", "description": "要移出云端的画布 ID；在画布对话中省略时默认当前画布"},
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空操作个人云空间"}
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制操作个人空间"}
 			},
 			"additionalProperties": false
 		}`),
@@ -181,7 +188,7 @@ func registerCloudSyncOps(r *Registry) {
 		Params: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"teamId": {"type": "string", "description": "可选团队空间 ID；留空清空个人空间回收站"}
+				"teamId": {"type": "string", "description": "可选目标空间 ID；留空跟随当前生效空间，传 personal 强制清空个人空间回收站"}
 			},
 			"additionalProperties": false
 		}`),
@@ -207,6 +214,25 @@ func registerCloudSyncOps(r *Registry) {
 			"additionalProperties": false
 		}`),
 		Handler: opWorkspaceCloudSyncPreferences,
+	})
+
+	r.Register(Op{
+		ID:              "workspace.cloud_sync.set_space",
+		Category:        "workspace",
+		Summary:         "切换当前工作空间与官方算力扣费池（个人空间或已加入的 Studio 团队空间）；切换后云同步默认空间与官方生成/助手/搜索扣费池联动变更，内置助手调用需用户确认",
+		ReadOnly:        false,
+		AssistantCanvas: true,
+		NoTurnCanvas:    true,
+		ReplaySafe:      true,
+		Scope:           ScopeWorkspaceRead,
+		Params: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"teamId": {"type": "string", "description": "目标团队空间 ID（如 team_xxx）；留空表示切回个人空间（消耗个人余额）"}
+			},
+			"additionalProperties": false
+		}`),
+		Handler: opWorkspaceCloudSyncSetSpace,
 	})
 }
 
@@ -278,6 +304,33 @@ func mapCloudSyncError(err error) error {
 	return mapDomainError(err)
 }
 
+func resolveCloudSyncSpaceWithDefault(explicitTeamID, defaultTeamID string) string {
+	trimmed := strings.TrimSpace(explicitTeamID)
+	if strings.EqualFold(trimmed, "personal") {
+		return ""
+	}
+	if trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(defaultTeamID)
+}
+
+func resolveActiveCloudSyncDefaultTeamID(ctx *Context) string {
+	if ctx != nil && ctx.CloudSync != nil {
+		if switcher, ok := ctx.CloudSync.(CloudSyncSpaceHost); ok {
+			active := switcher.ActiveSpaceSummary()
+			if strings.TrimSpace(active.ActiveTeamID) != "" && strings.TrimSpace(active.InvalidReason) == "" {
+				return strings.TrimSpace(active.ActiveTeamID)
+			}
+		}
+	}
+	return ""
+}
+
+func resolveCloudSyncTargetTeamID(ctx *Context, explicitTeamID string) string {
+	return resolveCloudSyncSpaceWithDefault(explicitTeamID, resolveActiveCloudSyncDefaultTeamID(ctx))
+}
+
 func opWorkspaceCloudSyncStatus(ctx *Context, raw json.RawMessage) (any, error) {
 	if ctx.CloudSync == nil {
 		return nil, Unsupported("cloud_sync_unavailable", "当前运行环境不支持画布云同步")
@@ -286,19 +339,22 @@ func opWorkspaceCloudSyncStatus(ctx *Context, raw json.RawMessage) (any, error) 
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	status, err := ctx.CloudSync.StatusForSpace(ctx.Context, ctx.UserID, strings.TrimSpace(args.TeamID))
+	status, err := ctx.CloudSync.StatusForSpace(ctx.Context, ctx.UserID, resolveCloudSyncTargetTeamID(ctx, args.TeamID))
 	if err != nil {
 		return nil, mapCloudSyncError(err)
 	}
 	out := map[string]any{
 		"status": status,
 	}
+	if switcher, ok := ctx.CloudSync.(CloudSyncSpaceHost); ok {
+		out["activeSpace"] = switcher.ActiveSpaceSummary()
+	}
 	if status.Connected && status.Enabled {
 		if prefStatus, prefErr := ctx.CloudSync.PreferencesStatus(ctx.Context); prefErr == nil {
 			out["preferences"] = prefStatus
 		}
 		out["notes"] = []string{
-			"云同步已就绪且不扣减算力余额；可用 workspace.cloud_sync.list 查看画布同步状态，用 workspace.cloud_sync.push / pull 同步单张画布，用 workspace.cloud_sync.preferences 同步外观与 AGENTS.md 偏好。",
+			"云同步已就绪且不扣减算力余额；可用 workspace.cloud_sync.list 查看画布同步状态，用 workspace.cloud_sync.push / pull 同步单张画布，用 workspace.cloud_sync.preferences 同步外观与 AGENTS.md 偏好，用 workspace.cloud_sync.set_space 切换个人/团队工作空间与算力扣费池。",
 			"如需展示云同步弹窗、扫码升级会员或查看全部项目，可调用 canvas.ui.control(action=\"open_panel\", panel=\"cloud_sync\")；调节并发数用 workspace.settings.update(cloudSyncConcurrency=...)。",
 		}
 	} else if status.Connected {
@@ -322,7 +378,7 @@ func opWorkspaceCloudSyncList(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	teamID := strings.TrimSpace(args.TeamID)
+	teamID := resolveCloudSyncTargetTeamID(ctx, args.TeamID)
 	items, err := ctx.CloudSync.ListCanvasesForSpace(ctx.Context, ctx.UserID, teamID)
 	if err != nil {
 		return nil, mapCloudSyncError(err)
@@ -350,7 +406,7 @@ func opWorkspaceCloudSyncPush(ctx *Context, raw json.RawMessage) (any, error) {
 	if canvasID == "" {
 		return nil, InvalidArg("invalid_params", "缺少要上传的 canvasId")
 	}
-	teamID := strings.TrimSpace(args.TeamID)
+	teamID := resolveCloudSyncTargetTeamID(ctx, args.TeamID)
 	if teamID != "" {
 		if err := requireAndConsumeEcosystemApproval(ctx, "workspace.cloud_sync.push", raw); err != nil {
 			return nil, err
@@ -390,7 +446,7 @@ func opWorkspaceCloudSyncPull(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	result, err := ctx.CloudSync.PullCanvas(ctx.Context, ctx.UserID, canvasID, cloudsync.PullOptions{
 		ForceOverwrite: args.ForceOverwrite,
-		TeamID:         strings.TrimSpace(args.TeamID),
+		TeamID:         resolveCloudSyncTargetTeamID(ctx, args.TeamID),
 	})
 	if err != nil {
 		return nil, mapCloudSyncError(err)
@@ -417,7 +473,7 @@ func opWorkspaceCloudSyncRevisions(ctx *Context, raw json.RawMessage) (any, erro
 	if limit > 100 {
 		return nil, InvalidArg("invalid_params", "limit 不能超过 100")
 	}
-	items, err := ctx.CloudSync.ListRevisionsForSpace(ctx.Context, canvasID, limit, strings.TrimSpace(args.TeamID))
+	items, err := ctx.CloudSync.ListRevisionsForSpace(ctx.Context, canvasID, limit, resolveCloudSyncTargetTeamID(ctx, args.TeamID))
 	if err != nil {
 		return nil, mapCloudSyncError(err)
 	}
@@ -446,7 +502,7 @@ func opWorkspaceCloudSyncRestore(ctx *Context, raw json.RawMessage) (any, error)
 	if err := requireAndConsumeEcosystemApproval(ctx, "workspace.cloud_sync.restore", raw); err != nil {
 		return nil, err
 	}
-	result, err := ctx.CloudSync.RestoreRevisionForSpace(ctx.Context, ctx.UserID, canvasID, args.Revision, strings.TrimSpace(args.TeamID))
+	result, err := ctx.CloudSync.RestoreRevisionForSpace(ctx.Context, ctx.UserID, canvasID, args.Revision, resolveCloudSyncTargetTeamID(ctx, args.TeamID))
 	if err != nil {
 		return nil, mapCloudSyncError(err)
 	}
@@ -468,7 +524,7 @@ func opWorkspaceCloudSyncRemove(ctx *Context, raw json.RawMessage) (any, error) 
 	if err := requireAndConsumeEcosystemApproval(ctx, "workspace.cloud_sync.remove", raw); err != nil {
 		return nil, err
 	}
-	if err := ctx.CloudSync.DeleteCloudCanvasForSpace(ctx.Context, ctx.UserID, canvasID, strings.TrimSpace(args.TeamID)); err != nil {
+	if err := ctx.CloudSync.DeleteCloudCanvasForSpace(ctx.Context, ctx.UserID, canvasID, resolveCloudSyncTargetTeamID(ctx, args.TeamID)); err != nil {
 		return nil, mapCloudSyncError(err)
 	}
 	return map[string]any{
@@ -489,7 +545,7 @@ func opWorkspaceCloudSyncPurgeTrash(ctx *Context, raw json.RawMessage) (any, err
 	if err := requireAndConsumeEcosystemApproval(ctx, "workspace.cloud_sync.purge_trash", raw); err != nil {
 		return nil, err
 	}
-	result, err := ctx.CloudSync.PurgeTrashForSpace(ctx.Context, ctx.UserID, strings.TrimSpace(args.TeamID))
+	result, err := ctx.CloudSync.PurgeTrashForSpace(ctx.Context, ctx.UserID, resolveCloudSyncTargetTeamID(ctx, args.TeamID))
 	if err != nil {
 		return nil, mapCloudSyncError(err)
 	}
@@ -530,9 +586,37 @@ func opWorkspaceCloudSyncPreferences(ctx *Context, raw json.RawMessage) (any, er
 	}
 }
 
-func cloudSyncOpRequiresApproval(opName string, rawParams json.RawMessage) bool {
+func opWorkspaceCloudSyncSetSpace(ctx *Context, raw json.RawMessage) (any, error) {
+	if ctx.CloudSync == nil {
+		return nil, Unsupported("cloud_sync_unavailable", "当前运行环境不支持画布云同步")
+	}
+	switcher, ok := ctx.CloudSync.(CloudSyncSpaceHost)
+	if !ok {
+		return nil, Unsupported("cloud_sync_space_switch_unavailable", "当前运行环境不支持切换工作空间与算力余额池")
+	}
+	var args cloudSyncSpaceArgs
+	if err := decodeParams(raw, &args); err != nil {
+		return nil, err
+	}
+	if err := requireAndConsumeEcosystemApproval(ctx, "workspace.cloud_sync.set_space", raw); err != nil {
+		return nil, err
+	}
+	targetTeamID := strings.TrimSpace(args.TeamID)
+	if strings.EqualFold(targetTeamID, "personal") {
+		targetTeamID = ""
+	}
+	res, err := switcher.SetActiveSpace(ctx.Context, targetTeamID)
+	if err != nil {
+		return nil, mapCloudSyncError(err)
+	}
+	return map[string]any{
+		"activeSpace": res,
+	}, nil
+}
+
+func cloudSyncOpRequiresApproval(opName string, rawParams json.RawMessage, defaultTeamID string) bool {
 	switch strings.TrimSpace(opName) {
-	case "workspace.cloud_sync.restore", "workspace.cloud_sync.remove", "workspace.cloud_sync.purge_trash":
+	case "workspace.cloud_sync.restore", "workspace.cloud_sync.remove", "workspace.cloud_sync.purge_trash", "workspace.cloud_sync.set_space":
 		return true
 	case "workspace.cloud_sync.push":
 		var args cloudSyncPushArgs
@@ -540,7 +624,7 @@ func cloudSyncOpRequiresApproval(opName string, rawParams json.RawMessage) bool 
 			// Fail closed so malformed/unknown params route through ComputeEcosystemApprovalDigest -> deny.
 			return true
 		}
-		return strings.TrimSpace(args.TeamID) != ""
+		return resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID) != ""
 	case "workspace.cloud_sync.pull":
 		var args cloudSyncPullArgs
 		if err := decodeParams(rawParams, &args); err != nil {
@@ -559,7 +643,7 @@ func cloudSyncOpRequiresApproval(opName string, rawParams json.RawMessage) bool 
 	}
 }
 
-func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMessage) (digest string, kind string, summary string, err error) {
+func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMessage, defaultTeamID string) (digest string, kind string, summary string, err error) {
 	sessionCanvasID := strings.TrimSpace(canvasID)
 	resolveTargetCanvas := func(explicit string) string {
 		if trimmed := strings.TrimSpace(explicit); trimmed != "" {
@@ -591,7 +675,7 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 		if targetCanvas == "" {
 			return "", "", "", InvalidArg("invalid_params", "缺少要上传的 canvasId")
 		}
-		teamID := strings.TrimSpace(args.TeamID)
+		teamID := resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID)
 		autoResolve := true
 		if args.AutoResolve != nil {
 			autoResolve = *args.AutoResolve
@@ -614,7 +698,7 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 		if targetCanvas == "" {
 			return "", "", "", InvalidArg("invalid_params", "缺少要拉取的 canvasId")
 		}
-		teamID := strings.TrimSpace(args.TeamID)
+		teamID := resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID)
 		norm := map[string]any{
 			"canvasId":       targetCanvas,
 			"teamId":         teamID,
@@ -632,7 +716,7 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 		if targetCanvas == "" || args.Revision <= 0 {
 			return "", "", "", InvalidArg("invalid_params", "恢复云端历史版本需提供有效 canvasId 与正整数 revision")
 		}
-		teamID := strings.TrimSpace(args.TeamID)
+		teamID := resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID)
 		norm := map[string]any{
 			"canvasId": targetCanvas,
 			"revision": args.Revision,
@@ -650,7 +734,7 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 		if targetCanvas == "" {
 			return "", "", "", InvalidArg("invalid_params", "缺少要移出云端的 canvasId")
 		}
-		teamID := strings.TrimSpace(args.TeamID)
+		teamID := resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID)
 		norm := map[string]any{
 			"canvasId": targetCanvas,
 			"teamId":   teamID,
@@ -663,7 +747,7 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 		if err := decodeParams(rawParams, &args); err != nil {
 			return "", "", "", err
 		}
-		teamID := strings.TrimSpace(args.TeamID)
+		teamID := resolveCloudSyncSpaceWithDefault(args.TeamID, defaultTeamID)
 		norm := map[string]any{
 			"teamId": teamID,
 		}
@@ -683,6 +767,25 @@ func buildCloudSyncApprovalDigest(opName, canvasID string, rawParams json.RawMes
 			"action": action,
 		}
 		summary = "从云端拉取并覆盖本机外观、画布偏好、AGENTS.md 与快捷指令"
+		return ComputeApprovalTargetDigest(opName, canvasID, nil, norm), ApprovalKindWorkspaceConfig, summary, nil
+
+	case "workspace.cloud_sync.set_space":
+		var args cloudSyncSpaceArgs
+		if err := decodeParams(rawParams, &args); err != nil {
+			return "", "", "", err
+		}
+		teamID := strings.TrimSpace(args.TeamID)
+		if strings.EqualFold(teamID, "personal") {
+			teamID = ""
+		}
+		norm := map[string]any{
+			"teamId": teamID,
+		}
+		if teamID == "" {
+			summary = "将当前工作空间与官方算力扣费池切回个人空间（后续消耗个人余额）"
+		} else {
+			summary = fmt.Sprintf("将当前工作空间与官方算力扣费池切换到%s（后续官方生成消耗团队共享池）", spaceLabel(teamID))
+		}
 		return ComputeApprovalTargetDigest(opName, canvasID, nil, norm), ApprovalKindWorkspaceConfig, summary, nil
 
 	default:

@@ -30,6 +30,7 @@ func stripManagedSecretsForRetry(input map[string]any) {
 	delete(config, "managedAccountId")
 	delete(config, "managedAccountEmail")
 	delete(config, "managedTokenId")
+	delete(config, "managedTeamId")
 }
 
 func hasResolvedAPIKey(input map[string]any) bool {
@@ -64,7 +65,7 @@ func (s *Service) validateRetryCredentialRefresh(task *model.Task, refresh retry
 			return kernel.BadAuthRequest("原任务缺少渠道配置")
 		}
 		connection := map[string]any{}
-		for _, key := range []string{"apiKey", "secretKey", "headers", "baseUrl", "credentialRef", "referenceAssetOrigin", "managedAccountId", "managedAccountEmail", "managedTokenId"} {
+		for _, key := range []string{"apiKey", "secretKey", "headers", "baseUrl", "credentialRef", "referenceAssetOrigin", "managedAccountId", "managedAccountEmail", "managedTokenId", "managedTeamId"} {
 			if value, ok := config[key]; ok {
 				connection[key] = value
 			}

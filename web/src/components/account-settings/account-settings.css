@@ -237,6 +237,27 @@
 .account-balance-identity-meta { min-width: 0; }
 .account-balance-identity-actions { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
 .account-balance-identity h3 { font-size: var(--fs-heading-lg); overflow-wrap: anywhere; }
+.account-space-switcher { margin-bottom: 20px; }
+.account-space-switcher-head { margin-bottom: 12px; }
+.account-space-switcher-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 500; line-height: 22px; color: var(--user-ink, var(--foreground)); }
+.account-space-switcher-head p { margin: 4px 0 0; font-size: var(--fs-caption); line-height: 1.55; color: var(--user-ink-muted, var(--muted-foreground)); }
+.account-space-invalid-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding: 10px 14px; border-radius: var(--r-md); border: 1px solid color-mix(in srgb, var(--status-warning, #d97706) 35%, transparent); background: color-mix(in srgb, var(--status-warning, #d97706) 10%, transparent); font-size: var(--fs-caption); color: var(--user-ink, var(--foreground)); }
+.account-space-invalid-text { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.account-space-invalid-text svg { margin-top: 2px; color: var(--status-warning, #d97706); }
+.account-space-list { display: flex; flex-direction: column; gap: 8px; }
+.account-space-option { display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--user-border, var(--border)); border-radius: var(--r-md); background: var(--user-surface, var(--surface)); color: var(--user-ink, var(--foreground)); text-align: left; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.account-space-option:hover:not(:disabled) { background: var(--user-surface-hover, var(--surface-hover)); }
+.account-space-option.is-active { border-color: var(--foreground); background: var(--user-surface-hover, var(--surface-hover)); }
+.account-space-option.is-disabled { opacity: 0.56; cursor: not-allowed; }
+.account-space-option:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.account-space-option-icon { display: inline-flex; width: 32px; height: 32px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; background: var(--surface-active); color: var(--foreground); }
+.account-space-option-body { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.account-space-option-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.account-space-option-title strong { font-size: var(--fs-body); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-space-badge { display: inline-flex; flex-shrink: 0; align-items: center; padding: 1px 6px; border-radius: 999px; background: var(--surface-active); color: var(--muted-foreground); font-size: 11px; line-height: 16px; }
+.account-space-badge.is-warn { background: color-mix(in srgb, var(--status-warning, #d97706) 16%, transparent); color: var(--status-warning, #b45309); }
+.account-space-option-meta { font-size: var(--fs-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-space-option-check { display: inline-flex; width: 18px; flex-shrink: 0; align-items: center; justify-content: center; color: var(--foreground); }
 .account-balance-overview { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 24px; background: var(--surface-hover); border-radius: var(--r-lg); }
 .account-balance-label, .account-checkout-amount > span { color: var(--muted-foreground); font-size: var(--fs-body); }
 .account-balance-value { margin-top: 10px; font-size: 30px; font-weight: 500; line-height: 1.3; font-variant-numeric: tabular-nums; }

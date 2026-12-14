@@ -154,6 +154,7 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 		return nil, kernel.BadAuthRequest(OnlyAudioVideoTranscriptionMessage)
 	}
 	managedTokenID := ""
+	managedTeamID := ""
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Model != "" {
 		if s.deps.BindTranscriptionModel == nil {
@@ -163,10 +164,15 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 		if err != nil {
 			return nil, err
 		}
+		channelID, _ := SplitTranscriptionModelSelection(req.Model)
+		if channelID == "" && s.deps.ActiveManagedTeamID != nil {
+			managedTeamID = strings.TrimSpace(s.deps.ActiveManagedTeamID())
+		}
 	}
 	input, err := marshalLocalExecutorInput(TimelineTranscriptionInput{
 		Model:          strings.TrimSpace(req.Model),
 		ManagedTokenID: managedTokenID,
+		ManagedTeamID:  managedTeamID,
 		ResourceID:     resourceID,
 		Language:       strings.TrimSpace(req.Language),
 	})

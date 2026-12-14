@@ -84,6 +84,9 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
                 onAutoDownloadError: (msg) => {
                     message.warning(msg.trim() ? `自动下载未完成：${msg}` : "自动下载未完成，请检查存储设置中的自动下载目录");
                 },
+                onBeefTVConnectionChanged: () => {
+                    window.dispatchEvent(new CustomEvent("beeftv:connection-refresh"));
+                },
             });
         });
         return () => {

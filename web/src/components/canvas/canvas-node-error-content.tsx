@@ -1,7 +1,9 @@
-import { Download } from "lucide-react";
+import { Download, UserRound } from "lucide-react";
 import { useContext, useMemo } from "react";
 
 import { GenerationFailureNotice, type FailureReferenceTargetAction } from "@/components/generation/generation-failure-notice";
+import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
+import { isTeamBillingFailureMessage } from "@/services/api/beeftv-connection";
 import { canRecoverManagedToolNode, isVideoSubtitleEraseNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { canRecoverOrRetryDepthCapture } from "@/lib/canvas/canvas-depth-capture";
 import { applyPrimaryImageHistoryItem, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
@@ -140,6 +142,18 @@ export function CanvasNodeErrorContent({
         ? { label: "复制分支", onClick: () => duplicate(node) }
         : undefined;
 
+    const beefAccount = useOptionalBeefTVConnection();
+    const canOfferSwitchPersonalWallet =
+        !readOnly &&
+        Boolean(beefAccount?.connection?.activeTeamId) &&
+        isTeamBillingFailureMessage([
+            explanation.reason,
+            explanation.action,
+            upstreamDetail,
+            diagnosticContext.errorSummary,
+            diagnosticContext.failureDiagnostics?.summary,
+        ].filter(Boolean).join(" "));
+
     return (
         <div
             data-canvas-no-zoom
@@ -185,6 +199,26 @@ export function CanvasNodeErrorContent({
                     }
                 />
             </div>
+            {canOfferSwitchPersonalWallet ? (
+                <button
+                    type="button"
+                    disabled={beefAccount?.busy}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[var(--r-md)] border px-2.5 text-xs font-medium transition-colors"
+                    style={{
+                        borderColor: theme.node.stroke,
+                        background: theme.toolbar.itemHover,
+                        color: theme.node.text,
+                    }}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        void beefAccount?.switchActiveSpace("");
+                    }}
+                    onMouseDown={(event) => event.stopPropagation()}
+                >
+                    <UserRound className="size-3.5" aria-hidden="true" />
+                    切回个人空间
+                </button>
+            ) : null}
             {canReload ? (
                 <button
                     type="button"
