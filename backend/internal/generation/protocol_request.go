@@ -17,7 +17,6 @@ import (
 
 	"infinite-canvas/backend/internal/channelurl"
 	"infinite-canvas/backend/internal/model"
-	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/outbound"
 	"infinite-canvas/backend/internal/protocol"
 )
@@ -98,7 +97,8 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 			request.Extra["webSearch"] = true
 			request.Extra["tools"] = []map[string]any{{"type": "web_search"}}
 		}
-		if input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints {
+		taskTypeConstraints := videoTaskTypeConstraintsEnabled(input)
+		if taskTypeConstraints {
 			request.Extra["taskTypeConstraints"] = true
 		}
 		if metadataString(input.Metadata, "videoDraftTaskId") == "" && metadataString(input.Metadata, "videoEditOperation") != "reference_to_video" && len(input.ReferenceImages) > 0 {
@@ -117,7 +117,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 			if hasMiddle {
 				request.Extra["explicitMiddleFrame"] = true
 			}
-			if !hasStart && !hasEnd && !hasMiddle && modelcatalog.IsSeedance25Model(input.Config.Model) && len(input.ReferenceVideos) == 0 && len(input.ReferenceAudios) == 0 && (usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)) {
+			if !hasStart && !hasEnd && !hasMiddle && len(input.ReferenceVideos) == 0 && len(input.ReferenceAudios) == 0 && taskTypeConstraints {
 				request.Extra["inferredFrameRoles"] = true
 			}
 		}
@@ -134,7 +134,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		request.Extra["max_output_tokens"] = input.MaxOutputTokens
 		request.Extra["max_tokens"] = input.MaxOutputTokens
 	}
-	if duration, err := strconv.Atoi(strings.TrimSpace(input.Config.VideoSeconds)); err == nil && (duration > 0 || (duration == -1 && (model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)))) {
+	if duration, err := strconv.Atoi(strings.TrimSpace(input.Config.VideoSeconds)); err == nil && (duration > 0 || (duration == -1 && (model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) || videoTaskTypeConstraintsEnabled(input)))) {
 		request.Duration = duration
 	}
 	if count, err := strconv.Atoi(strings.TrimSpace(input.Config.Count)); err == nil && count > 0 {
@@ -261,7 +261,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 	applyImageResponseFormatOption(&request, input)
 	applyImageProtocolOptions(&request, input)
 	if input.Mode == "video" {
-		if usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints) {
+		if usesSeedanceTaskOptions(input.Config) || videoTaskTypeConstraintsEnabled(input) {
 			request = protocol.NormalizeSeedanceTaskOptions(request)
 		} else if request.Extra["draft"] == true || request.Extra["draft_task_id"] != nil {
 			request = protocol.NormalizeVideoDraftTaskOptions(request)
@@ -377,7 +377,7 @@ func ProtocolVideoImageReferences(input Input) []protocol.MediaReference {
 	for index, value := range input.ReferenceImages {
 		item := ProtocolMediaReference(value, "image", index)
 		item.Role = VideoImageRoleOrDefault(input, value, fallbackRole)
-		if modelcatalog.IsSeedance25Model(input.Config.Model) && item.Role == "" && (usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)) {
+		if item.Role == "" && videoTaskTypeConstraintsEnabled(input) {
 			item.Role = SeedanceTaskImageRole(input, value)
 		}
 		if item.URL != "" || item.DataURL != "" {

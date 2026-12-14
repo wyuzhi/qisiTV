@@ -1,10 +1,44 @@
 package task
 
 import (
+	"encoding/json"
 	"testing"
 
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/modelcatalog"
 )
+
+func TestPublicTaskInputJSONPreservesExplicitFalseTaskTypeConstraints(t *testing.T) {
+	capCfg := modelcatalog.DefaultModelCapabilityConfigForModel("newapi", "seedance-2.0-fast")
+	if capCfg == nil || capCfg.Video == nil || capCfg.Video.TaskTypeConstraints {
+		t.Fatalf("expected seedance-2.0-fast default capability with TaskTypeConstraints=false, got %+v", capCfg)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"mode": "video",
+		"config": map[string]any{
+			"model":            "seedance-2.0-fast",
+			"size":             "16:9",
+			"capabilityConfig": capCfg,
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal input: %v", err)
+	}
+	publicRaw := PublicTaskInputJSON(string(raw))
+	var parsed struct {
+		VideoParameters map[string]any `json:"videoParameters"`
+	}
+	if err := json.Unmarshal([]byte(publicRaw), &parsed); err != nil {
+		t.Fatalf("unmarshal public input: %v (%s)", err, publicRaw)
+	}
+	value, exists := parsed.VideoParameters["taskTypeConstraints"]
+	if !exists {
+		t.Fatalf("expected videoParameters.taskTypeConstraints to be preserved when false, got %s", publicRaw)
+	}
+	if constrained, ok := value.(bool); !ok || constrained {
+		t.Fatalf("expected videoParameters.taskTypeConstraints === false, got %#v (%s)", value, publicRaw)
+	}
+}
 
 func TestSummaryForOutputRecognizesAudioAndMultiAudios(t *testing.T) {
 	single := SummaryForOutput(model.Task{

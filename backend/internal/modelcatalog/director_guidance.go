@@ -30,7 +30,7 @@ func ModelFamily(capKind, modelKey, displayName string) string {
 		if strings.Contains(id, "seedance") {
 			is20 := strings.Contains(id, "2.0") || strings.Contains(id, "2-0")
 			switch {
-			case isSeedance25Model(modelKey) || strings.Contains(id, "2.5") || strings.Contains(id, "2-5"):
+			case strings.Contains(id, "2.5") || strings.Contains(id, "2-5"):
 				return "seedance-2.5"
 			case is20 && (strings.Contains(id, "mini") || strings.Contains(id, "lite")):
 				return "seedance-2.0-mini"
@@ -583,7 +583,8 @@ func videoSupportsAudio(capConfig map[string]any) bool {
 		return false
 	}
 	supported, _ := audioCfg["supported"].(bool)
-	return supported
+	defaultOn, _ := audioCfg["default"].(bool)
+	return supported || defaultOn
 }
 
 func videoSupportsOp(capConfig map[string]any, op string) bool {

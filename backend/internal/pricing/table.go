@@ -191,7 +191,23 @@ func FromVideoQuote(quote map[string]any) *Table {
 		table.Mode = "per_request"
 		table.PerSecond = map[string]float64{}
 		for resolution, rate := range value.Rates {
+			if !finite(rate.ReferenceVideo) || rate.ReferenceVideo < 0 {
+				return nil
+			}
 			table.PerSecond[resolution] = rate.Output
+		}
+	case "kling_v4_seconds":
+		table.Mode = "per_request"
+		table.PerSecond = map[string]float64{}
+		table.VideoInputPerSecond = map[string]float64{}
+		for resolution, rate := range value.Rates {
+			if !finite(rate.ReferenceVideo) || rate.ReferenceVideo < 0 {
+				return nil
+			}
+			table.PerSecond[resolution] = rate.Output
+			if rate.ReferenceVideo > 0 {
+				table.VideoInputPerSecond[resolution] = rate.ReferenceVideo
+			}
 		}
 	case "tokens":
 		table.Mode = "video_tokens"

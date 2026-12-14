@@ -166,6 +166,31 @@ func TestFromVideoQuoteReadsModelListQuote(t *testing.T) {
 	if got.Amount != nil || !strings.Contains(got.Basis, "¥46/百万 Token") {
 		t.Fatalf("token quote without conversion must stay unknown: %+v", got)
 	}
+
+	var klingV4, klingV4Flash map[string]any
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":1.0,"reference_video":0.6},"1080p":{"output":1.5,"reference_video":0.9,"hdr":0.3},"4k":{"output":3.5,"reference_video":2.1,"hdr":0.5}}}`), &klingV4)
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":0.6,"reference_video":0.4}}}`), &klingV4Flash)
+	got = Quote(FromVideoQuote(klingV4), Target{Kind: "video", Resolution: "1080p", Seconds: 5})
+	if got.Amount == nil || *got.Amount != 7.5 || !strings.Contains(got.Basis, "1080p ¥1.5/秒 × 5 秒") {
+		t.Fatalf("kling-4.0 quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4), Target{Kind: "video", Resolution: "4k", Seconds: 5, ReferenceVideos: 1})
+	if got.Amount != nil || !got.Variable || got.Basis != "含参考视频，按生成（4k ¥3.5/秒）和参考视频（¥2.1/秒）的实际秒数结算" {
+		t.Fatalf("kling-4.0 reference video quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4Flash), Target{Kind: "video", Resolution: "720p", Seconds: 5})
+	if got.Amount == nil || *got.Amount != 3.0 || !strings.Contains(got.Basis, "720p ¥0.6/秒 × 5 秒") {
+		t.Fatalf("kling-4.0-flash quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4Flash), Target{Kind: "video", Resolution: "720p", Seconds: 5, ReferenceVideos: 1})
+	if got.Amount != nil || !got.Variable || got.Basis != "含参考视频，按生成（720p ¥0.6/秒）和参考视频（¥0.4/秒）的实际秒数结算" {
+		t.Fatalf("kling-4.0-flash reference video quote: %+v", got)
+	}
+	var negativeRef map[string]any
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":1.0,"reference_video":-0.5}}}`), &negativeRef)
+	if table := FromVideoQuote(negativeRef); table != nil {
+		t.Fatalf("negative reference_video must be rejected, got %+v", table)
+	}
 }
 
 func TestNormalizeRejectsMalformedRows(t *testing.T) {

@@ -430,3 +430,54 @@ func TestBuildDirectorGuidanceCoversMattingLayersAndSeedAudioSpecialties(t *test
 		t.Fatalf("expected video capability seed-audio-1.5-video-translation full guidance, got %#v", gTransVideo)
 	}
 }
+
+func TestBuildDirectorGuidanceRecognizesAlwaysOnNativeAudioAndKlingV4Pricing(t *testing.T) {
+	alwaysOnKling := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "kling-4.0",
+		DisplayName: "Kling 4.0",
+		Capability:  "video",
+		VideoPricing: map[string]any{
+			"currency": "CNY",
+			"mode":     "kling_v4_seconds",
+			"rates": map[string]any{
+				"720p":  map[string]any{"output": 1.0, "reference_video": 0.6},
+				"1080p": map[string]any{"output": 1.5, "reference_video": 0.9, "hdr": 0.3},
+			},
+		},
+		CapabilityConfig: map[string]any{
+			"video": map[string]any{
+				"generateAudio": map[string]any{"supported": false, "default": true},
+				"operations":    []string{"text_to_video", "image_to_video"},
+			},
+		},
+	})
+	if alwaysOnKling == nil || alwaysOnKling.CostTier != "high" {
+		t.Fatalf("expected kling-4.0 guidance with high costTier from kling_v4_seconds, got %#v", alwaysOnKling)
+	}
+	hasAudioTag := false
+	for _, tag := range alwaysOnKling.BestFor {
+		if tag == "支持原生声音" {
+			hasAudioTag = true
+		}
+	}
+	if !hasAudioTag {
+		t.Fatalf("expected always-on audio model (supported=false, default=true) to include 支持原生声音, got %#v", alwaysOnKling.BestFor)
+	}
+
+	silentModel := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "kling-4.0-silent",
+		DisplayName: "Silent Video",
+		Capability:  "video",
+		CapabilityConfig: map[string]any{
+			"video": map[string]any{
+				"generateAudio": map[string]any{"supported": false, "default": false},
+				"operations":    []string{"text_to_video"},
+			},
+		},
+	})
+	for _, tag := range silentModel.BestFor {
+		if tag == "支持原生声音" {
+			t.Fatalf("silent model (supported=false, default=false) must not include 支持原生声音: %#v", silentModel.BestFor)
+		}
+	}
+}

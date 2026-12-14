@@ -23,3 +23,23 @@ test("native first-frame and edit do not inherit a stale selected ratio", () => 
     expect(seedanceOutputWarning(JSON.stringify({...input,metadata:{videoEditOperation:"inpaint"}}),960,960)).toBeUndefined();
     expect(seedanceOutputWarning(JSON.stringify({...input,config:{model:"seedance-2.0",size:"16:9"}}),960,960)).toBeDefined();
 });
+test("explicit capabilityConfig.video.taskTypeConstraints and videoParameters.taskTypeConstraints override model-name defaults", () => {
+    const disabled25 = {
+        config: { model: "seedance-2.5", size: "16:9", capabilityConfig: { video: { taskTypeConstraints: false } } },
+        metadata: {},
+        referenceImages: [{ id: "f" }],
+    };
+    expect(seedanceOutputWarning(JSON.stringify(disabled25), 960, 960)).toContain("要求 16:9");
+
+    const disabledPublic = {
+        videoParameters: { model: "seedance-2.5", size: "16:9", imageCount: 1, videoCount: 0, audioCount: 0, taskTypeConstraints: false },
+        metadata: {},
+    };
+    expect(seedanceOutputWarning(JSON.stringify(disabledPublic), 960, 960)).toContain("要求 16:9");
+
+    const enabled20 = {
+        videoParameters: { model: "seedance-2.0", size: "16:9", imageCount: 1, videoCount: 0, audioCount: 0, taskTypeConstraints: true },
+        metadata: {},
+    };
+    expect(seedanceOutputWarning(JSON.stringify(enabled20), 960, 960)).toBeUndefined();
+});

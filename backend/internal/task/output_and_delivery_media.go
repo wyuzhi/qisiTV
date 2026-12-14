@@ -295,6 +295,13 @@ func PublicTaskInputJSON(raw string) string {
 			host = strings.ToLower(u.Hostname())
 		}
 		parameters["affectedChannel"] = config["credentialRef"] == "beeftv" || channelurl.IsBeefTVHost(host)
+		if capCfg, ok := config["capabilityConfig"].(map[string]any); ok {
+			if videoCfg, ok := capCfg["video"].(map[string]any); ok {
+				if constrained, ok := videoCfg["taskTypeConstraints"].(bool); ok {
+					parameters["taskTypeConstraints"] = constrained
+				}
+			}
+		}
 		public["videoParameters"] = parameters
 	}
 	for _, key := range []string{"mode", "metadata", "workflowStepId", "domainProjectId", "assetVersionId", "resourceId", "mediaType", "role"} {

@@ -283,11 +283,22 @@ func VideoCapabilitySupportsWatermark(input Input) bool {
 	return input.VideoCapability == nil || input.VideoCapability.Watermark.Supported
 }
 
-func VideoCapabilitySupportsDraft(input Input) bool {
+func effectiveVideoCapability(input Input) *modelcatalog.VideoCapabilityConfig {
 	if input.VideoCapability != nil {
-		return input.VideoCapability.Draft.Supported
+		return input.VideoCapability
 	}
-	return modelcatalog.IsSeedance25Model(input.Config.Model)
+	if input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Video != nil {
+		return input.Config.CapabilityConfig.Video
+	}
+	protocolName := strings.TrimSpace(input.Config.InterfaceType)
+	if protocolName == "" {
+		protocolName = "newapi"
+	}
+	return modelcatalog.DefaultModelCapabilityConfigForModel(protocolName, input.Config.Model).Video
+}
+
+func VideoCapabilitySupportsDraft(input Input) bool {
+	return effectiveVideoCapability(input).Draft.Supported
 }
 
 func VideoCapabilitySupportsReturnLastFrame(input Input) bool {

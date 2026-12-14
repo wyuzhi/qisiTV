@@ -179,6 +179,9 @@ func quoteVideo(table *Table, target Target, count int) Estimate {
 	if rate, ok := table.PerSecond[resolution]; ok {
 		if target.ReferenceVideos > 0 {
 			if input, declared := table.VideoInputPerSecond[resolution]; !declared || input > 0 {
+				if declared && input > 0 && math.Abs(input-rate) > 1e-9 {
+					return variableUnknown("按量结算", fmt.Sprintf("含参考视频，按生成（%s %s/秒）和参考视频（%s/秒）的实际秒数结算", resolution, yuan(rate), yuan(input)))
+				}
 				return variableUnknown("按量结算", fmt.Sprintf("含参考视频，按生成和参考视频的实际秒数结算（%s %s/秒）", resolution, yuan(rate)))
 			}
 		}

@@ -9,7 +9,6 @@ import (
 
 	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/model"
-	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/outbound"
 	"infinite-canvas/backend/internal/protocol"
 )
@@ -188,7 +187,8 @@ func RunSeedanceAgentPlanVideoTask(ctx context.Context, input Input, pollPolicy 
 		if err != nil {
 			return nil, err
 		}
-		if model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) && !modelcatalog.IsSeedance25Model(input.Config.Model) {
+		taskTypeConstraints := videoTaskTypeConstraintsEnabled(input)
+		if model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) && !taskTypeConstraints {
 			for _, item := range content {
 				if item["type"] == "image_url" {
 					item["role"] = "reference_image"
@@ -202,7 +202,7 @@ func RunSeedanceAgentPlanVideoTask(ctx context.Context, input Input, pollPolicy 
 			Resolution: NormalizeSeedanceResolution(input.Config.VQuality, input.Config.Model),
 			Duration:   NormalizeSeedanceDuration(input.Config.VideoSeconds),
 		}
-		if modelcatalog.IsSeedance25Model(input.Config.Model) {
+		if taskTypeConstraints {
 			options := SeedanceTaskOptions(input)
 			body.Ratio, body.Duration = options.AspectRatio, options.Duration
 			body.OmniReferenceTaskType = protocol.SeedanceOmniTaskType(options)
@@ -307,7 +307,7 @@ func SeedanceContent(input Input) ([]map[string]interface{}, error) {
 			return nil, err
 		}
 		role := VideoImageRole(input, image)
-		if modelcatalog.IsSeedance25Model(input.Config.Model) {
+		if videoTaskTypeConstraintsEnabled(input) {
 			role = SeedanceTaskImageRole(input, image)
 		}
 		content = append(content, map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": url}, "role": role})
@@ -349,8 +349,8 @@ func SeedanceVideosRequestBody(input Input) (SeedanceVideosRequest, error) {
 		AspectRatio: NormalizeSeedanceVideosRatio(input.Config.Size),
 		Duration:    NormalizeSeedanceVideosDuration(input.Config.VideoSeconds),
 	}
-	options := SeedanceTaskOptions(input)
-	if modelcatalog.IsSeedance25Model(input.Config.Model) {
+	if videoTaskTypeConstraintsEnabled(input) {
+		options := SeedanceTaskOptions(input)
 		body.AspectRatio, body.Duration = options.AspectRatio, options.Duration
 		body.OmniReferenceTaskType = protocol.SeedanceOmniTaskType(options)
 	}
@@ -440,9 +440,22 @@ func VideoImageRole(input Input, image Media) string {
 	return VideoImageRoleOrDefault(input, image, "reference_image")
 }
 
+func videoTaskTypeConstraintsEnabled(input Input) bool {
+	if input.VideoCapability != nil {
+		return input.VideoCapability.TaskTypeConstraints
+	}
+	if input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Video != nil {
+		return input.Config.CapabilityConfig.Video.TaskTypeConstraints
+	}
+	if !usesSeedanceTaskOptions(input.Config) {
+		return false
+	}
+	return effectiveVideoCapability(input).TaskTypeConstraints
+}
+
 func SeedanceTaskImageRole(input Input, image Media) string {
 	role := VideoImageRole(input, image)
-	if !modelcatalog.IsSeedance25Model(input.Config.Model) {
+	if !videoTaskTypeConstraintsEnabled(input) {
 		return role
 	}
 	if role == "reference_image" && metadataString(input.Metadata, "videoEditOperation") != "reference_to_video" &&
@@ -465,6 +478,9 @@ func SeedanceTaskImageRole(input Input, image Media) string {
 
 func SeedanceTaskOptions(input Input) protocol.GenerationRequest {
 	r := protocol.GenerationRequest{Model: input.Config.Model, AspectRatio: NormalizeSeedanceRatio(input.Config.Size), Duration: NormalizeSeedanceDuration(input.Config.VideoSeconds), Operation: metadataString(input.Metadata, "videoEditOperation")}
+	if videoTaskTypeConstraintsEnabled(input) {
+		r.Extra = map[string]any{"taskTypeConstraints": true}
+	}
 	for _, image := range input.ReferenceImages {
 		r.Images = append(r.Images, protocol.MediaReference{Role: SeedanceTaskImageRole(input, image)})
 	}

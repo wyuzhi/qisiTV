@@ -12,12 +12,20 @@ func TestSeedanceInstalledPluginsSendAdaptive(t *testing.T) {
 		{"seedance-videos-compatible.beeftv-plugin", "seedance-videos-compatible", "aspect_ratio"},
 	} {
 		a := officialPackageAdapter(t, tc.file, tc.id)
-		spec, err := a.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Capability: CapabilityVideo, Model: "seedance-2.5-official", Prompt: "move", AspectRatio: "9:16", Duration: 6, Images: []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}}}})
+		spec, err := a.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Capability: CapabilityVideo, Model: "opaque-constrained-video", Prompt: "move", AspectRatio: "9:16", Duration: 6, Images: []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}}, Extra: map[string]any{"taskTypeConstraints": true}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if body := manifestTestBody(t, spec); body[tc.ratioKey] != "adaptive" {
 			t.Fatalf("%s sent wrong ratio: %#v", tc.id, body)
+		}
+		// Without taskTypeConstraints in Extra, even a model named seedance-2.5 must not guess constraints.
+		unconstrainedSpec, err := a.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Capability: CapabilityVideo, Model: "seedance-2.5-official", Prompt: "move", AspectRatio: "9:16", Duration: 6, Images: []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body := manifestTestBody(t, unconstrainedSpec); body[tc.ratioKey] != "9:16" {
+			t.Fatalf("%s guessed adaptive ratio from model name without taskTypeConstraints: %#v", tc.id, body)
 		}
 	}
 }
@@ -25,20 +33,25 @@ func TestSeedanceInstalledPluginsSendAdaptive(t *testing.T) {
 func TestSeedanceTaskConstraints(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, role, operation, ratio string
+		constrained                         bool
 		videos, duration                    int
 	}{
-		{"official first frame", "seedance-2.5-official", "first_frame", "", "adaptive", 0, 6},
-		{"native last frame", "doubao-seedance-2-5-260628", "last_frame", "", "adaptive", 0, 6},
-		{"reference image", "seedance-2.5", "reference_image", "reference_to_video", "9:16", 0, 6},
-		{"reference video", "seedance-2.5", "", "reference_to_video", "9:16", 1, 6},
-		{"edit", "seedance-2.5", "", "inpaint", "adaptive", 1, -1},
-		{"extend", "seedance-2.5", "", "extend", "adaptive", 1, 6},
-		{"no video edit", "seedance-2.5", "", "inpaint", "9:16", 0, 6},
-		{"2.0 unaffected", "seedance-2.0-fast", "first_frame", "", "9:16", 0, 6},
-		{"unrelated model", "other-model", "first_frame", "", "9:16", 0, 6},
+		{"constrained first frame (opaque model)", "opaque-video-model", "first_frame", "", "adaptive", true, 0, 6},
+		{"constrained last frame", "doubao-seedance-2-5-260628", "last_frame", "", "adaptive", true, 0, 6},
+		{"constrained reference image", "seedance-2.5", "reference_image", "reference_to_video", "9:16", true, 0, 6},
+		{"constrained reference video", "seedance-2.5", "", "reference_to_video", "9:16", true, 1, 6},
+		{"constrained edit", "seedance-2.5", "", "inpaint", "adaptive", true, 1, -1},
+		{"constrained extend", "seedance-2.5", "", "extend", "adaptive", true, 1, 6},
+		{"constrained no video edit", "seedance-2.5", "", "inpaint", "9:16", true, 0, 6},
+		{"unconstrained 2.5 name unaffected", "seedance-2.5", "first_frame", "", "9:16", false, 0, 6},
+		{"2.0 unaffected", "seedance-2.0-fast", "first_frame", "", "9:16", false, 0, 6},
+		{"unrelated model", "other-model", "first_frame", "", "9:16", false, 0, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := GenerationRequest{Model: tc.model, Prompt: "edit this video", AspectRatio: "9:16", Duration: 6, Operation: tc.operation, Images: []MediaReference{{Role: tc.role}}, Videos: make([]MediaReference, tc.videos)}
+			if tc.constrained {
+				r.Extra = map[string]any{"taskTypeConstraints": true}
+			}
 			got := NormalizeSeedanceTaskOptions(r)
 			if got.AspectRatio != tc.ratio || got.Duration != tc.duration {
 				t.Fatalf("got ratio=%s duration=%d", got.AspectRatio, got.Duration)
@@ -54,10 +67,22 @@ func TestInstalledSeedancePluginsPreserveExplicitTaskType(t *testing.T) {
 		{"seedance-videos-compatible.beeftv-plugin", "seedance-videos-compatible"},
 	} {
 		a := officialPackageAdapter(t, plugin.file, plugin.id)
-		for _, tc := range []struct{ model, op, want string }{
-			{"seedance-2.5", "reference_to_video", "reference"}, {"seedance-2.5", "inpaint", "edit"}, {"seedance-2.5", "extend", "extend"}, {"seedance-2.5", "", ""}, {"seedance-2.0", "reference_to_video", ""},
+		for _, tc := range []struct {
+			model, op, want string
+			constrained     bool
+		}{
+			{"opaque-video", "reference_to_video", "reference", true},
+			{"seedance-2.5", "inpaint", "edit", true},
+			{"seedance-2.5", "extend", "extend", true},
+			{"seedance-2.5", "", "", true},
+			{"seedance-2.5", "reference_to_video", "", false},
+			{"seedance-2.0", "reference_to_video", "", false},
 		} {
-			spec, err := a.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Capability: CapabilityVideo, Model: tc.model, Prompt: "test", Operation: tc.op, Duration: 5, AspectRatio: "16:9", Videos: []MediaReference{{URL: "https://example.com/a.mp4"}}}})
+			req := GenerationRequest{Capability: CapabilityVideo, Model: tc.model, Prompt: "test", Operation: tc.op, Duration: 5, AspectRatio: "16:9", Videos: []MediaReference{{URL: "https://example.com/a.mp4"}}}
+			if tc.constrained {
+				req.Extra = map[string]any{"taskTypeConstraints": true}
+			}
+			spec, err := a.BuildCreate(context.Background(), RequestContext{Request: req})
 			if err != nil {
 				t.Fatal(err)
 			}
