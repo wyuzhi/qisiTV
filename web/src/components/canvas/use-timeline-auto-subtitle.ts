@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { projectSourceEntriesToTimelineClip } from "@/lib/timeline/timeline-build";
 import { DEFAULT_SUBTITLE_TRACK_ID, getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
 import {
     createTranscriptionCatalogLoader,
@@ -77,37 +78,14 @@ function resolveClipTranscribableRef(clip: TimelineClip, nodes: CanvasNodeData[]
     };
 }
 
-/** 将源素材局部字幕条目投影到时间线片段范围，按裁剪起点与时长裁切并偏移到时间线绝对坐标。 */
+/** 将源素材局部字幕条目投影到时间线片段范围，按裁剪起点、倍速与时长裁切并偏移到时间线绝对坐标。 */
 export function projectEntriesToTimelineClip(
     entries: ReadonlyArray<SrtEntry>,
     clip: TimelineClip,
     subtitleTrackId: string,
     idPrefix: string,
 ): TimelineClip[] {
-    const srcStart = Math.max(0, clip.sourceStartMs || 0);
-    const srcEnd = srcStart + Math.max(0, clip.durationMs);
-    const out: TimelineClip[] = [];
-    entries.forEach((entry, index) => {
-        const text = entry.text.trim();
-        if (!text) return;
-        const clippedStart = Math.max(srcStart, entry.startMs);
-        const clippedEnd = Math.min(srcEnd, entry.endMs);
-        if (clippedEnd - clippedStart < 100) return;
-        const timelineStartMs = Math.max(0, Math.round(clip.startMs + (clippedStart - srcStart)));
-        const durationMs = Math.max(100, Math.round(clippedEnd - clippedStart));
-        out.push({
-            id: `${idPrefix}-${index}-${timelineStartMs}`,
-            kind: "subtitle",
-            nodeId: clip.nodeId,
-            trackId: subtitleTrackId,
-            startMs: timelineStartMs,
-            durationMs,
-            title: text.slice(0, 24),
-            text,
-            subtitleEntryIndex: index,
-        });
-    });
-    return out;
+    return projectSourceEntriesToTimelineClip(entries, clip, subtitleTrackId, idPrefix);
 }
 
 export type AutoSubtitleScope = "all_unmuted" | "selected" | "audio" | "video";

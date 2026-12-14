@@ -1,8 +1,10 @@
-import type {
-    SubtitlePosition,
-    TimelineSubtitleOutputStyle,
-    TimelineSubtitlePresetId,
-    TimelineSubtitleScale,
+import {
+    createDefaultSubtitleStyle,
+    type SubtitlePosition,
+    type SubtitleStyle,
+    type TimelineSubtitleOutputStyle,
+    type TimelineSubtitlePresetId,
+    type TimelineSubtitleScale,
 } from "@/types/timeline";
 
 export type ResolvedTimelineSubtitleStyle = {
@@ -114,5 +116,21 @@ export function resolveTimelineSubtitleStyle(style?: TimelineSubtitleOutputStyle
         strokeFactor: presetSpec.strokeFactor,
         boxFill: presetSpec.boxFill,
         shadowColor: presetSpec.shadowColor,
+    };
+}
+
+/** 将时间线字幕输出样式同步到画布视频节点的字幕样式，保留节点的高亮与自动切分偏好。 */
+export function applyTimelineSubtitleStyleToNodeStyle(
+    base: SubtitleStyle | undefined,
+    timelineStyle: TimelineSubtitleOutputStyle,
+): SubtitleStyle {
+    const defaults = createDefaultSubtitleStyle();
+    const current = base ?? defaults;
+    const resolved = resolveTimelineSubtitleStyle(timelineStyle);
+    return {
+        ...current,
+        ...(timelineStyle.preset ? { color: resolved.fillColor } : {}),
+        ...(timelineStyle.position ? { position: resolved.position } : {}),
+        ...(timelineStyle.scale ? { fontSize: Math.round(defaults.fontSize * resolved.fontScale) } : {}),
     };
 }

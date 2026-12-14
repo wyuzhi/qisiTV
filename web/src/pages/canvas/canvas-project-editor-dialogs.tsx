@@ -7,6 +7,7 @@ import { buildDirectorCanvasImageNodes } from "@/lib/canvas/director/director-sc
 import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
+import { applyTimelineSubtitleStyleToNodeStyle } from "@/lib/timeline/timeline-subtitle-presets";
 import { CanvasNodeType } from "@/types/canvas";
 import type { useCanvasDocumentState } from "./use-canvas-document-state";
 import type { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
@@ -254,7 +255,15 @@ export function CanvasProjectEditorDialogs({
                             dialogs.setSubtitleNodeId(nodeId);
                         }}
                         onSave={timeline.onSave}
-                        onSaveSubtitles={(nodeId, entries) => nodeEditor.handleConfigNodeChange(nodeId, { subtitleEntries: entries, ...(entries.length ? {} : { subtitleHighlights: [] }), subtitleUpdatedAt: new Date().toISOString() })}
+                        onSaveSubtitles={(nodeId, entries, subtitleStyle, updatedAt) => {
+                            const targetNode = findNode(nodeId);
+                            nodeEditor.handleConfigNodeChange(nodeId, {
+                                subtitleEntries: entries,
+                                ...(entries.length ? {} : { subtitleHighlights: [] }),
+                                ...(subtitleStyle ? { subtitleStyle: applyTimelineSubtitleStyleToNodeStyle(targetNode?.metadata?.subtitleStyle, subtitleStyle) } : {}),
+                                subtitleUpdatedAt: updatedAt || new Date().toISOString(),
+                            });
+                        }}
                         onOpenAssetLibrary={timeline.onOpenAssetLibrary}
                         onOpenProjectAssets={timeline.onOpenProjectAssets}
                         onUploadLocalFiles={timeline.onUploadLocalFiles}

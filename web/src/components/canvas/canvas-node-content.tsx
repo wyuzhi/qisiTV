@@ -564,12 +564,15 @@ function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlayRequest
         handleLoadedMetadata();
         if (!subtitleEntries.length) return () => video.removeEventListener("loadedmetadata", handleLoadedMetadata);
         const handleTimeUpdate = () => setCurrentTimeMs(Math.round(video.currentTime * 1000));
+        handleTimeUpdate();
         video.addEventListener("timeupdate", handleTimeUpdate);
+        video.addEventListener("seeked", handleTimeUpdate);
         return () => {
             video.removeEventListener("timeupdate", handleTimeUpdate);
+            video.removeEventListener("seeked", handleTimeUpdate);
             video.removeEventListener("loadedmetadata", handleLoadedMetadata);
         };
-    }, [node.id, node.width, node.height, node.metadata?.durationMs, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, compatible]);
+    }, [mediaActive, retryEpoch, node.id, node.width, node.height, node.metadata?.durationMs, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, compatible]);
 
     if (!node.metadata?.content) return <EmptyVideoContent theme={theme} />;
 

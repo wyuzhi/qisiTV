@@ -29,6 +29,7 @@ import { TIMELINE_SUBTITLE_PRESETS, resolveTimelineSubtitleStyle } from "@/lib/t
 import { MIN_CLIP_DURATION_MS, formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId, TimelineTransitionType } from "@/types/timeline";
+import { SubtitleTimeInput } from "./subtitle-time-input";
 
 const SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 const DEFAULT_TRANSITION_MS = 500;
@@ -326,28 +327,41 @@ export function CanvasTimelineInspector({
                             onChange={(event) => onUpdateClip(selectedSubtitleClip.id, { text: event.target.value })}
                         />
                         <div className="flex shrink-0 items-center gap-1.5 text-xs leading-[18px] tabular-nums">
-                            <InputNumber
-                                size="small"
-                                min={0}
-                                step={0.1}
-                                precision={2}
-                                suffix="s"
-                                aria-label="字幕起点"
+                            <SubtitleTimeInput
+                                targetKey={`${selectedSubtitleClip.id}:start`}
                                 value={msToSec(selectedSubtitleClip.startMs)}
-                                onChange={(startSec) => onUpdateClip(selectedSubtitleClip.id, { startMs: Math.max(0, secToMs(startSec ?? 0)) })}
+                                precision={2}
+                                step={0.1}
+                                suffix="s"
+                                ariaLabel="字幕起点"
                                 className="w-[82px]"
+                                onCommit={(startSec) => {
+                                    const nextStartMs = Math.max(0, secToMs(startSec));
+                                    const oldEndMs = selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs;
+                                    if (nextStartMs <= oldEndMs - MIN_CLIP_DURATION_MS) {
+                                        const nextDurationMs = oldEndMs - nextStartMs;
+                                        if (nextStartMs === selectedSubtitleClip.startMs && nextDurationMs === selectedSubtitleClip.durationMs) return;
+                                        onUpdateClip(selectedSubtitleClip.id, { startMs: nextStartMs, durationMs: nextDurationMs });
+                                        return;
+                                    }
+                                    if (nextStartMs === selectedSubtitleClip.startMs) return;
+                                    onUpdateClip(selectedSubtitleClip.id, { startMs: nextStartMs });
+                                }}
                             />
                             <span style={{ color: theme.node.muted }}>→</span>
-                            <InputNumber
-                                size="small"
-                                min={0.1}
-                                step={0.1}
-                                precision={2}
-                                suffix="s"
-                                aria-label="字幕终点"
+                            <SubtitleTimeInput
+                                targetKey={`${selectedSubtitleClip.id}:end`}
                                 value={msToSec(selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs)}
-                                onChange={(endSec) => onUpdateClip(selectedSubtitleClip.id, { durationMs: Math.max(MIN_CLIP_DURATION_MS, secToMs(endSec ?? 0) - selectedSubtitleClip.startMs) })}
+                                precision={2}
+                                step={0.1}
+                                suffix="s"
+                                ariaLabel="字幕终点"
                                 className="w-[82px]"
+                                onCommit={(endSec) => {
+                                    const nextDurationMs = Math.max(MIN_CLIP_DURATION_MS, secToMs(endSec) - selectedSubtitleClip.startMs);
+                                    if (nextDurationMs === selectedSubtitleClip.durationMs) return;
+                                    onUpdateClip(selectedSubtitleClip.id, { durationMs: nextDurationMs });
+                                }}
                             />
                         </div>
                     </div>
@@ -588,15 +602,19 @@ export function CanvasTimelineInspector({
                             </Button>
                         </Tooltip>
                     ) : null}
-                    <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
-                        生成新片段
-                    </Button>
+                    <Tooltip title="将当前时间线渲染为新视频节点放到画布（保留原视频素材）">
+                        <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
+                            生成新片段
+                        </Button>
+                    </Tooltip>
                     <Button size="small" disabled={saving || finalizingExport} onClick={onClose}>
                         取消
                     </Button>
-                    <Button size="small" type="primary" loading={saving} disabled={saving || exporting || !draft.clips.length} onClick={onSave}>
-                        保存
-                    </Button>
+                    <Tooltip title="保存时间线并同步字幕与样式到对应画布视频节点；画面裁剪/拼接等请点「生成新片段」输出到画布">
+                        <Button size="small" type="primary" loading={saving} disabled={saving || exporting || !draft.clips.length} onClick={onSave}>
+                            保存
+                        </Button>
+                    </Tooltip>
                 </div>
             </div>
         </>

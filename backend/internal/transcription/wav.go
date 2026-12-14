@@ -52,7 +52,10 @@ func PrepareWAV(ctx context.Context, reader io.Reader, mime string) (string, fun
 		return "", nil, fmt.Errorf("关闭临时文件失败: %w", err)
 	}
 	wavPath := filepath.Join(tmpDir, "audio16k.wav")
-	cmd := exec.CommandContext(ctx, ffmpegBin, "-nostdin", "-y", "-i", inPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath)
+	// Preserve non-zero audio stream start offsets (e.g. delayed/muxed audio tracks
+	// or AAC priming) relative to the container timeline so headerless WAV samples
+	// stay aligned with video timestamps.
+	cmd := exec.CommandContext(ctx, ffmpegBin, "-nostdin", "-y", "-i", inPath, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath)
 	mediatools.HideConsole(cmd)
 	output, runErr := cmd.CombinedOutput()
 	if runErr != nil {

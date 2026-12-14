@@ -29,7 +29,7 @@ beforeAll(async () => {
         if (url.pathname === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
         if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
         const mode = url.searchParams.get("mode");
-        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" || mode === "timeline-plugins" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
+        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" || mode === "timeline-plugins" || mode === "subtitle-sync" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
         return new Response(`<!doctype html><meta charset="UTF-8">${extraHead}<div id="root"></div><script type="module" src="/harness.js"></script>`, { headers: { "Content-Type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
@@ -544,6 +544,199 @@ test("CanvasTimelineDialog 属性栏可调整片段倍速与入场转场，轨�
         expect(second.speed).toBe(2);
         expect(second.durationMs).toBe(2000);
         expect(second.transitionIn).toEqual({ type: "crossfade", durationMs: 500 });
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 修改字幕结束时间按删除键不立即回填为开始时间，离焦后才校验合法性", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=subtitle-sync`);
+        // 字幕在 5.00s -> 12.00s
+        const subClip = page.locator('[data-timeline-clip-kind="subtitle"]').first();
+        await subClip.waitFor();
+        await subClip.click();
+
+        const startInput = page.locator('input[aria-label="字幕起点"]');
+        const endInput = page.locator('input[aria-label="字幕终点"]');
+        await endInput.waitFor();
+
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        // 1. 逐字按 Backspace 把结束时间 12.00 删到 "1"（< 开始时间 5.00）或清空时，不得被立即回填为 5.10
+        await endInput.click();
+        await endInput.press("End");
+        await endInput.press("Backspace"); // 12.0
+        await endInput.press("Backspace"); // 12.
+        await endInput.press("Backspace"); // 12
+        await endInput.press("Backspace"); // 1 (< 5.00!)
+        expect(await endInput.inputValue()).toBe("1");
+        await endInput.press("Backspace"); // ""
+        expect(await endInput.inputValue()).toBe("");
+        // 继续键入 "15.5"，离焦后提交 15.50
+        await endInput.type("15.5");
+        await endInput.blur();
+        expect(await endInput.inputValue()).toBe("15.50");
+
+        // 2. 输入小于开始时间的值 "2"，键入期间保留 "2"，离焦后才夹紧到 5.10
+        await endInput.click();
+        await endInput.press(`${mod}+a`);
+        await endInput.press("Backspace");
+        await endInput.type("2");
+        expect(await endInput.inputValue()).toBe("2");
+        await endInput.blur();
+        expect(await endInput.inputValue()).toBe("5.10");
+
+        // 3. 开始时间同样允许清空后再输入，不立即回填 0.00
+        await startInput.click();
+        await startInput.press(`${mod}+a`);
+        await startInput.press("Backspace");
+        expect(await startInput.inputValue()).toBe("");
+        await startInput.type("3.5");
+        await startInput.blur();
+        expect(await startInput.inputValue()).toBe("3.50");
+        // 锚定原终点 5.10，时长变为 1.60s
+        expect(await endInput.inputValue()).toBe("5.10");
+
+        // 4. 在未离焦的情况下直接按 Enter 提交，或按 Escape 撤销编辑
+        await endInput.click();
+        await endInput.press(`${mod}+a`);
+        await endInput.type("9.25");
+        await endInput.press("Enter");
+        expect(await endInput.inputValue()).toBe("9.25");
+
+        await endInput.press(`${mod}+a`);
+        await endInput.type("1");
+        expect(await endInput.inputValue()).toBe("1");
+        await endInput.press("Escape");
+        expect(await endInput.inputValue()).toBe("9.25");
+
+        // 5. 未离焦直接点选其他轨道片段时，已键入的合法终点值也能提交而不丢失
+        await endInput.click();
+        await endInput.press(`${mod}+a`);
+        await endInput.type("11.4");
+        await page.locator('[data-timeline-clip-id="clip-sync-v1"]').click();
+        await subClip.click();
+        expect(await endInput.inputValue()).toBe("11.40");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasSubtitleDialog 修改字幕结束毫秒时按删除键不立即回填，离焦后才校验合法性", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=subtitle-theme`);
+        const startInput = page.locator('input[aria-label="第 1 条开始时间（毫秒）"]');
+        const endInput = page.locator('input[aria-label="第 1 条结束时间（毫秒）"]');
+        await endInput.waitFor();
+
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        // 先把开始时间设为 1000ms，结束时间原本为 2000ms
+        await startInput.click();
+        await startInput.press(`${mod}+a`);
+        await startInput.type("1000");
+        await startInput.blur();
+        expect(await startInput.inputValue()).toBe("1000");
+
+        // 逐字删除结束时间 2000 -> "20"（< 1000）-> ""，期间不得自动回填
+        await endInput.click();
+        await endInput.press("End");
+        await endInput.press("Backspace");
+        await endInput.press("Backspace");
+        expect(await endInput.inputValue()).toBe("20");
+        await endInput.press("Backspace");
+        await endInput.press("Backspace");
+        expect(await endInput.inputValue()).toBe("");
+        await endInput.type("500");
+        expect(await endInput.inputValue()).toBe("500");
+        // 离焦后夹紧到 startMs + 100ms = 1100
+        await endInput.blur();
+        expect(await endInput.inputValue()).toBe("1100");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 保存手动字幕、已改字幕与字幕样式后同步回画布对应视频节点", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=subtitle-sync`);
+        const firstSub = page.locator('[data-timeline-clip-kind="subtitle"]').first();
+        await firstSub.waitFor();
+
+        // 1. 修改已有字幕文字
+        await firstSub.click();
+        const subTextArea = page.locator('textarea[placeholder*="字幕文字"]');
+        await subTextArea.fill("修改后的台词");
+
+        // 2. 在 0s 位置新增一条手动字幕并切为「电影黄字」样式
+        await page.locator("button[title='回到时间线起点']").click();
+        await page.getByRole("button", { name: "添加字幕", exact: true }).first().click();
+        await subTextArea.fill("新增手动字幕");
+        await page.getByRole("button", { name: "自动字幕" }).click();
+        await page.getByRole("radio", { name: /电影黄字/ }).click();
+
+        // 3. 保存并验证对应视频节点收到完整字幕条目与样式
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const receipt = await snapshot(page);
+        expect(receipt.savedSubtitles).toHaveLength(1);
+        expect(receipt.savedSubtitles[0].nodeId).toBe("sync-video-1");
+        expect(receipt.savedSubtitles[0].entries).toEqual([
+            { index: 1, startMs: 0, endMs: 3000, text: "新增手动字幕" },
+            { index: 2, startMs: 5000, endMs: 12000, text: "修改后的台词" },
+        ]);
+        expect(receipt.savedSubtitles[0].style).toMatchObject({ preset: "cinema-yellow" });
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 字幕时间未离焦时直接点击保存（模拟 WKWebView 不触发 blur）仍提交并持久化最新时间", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=subtitle-sync`);
+        const subClip = page.locator('[data-timeline-clip-kind="subtitle"]').first();
+        await subClip.waitFor();
+        await subClip.click();
+
+        const endInput = page.locator('input[aria-label="字幕终点"]');
+        await endInput.waitFor();
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await endInput.click();
+        await endInput.press(`${mod}+a`);
+        await endInput.type("14.25");
+        expect(await endInput.inputValue()).toBe("14.25");
+
+        // 模拟 macOS WKWebView：在保存按钮上拦截 pointerdown/mousedown 的默认焦点转移（使输入框不触发 blur），
+        // 仅依赖 capture-phase pointerdown 先于 click 提交时间草稿。
+        const saveBtn = page.getByRole("button", { name: /^保\s*存$/ });
+        await saveBtn.evaluate((el) => {
+            el.addEventListener("pointerdown", (event) => event.preventDefault());
+            el.addEventListener("mousedown", (event) => event.preventDefault());
+        });
+        await saveBtn.click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const receipt = await snapshot(page);
+        expect(receipt.savedSubtitles).toHaveLength(1);
+        expect(receipt.savedSubtitles[0].entries).toEqual([
+            { index: 1, startMs: 5000, endMs: 14250, text: "原有字幕台词" },
+        ]);
+        const savedSub = receipt.saved[0].clips.find((c: { kind: string }) => c.kind === "subtitle");
+        expect(savedSub).toMatchObject({ startMs: 5000, durationMs: 9250 });
         expect(errors).toEqual([]);
     } finally {
         await page.close();

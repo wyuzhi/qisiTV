@@ -3,12 +3,72 @@
 
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineProject } from "@/types/timeline";
+import { effectiveClipSpeed, requiredSourceDurationMs } from "./timeline-canonical-plan";
+import { MANUAL_SUBTITLE_NODE_ID } from "./timeline-ripple";
 import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_SUBTITLE_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, createDefaultTracks, getVisualTracks } from "./timeline-tracks";
-import { getTimelineVisualEndMs, resolveNodeTimelineClipTitle } from "./timeline-view";
+import { MIN_CLIP_DURATION_MS, getTimelineVisualEndMs, resolveNodeTimelineClipTitle } from "./timeline-view";
 
 function nodeDurationMs(node: CanvasNodeData, fallbackMs = 4_000): number {
     const durationMs = node.metadata?.durationMs;
     return durationMs && durationMs > 0 ? Math.round(durationMs) : fallbackMs;
+}
+
+function parseTimestampMs(raw?: string): number {
+    if (!raw) return 0;
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function overlapMs(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
+    return Math.min(aEnd, bEnd) - Math.max(aStart, bStart);
+}
+
+/**
+ * 将源素材局部字幕条目投影到时间线媒体片段范围：
+ * 按片段 sourceStartMs、durationMs 与倍速 speed 裁切并映射到时间线绝对坐标。
+ */
+export function projectSourceEntriesToTimelineClip(
+    entries: ReadonlyArray<SrtEntry>,
+    clip: TimelineClip,
+    subtitleTrackId: string,
+    idPrefix: string,
+): TimelineClip[] {
+    const speed = effectiveClipSpeed(clip.speed);
+    const srcStart = Math.max(0, clip.sourceStartMs || 0);
+    const clipDuration = Math.max(0, clip.durationMs);
+    const srcSpan = requiredSourceDurationMs(clipDuration, speed);
+    const srcEnd = srcStart + srcSpan;
+    const clipEndMs = clip.startMs + clipDuration;
+    const out: TimelineClip[] = [];
+
+    entries.forEach((entry, index) => {
+        const text = (entry.text || "").trim();
+        if (!text) return;
+        const clippedStart = Math.max(srcStart, entry.startMs);
+        const clippedEnd = Math.min(srcEnd, entry.endMs);
+        if (clippedEnd <= clippedStart) return;
+        const relStartMs = Math.round((clippedStart - srcStart) / speed);
+        const relEndMs = Math.round((clippedEnd - srcStart) / speed);
+        const timelineStartMs = Math.max(0, clip.startMs + relStartMs);
+        const timelineEndMs = Math.min(clipEndMs, clip.startMs + relEndMs);
+        const durationMs = timelineEndMs - timelineStartMs;
+        if (durationMs < MIN_CLIP_DURATION_MS) return;
+        out.push({
+            id: `${idPrefix}-${index}-${timelineStartMs}`,
+            kind: "subtitle",
+            nodeId: clip.nodeId,
+            trackId: subtitleTrackId,
+            startMs: timelineStartMs,
+            durationMs,
+            title: text.slice(0, 24),
+            sourceStartMs: clippedStart,
+            sourceDurationMs: Math.max(0, clippedEnd - clippedStart),
+            subtitleEntryIndex: entry.index ?? index,
+            text,
+        });
+    });
+
+    return out;
 }
 
 /**
@@ -25,7 +85,7 @@ export function buildTimelineFromNodes(nodes: CanvasNodeData[]): TimelineProject
     let videoCursorMs = 0;
     for (const node of videoNodes) {
         const durationMs = nodeDurationMs(node);
-        clips.push({
+        const videoClip: TimelineClip = {
             id: `clip-${node.id}`,
             kind: "video",
             nodeId: node.id,
@@ -35,26 +95,11 @@ export function buildTimelineFromNodes(nodes: CanvasNodeData[]): TimelineProject
             title: resolveNodeTimelineClipTitle(node),
             sourceStartMs: 0,
             sourceDurationMs: durationMs,
-        });
+        };
+        clips.push(videoClip);
 
         const entries = node.metadata?.subtitleEntries || [];
-        for (const entry of entries) {
-            const startMs = videoCursorMs + Math.max(0, entry.startMs);
-            const endMs = videoCursorMs + Math.max(entry.startMs, Math.min(entry.endMs, durationMs));
-            clips.push({
-                id: `clip-${node.id}-sub-${entry.index}`,
-                kind: "subtitle",
-                nodeId: node.id,
-                trackId: DEFAULT_SUBTITLE_TRACK_ID,
-                startMs,
-                durationMs: Math.max(100, endMs - startMs),
-                title: entry.text || "字幕",
-                sourceStartMs: entry.startMs,
-                sourceDurationMs: Math.max(0, entry.endMs - entry.startMs),
-                subtitleEntryIndex: entry.index,
-                text: entry.text,
-            });
-        }
+        clips.push(...projectSourceEntriesToTimelineClip(entries, videoClip, DEFAULT_SUBTITLE_TRACK_ID, `clip-${node.id}-sub`));
         videoCursorMs += durationMs;
     }
 
@@ -109,40 +154,20 @@ export function appendNodeClipToTimeline(
         .filter((clip) => clip.trackId === track.id)
         .reduce((max, clip) => Math.max(max, clip.startMs + clip.durationMs), 0);
     const clipId = `clip-${node.id}`;
-    const nextClips: TimelineClip[] = [
-        ...timeline.clips,
-        {
-            id: clipId,
-            kind,
-            nodeId: node.id,
-            trackId: track.id,
-            startMs,
-            durationMs,
-            title: resolveNodeTimelineClipTitle(node),
-            ...(kind === "image" ? {} : { sourceStartMs: 0, sourceDurationMs: durationMs, volume: 1, fadeInMs: 0, fadeOutMs: 0 }),
-        },
-    ];
+    const mediaClip: TimelineClip = {
+        id: clipId,
+        kind,
+        nodeId: node.id,
+        trackId: track.id,
+        startMs,
+        durationMs,
+        title: resolveNodeTimelineClipTitle(node),
+        ...(kind === "image" ? {} : { sourceStartMs: 0, sourceDurationMs: durationMs, volume: 1, fadeInMs: 0, fadeOutMs: 0 }),
+    };
+    const nextClips: TimelineClip[] = [...timeline.clips, mediaClip];
     if (kind === "video") {
         const subtitleTrackId = timeline.tracks.find((item) => item.kind === "subtitle")?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
-        for (const entry of node.metadata?.subtitleEntries || []) {
-            const text = (entry.text || "").trim();
-            if (!text) continue;
-            const subStart = startMs + Math.max(0, entry.startMs);
-            const subEnd = startMs + Math.max(entry.startMs, Math.min(entry.endMs, durationMs));
-            nextClips.push({
-                id: `clip-${node.id}-sub-${entry.index}`,
-                kind: "subtitle",
-                nodeId: node.id,
-                trackId: subtitleTrackId,
-                startMs: subStart,
-                durationMs: Math.max(100, subEnd - subStart),
-                title: text,
-                sourceStartMs: entry.startMs,
-                sourceDurationMs: Math.max(0, entry.endMs - entry.startMs),
-                subtitleEntryIndex: entry.index,
-                text,
-            });
-        }
+        nextClips.push(...projectSourceEntriesToTimelineClip(node.metadata?.subtitleEntries || [], mediaClip, subtitleTrackId, `clip-${node.id}-sub`));
     }
     return {
         clipId,
@@ -155,37 +180,75 @@ export function appendNodeClipToTimeline(
     };
 }
 
+function projectEntriesForVideoClips(
+    videoClips: ReadonlyArray<TimelineClip>,
+    nodeId: string,
+    entries: ReadonlyArray<SrtEntry>,
+    subtitleTrackId: string,
+): TimelineClip[] {
+    if (!entries.length) return [];
+    const ordered = videoClips.slice().sort((a, b) => a.startMs - b.startMs);
+    if (!ordered.length) {
+        const out: TimelineClip[] = [];
+        entries.forEach((entry, index) => {
+            const text = (entry.text || "").trim();
+            if (!text) return;
+            const startMs = Math.max(0, Math.round(entry.startMs));
+            const endMs = Math.max(startMs + MIN_CLIP_DURATION_MS, Math.round(entry.endMs));
+            out.push({
+                id: `clip-${nodeId}-sub-${index}-${startMs}`,
+                kind: "subtitle",
+                nodeId,
+                trackId: subtitleTrackId,
+                startMs,
+                durationMs: endMs - startMs,
+                title: text.slice(0, 24),
+                sourceStartMs: startMs,
+                sourceDurationMs: endMs - startMs,
+                subtitleEntryIndex: entry.index ?? index,
+                text,
+            });
+        });
+        return out;
+    }
+    const projected: TimelineClip[] = [];
+    ordered.forEach((videoClip, clipIdx) => {
+        const prefix = ordered.length === 1 ? `clip-${nodeId}-sub` : `clip-${nodeId}-seg${clipIdx}-sub`;
+        projected.push(...projectSourceEntriesToTimelineClip(entries, videoClip, subtitleTrackId, prefix));
+    });
+    return projected;
+}
+
+function stripNodeSubtitleClips(
+    clips: ReadonlyArray<TimelineClip>,
+    nodeId: string,
+    videoClips: ReadonlyArray<TimelineClip>,
+): TimelineClip[] {
+    const otherVideoClips = clips.filter((clip) => clip.kind === "video" && clip.nodeId !== nodeId);
+    return clips.filter((clip) => {
+        if (clip.kind !== "subtitle") return true;
+        if (clip.nodeId === nodeId) return false;
+        if (clip.nodeId === MANUAL_SUBTITLE_NODE_ID && videoClips.length > 0) {
+            const subEnd = clip.startMs + clip.durationMs;
+            const overlapsTarget = videoClips.some((vc) => overlapMs(clip.startMs, subEnd, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS);
+            const overlapsOther = otherVideoClips.some((vc) => overlapMs(clip.startMs, subEnd, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS);
+            if (overlapsTarget && !overlapsOther) return false;
+        }
+        return true;
+    });
+}
+
 /**
- * 将节点字幕条目同步回项目时间线：按视频片段起点偏移重建该节点的字幕片段；
- * 条目为空数组时移除该节点全部字幕片段，保证字幕弹窗与时间线互通。
+ * 将节点字幕条目同步回项目时间线：按该节点全部视频片段的裁剪起点、倍速与位置重建字幕片段；
+ * 同时替换仅落在该节点画面上的旧手动字幕，避免外部编辑后新旧字幕叠层重复。
  */
 export function syncNodeSubtitlesToTimeline(timeline: TimelineProject, nodeId: string, entries: SrtEntry[]): TimelineProject {
     const subtitleTrackId = timeline.tracks.find((track) => track.kind === "subtitle")?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
-    const videoClip = timeline.clips.find((clip) => clip.nodeId === nodeId && clip.kind === "video");
+    const videoClips = timeline.clips.filter((clip) => clip.nodeId === nodeId && clip.kind === "video");
     const hasSubtitleClips = timeline.clips.some((clip) => clip.nodeId === nodeId && clip.kind === "subtitle");
-    if (!videoClip && !hasSubtitleClips) return timeline;
-    const baseMs = videoClip?.startMs ?? 0;
-    const sourceDurationMs = videoClip?.sourceDurationMs || videoClip?.durationMs || 0;
-    const clips = timeline.clips.filter((clip) => !(clip.nodeId === nodeId && clip.kind === "subtitle"));
-    for (const entry of entries) {
-        const text = (entry.text || "").trim();
-        if (!text) continue;
-        const startMs = baseMs + Math.max(0, entry.startMs);
-        const endMs = baseMs + Math.max(entry.startMs, Math.min(entry.endMs, sourceDurationMs || entry.endMs));
-        clips.push({
-            id: `clip-${nodeId}-sub-${entry.index}`,
-            kind: "subtitle",
-            nodeId,
-            trackId: subtitleTrackId,
-            startMs,
-            durationMs: Math.max(100, endMs - startMs),
-            title: text,
-            sourceStartMs: entry.startMs,
-            sourceDurationMs: Math.max(0, entry.endMs - entry.startMs),
-            subtitleEntryIndex: entry.index,
-            text,
-        });
-    }
+    if (!videoClips.length && !hasSubtitleClips) return timeline;
+    const clips = stripNodeSubtitleClips(timeline.clips, nodeId, videoClips);
+    clips.push(...projectEntriesForVideoClips(videoClips, nodeId, entries, subtitleTrackId));
     return {
         ...timeline,
         clips,
@@ -195,55 +258,232 @@ export function syncNodeSubtitlesToTimeline(timeline: TimelineProject, nodeId: s
 }
 
 /**
- * 打开时间线弹窗时的兜底同步：以时间线内已有视频片段为锚点，按节点
- * subtitleEntries 重建该节点的字幕片段（删除旧片段、补齐新增条目）。
- * 仅处理已入轨的节点，避免把未入轨节点的字幕凭空加进时间线。
+ * 打开时间线弹窗时的兜底同步：
+ * - 当节点字幕更新时间严格晚于时间线更新时间（如在独立字幕弹窗或外部工具中修改/清空），
+ *   移除该节点直属字幕与仅落在该节点画面上的旧手动字幕，按当前裁剪、倍速与分段坐标重建；
+ * - 当时间线尚未包含该节点（含手动/音频重叠）任何字幕而节点已有字幕时，导入节点字幕；
+ * - 当时间线本身已是最新保存（含手动字幕或时间线内精细编辑）时，原样保留，不覆写也不重复生成。
  */
 export function syncTimelineSubtitleClips(timeline: TimelineProject, nodes: CanvasNodeData[]): TimelineProject {
     const subtitleTrackId = timeline.tracks.find((track) => track.kind === "subtitle")?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
+    const timelineUpdatedMs = parseTimestampMs(timeline.updatedAt);
+    const videoClipsByNode = new Map<string, TimelineClip[]>();
+    for (const clip of timeline.clips) {
+        if (clip.kind !== "video" || !clip.nodeId) continue;
+        const list = videoClipsByNode.get(clip.nodeId) ?? [];
+        list.push(clip);
+        videoClipsByNode.set(clip.nodeId, list);
+    }
+
     let changed = false;
-    const clips = [...timeline.clips];
-    for (const videoClip of timeline.clips) {
-        if (videoClip.kind !== "video") continue;
-        const node = nodes.find((item) => item.id === videoClip.nodeId);
+    let clips = [...timeline.clips];
+    for (const [nodeId, videoClips] of videoClipsByNode) {
+        const node = nodes.find((item) => item.id === nodeId);
         if (!node) continue;
-        const stale = clips.filter((clip) => clip.kind === "subtitle" && clip.nodeId === videoClip.nodeId);
-        if (stale.length) {
-            for (const staleClip of stale) {
-                const index = clips.indexOf(staleClip);
-                if (index >= 0) clips.splice(index, 1);
+        const entries = node.metadata?.subtitleEntries || [];
+        const nodeUpdatedMs = parseTimestampMs(node.metadata?.subtitleUpdatedAt);
+        const nodeIsNewer = nodeUpdatedMs > 0 && nodeUpdatedMs > timelineUpdatedMs;
+        const hasDirectSubs = clips.some((clip) => clip.kind === "subtitle" && clip.nodeId === nodeId);
+        const hasCoveringSubs = hasDirectSubs || clips.some(
+            (clip) =>
+                clip.kind === "subtitle"
+                && Boolean(clip.text?.trim())
+                && videoClips.some((vc) => overlapMs(clip.startMs, clip.startMs + clip.durationMs, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS),
+        );
+
+        const shouldRebuild = nodeIsNewer || (entries.length > 0 && !hasCoveringSubs);
+        if (!shouldRebuild) continue;
+
+        if (nodeIsNewer) {
+            const stripped = stripNodeSubtitleClips(clips, nodeId, videoClips);
+            if (stripped.length !== clips.length) {
+                clips = stripped;
+                changed = true;
             }
+        } else if (hasDirectSubs) {
+            clips = clips.filter((clip) => !(clip.kind === "subtitle" && clip.nodeId === nodeId));
             changed = true;
         }
-        const entries = node.metadata?.subtitleEntries || [];
-        const baseMs = videoClip.startMs;
-        const sourceDurationMs = videoClip.sourceDurationMs || videoClip.durationMs || 0;
-        for (const entry of entries) {
-            const text = (entry.text || "").trim();
-            if (!text) continue;
-            const startMs = baseMs + Math.max(0, entry.startMs);
-            const endMs = baseMs + Math.max(entry.startMs, Math.min(entry.endMs, sourceDurationMs || entry.endMs));
-            clips.push({
-                id: `clip-${videoClip.nodeId}-sub-${entry.index}`,
-                kind: "subtitle",
-                nodeId: videoClip.nodeId,
-                trackId: subtitleTrackId,
-                startMs,
-                durationMs: Math.max(100, endMs - startMs),
-                title: text,
-                sourceStartMs: entry.startMs,
-                sourceDurationMs: Math.max(0, entry.endMs - entry.startMs),
-                subtitleEntryIndex: entry.index,
-                text,
-            });
-            changed = true;
+        if (entries.length > 0) {
+            const rebuilt = projectEntriesForVideoClips(videoClips, nodeId, entries, subtitleTrackId);
+            if (rebuilt.length > 0) {
+                clips.push(...rebuilt);
+                changed = true;
+            }
         }
     }
+
     if (!changed) return timeline;
     return {
         ...timeline,
         clips,
         durationMs: getTimelineVisualEndMs(clips),
-        updatedAt: new Date().toISOString(),
+        updatedAt: timeline.updatedAt || new Date().toISOString(),
     };
+}
+
+/**
+ * 将时间线字幕片段反向投影回画布视频节点的源素材坐标（支持裁剪 sourceStartMs、倍速 speed、
+ * 分段视频、手动字幕与重叠音轨字幕），确保在剪辑界面保存后画布节点字幕准确同步。
+ */
+export function extractNodeSubtitleEntriesFromTimeline(
+    timeline: TimelineProject,
+    nodeId: string,
+    nodes?: ReadonlyArray<CanvasNodeData>,
+): SrtEntry[] {
+    const videoClips = timeline.clips
+        .filter((clip) => clip.nodeId === nodeId && clip.kind === "video")
+        .sort((a, b) => a.startMs - b.startMs);
+    const videoNodeIds = new Set(
+        timeline.clips.filter((clip) => clip.kind === "video" && clip.nodeId).map((clip) => clip.nodeId),
+    );
+    const audioNodeIds = new Set(
+        (nodes || []).filter((item) => item.type === "audio").map((item) => item.id),
+    );
+    const directSubs = timeline.clips.filter(
+        (clip) => clip.kind === "subtitle" && clip.nodeId === nodeId && Boolean(clip.text?.trim()),
+    );
+    const extraSubs = videoClips.length > 0
+        ? timeline.clips.filter((clip) => {
+              if (clip.kind !== "subtitle" || !clip.text?.trim() || clip.nodeId === nodeId) return false;
+              const isManual = clip.nodeId === MANUAL_SUBTITLE_NODE_ID;
+              const isAudioDerived = !videoNodeIds.has(clip.nodeId) && (
+                  audioNodeIds.has(clip.nodeId)
+                  || timeline.clips.some((other) => other.kind === "audio" && other.nodeId === clip.nodeId)
+              );
+              if (!isManual && !isAudioDerived) return false;
+              const subEnd = clip.startMs + clip.durationMs;
+              const overlapsVideo = videoClips.some((vc) => overlapMs(clip.startMs, subEnd, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS);
+              if (!overlapsVideo) return false;
+              // 若同一时间段已有该视频节点的直属字幕，仅保留手动字幕或无重叠的音轨字幕。
+              if (!isManual && directSubs.some((direct) => overlapMs(clip.startMs, subEnd, direct.startMs, direct.startMs + direct.durationMs) >= MIN_CLIP_DURATION_MS)) {
+                  return false;
+              }
+              return true;
+          })
+        : [];
+
+    const rawEntries: Array<{ startMs: number; endMs: number; text: string }> = [];
+    const mapSubtitle = (clip: TimelineClip, isDirect: boolean) => {
+        const text = (clip.text || "").trim();
+        if (!text) return;
+        const subStart = clip.startMs;
+        const subEnd = clip.startMs + Math.max(MIN_CLIP_DURATION_MS, clip.durationMs);
+        if (!videoClips.length) {
+            rawEntries.push({
+                startMs: Math.max(0, Math.round(subStart)),
+                endMs: Math.max(Math.round(subStart) + MIN_CLIP_DURATION_MS, Math.round(subEnd)),
+                text,
+            });
+            return;
+        }
+        const overlapping = videoClips.filter((vc) => overlapMs(subStart, subEnd, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS);
+        const targets = overlapping.length
+            ? overlapping
+            : isDirect
+                ? [videoClips.reduce((best, candidate) => {
+                      const bestDist = Math.abs(best.startMs - subStart);
+                      const candDist = Math.abs(candidate.startMs - subStart);
+                      return candDist < bestDist ? candidate : best;
+                  }, videoClips[0])]
+                : [];
+        for (const vc of targets) {
+            const ovStart = overlapping.length > 1 || !isDirect ? Math.max(subStart, vc.startMs) : subStart;
+            const ovEnd = overlapping.length > 1 || !isDirect ? Math.min(subEnd, vc.startMs + vc.durationMs) : subEnd;
+            if (ovEnd - ovStart < MIN_CLIP_DURATION_MS) continue;
+            const speed = effectiveClipSpeed(vc.speed);
+            const vcSrcStart = Math.max(0, vc.sourceStartMs || 0);
+            const startMs = Math.max(0, Math.round(vcSrcStart + (ovStart - vc.startMs) * speed));
+            const endMs = Math.max(startMs + MIN_CLIP_DURATION_MS, Math.round(vcSrcStart + (ovEnd - vc.startMs) * speed));
+            rawEntries.push({ startMs, endMs, text });
+        }
+    };
+
+    directSubs.forEach((clip) => mapSubtitle(clip, true));
+    extraSubs.forEach((clip) => mapSubtitle(clip, false));
+
+    const sorted = rawEntries.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+    const deduped: SrtEntry[] = [];
+    for (const entry of sorted) {
+        const prev = deduped[deduped.length - 1];
+        if (prev && prev.startMs === entry.startMs && prev.endMs === entry.endMs && prev.text === entry.text) {
+            continue;
+        }
+        deduped.push({ index: deduped.length + 1, ...entry });
+    }
+    return deduped;
+}
+
+/** 收集时间线保存时需要回写字幕/样式的画布视频节点 ID（包含手动字幕或重叠音轨字幕覆盖到的视频节点，不误清已从时间线移除的视频节点）。 */
+export function collectTimelineSubtitleSyncNodeIds(
+    nextTimeline: TimelineProject,
+    previousTimeline: TimelineProject | null | undefined,
+    nodes: ReadonlyArray<CanvasNodeData>,
+): string[] {
+    const nodeById = new Map(nodes.map((item) => [item.id, item]));
+    const ids = new Set<string>();
+    const addIfRealNode = (id?: string) => {
+        if (id && id !== MANUAL_SUBTITLE_NODE_ID && nodeById.has(id)) ids.add(id);
+    };
+
+    const nextVideoClips = nextTimeline.clips.filter((clip) => clip.kind === "video");
+    const nextVideoNodeIds = new Set(nextVideoClips.map((clip) => clip.nodeId).filter(Boolean));
+    const prevVideoNodeIds = new Set(
+        (previousTimeline?.clips || []).filter((clip) => clip.kind === "video").map((clip) => clip.nodeId).filter(Boolean),
+    );
+
+    for (const clip of nextTimeline.clips) {
+        if (clip.kind === "subtitle") addIfRealNode(clip.nodeId);
+    }
+    for (const clip of previousTimeline?.clips || []) {
+        if (clip.kind !== "subtitle" || !clip.nodeId) continue;
+        // 仅当视频节点仍在当前时间线中（或原本就无视频片段）时，才在删除字幕后回写清空；
+        // 若整个视频片段被移出时间线，则保留画布原节点自己的字幕。
+        if (nextVideoNodeIds.has(clip.nodeId) || !prevVideoNodeIds.has(clip.nodeId)) {
+            addIfRealNode(clip.nodeId);
+        }
+    }
+    for (const node of nodes) {
+        if (nextVideoNodeIds.has(node.id) && (node.metadata?.subtitleEntries?.length ?? 0) > 0) {
+            ids.add(node.id);
+        }
+    }
+
+    // 任意手动字幕或非视频节点的字幕与当前时间线中某个画布视频片段重叠时，该视频节点也必须纳入回写集合。
+    const subtitleClips = [
+        ...(previousTimeline?.clips || []).filter((clip) => clip.kind === "subtitle"),
+        ...nextTimeline.clips.filter((clip) => clip.kind === "subtitle"),
+    ];
+    if (subtitleClips.length > 0 && nextVideoClips.length > 0) {
+        for (const vc of nextVideoClips) {
+            if (!nodeById.has(vc.nodeId)) continue;
+            if (subtitleClips.some((sub) => overlapMs(sub.startMs, sub.startMs + sub.durationMs, vc.startMs, vc.startMs + vc.durationMs) >= MIN_CLIP_DURATION_MS)) {
+                ids.add(vc.nodeId);
+            }
+        }
+    }
+
+    return Array.from(ids);
+}
+
+/** 判断时间线是否包含除字幕以外的画面/音频剪辑修改（裁剪、分段、变速、转场、音轨混音或多段拼接）。 */
+export function timelineHasNonSubtitleEdits(
+    timeline: TimelineProject,
+    nodes: ReadonlyArray<CanvasNodeData>,
+): boolean {
+    const mediaClips = timeline.clips.filter((clip) => clip.kind !== "subtitle");
+    if (!mediaClips.length) return false;
+    if (mediaClips.length > 1) return true;
+    const only = mediaClips[0];
+    if (only.kind !== "video") return true;
+    const sourceNode = nodes.find((item) => item.id === only.nodeId);
+    const fullDuration = sourceNode?.metadata?.durationMs || only.sourceDurationMs || only.durationMs;
+    if ((only.sourceStartMs || 0) > 50) return true;
+    if (Math.abs(only.durationMs - fullDuration) > 250) return true;
+    if (Math.abs(effectiveClipSpeed(only.speed) - 1) > 1e-4) return true;
+    if (only.transitionIn) return true;
+    if (typeof only.volume === "number" && Math.abs(only.volume - 1) > 1e-4) return true;
+    if ((only.fadeInMs || 0) > 0 || (only.fadeOutMs || 0) > 0) return true;
+    if (timeline.tracks.some((track) => track.id === only.trackId && (track.muted || track.visible === false))) return true;
+    return false;
 }

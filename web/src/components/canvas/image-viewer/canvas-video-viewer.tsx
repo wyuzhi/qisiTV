@@ -14,7 +14,9 @@ import { downloadOwnedOrBrowserMedia, isWailsNativeShell } from "@/services/desk
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
 import type { CanvasNodeData } from "@/types/canvas";
+import { createDefaultSubtitleStyle } from "@/types/timeline";
 
+import { CanvasSubtitleOverlay } from "../canvas-subtitle-overlay";
 import { CanvasMediaInfoSidebar, formatDateTimeExact } from "./canvas-media-info-sidebar";
 import { CanvasMediaViewer } from "./canvas-media-viewer";
 import {
@@ -41,6 +43,11 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
     const config = useEffectiveConfig();
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [metrics, setMetrics] = useState<{ nodeId: string; width: number; height: number; durationMs: number }>();
+    const [currentTimeMs, setCurrentTimeMs] = useState(0);
+
+    useEffect(() => {
+        setCurrentTimeMs(0);
+    }, [node.id]);
 
     const playableVideos = useMemo(
         () => (videos && videos.length > 0 ? collectPlayableCanvasVideoNodes(videos, node) : [node]),
@@ -86,6 +93,12 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
     }, [canNavigate, canPrev, canNext, goPrev, goNext]);
 
     const metadata = node.metadata;
+    const subtitleEntries = metadata?.subtitleEntries || [];
+    const subtitleStyle = metadata?.subtitleStyle || createDefaultSubtitleStyle();
+    const activeSubtitleEntry = subtitleEntries.find((entry) => currentTimeMs >= entry.startMs && currentTimeMs < entry.endMs);
+    const activeSubtitleHighlight = activeSubtitleEntry
+        ? (metadata?.subtitleHighlights || []).find((item) => item.entryIndex === activeSubtitleEntry.index)
+        : undefined;
     const content = metadata?.content || "";
     const fallback = metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(content) : content;
     const playback = useResourceVideoPlayback(metadata?.storageKey || "", fallback);
@@ -189,11 +202,15 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
                             <div className="media-viewer-video-frame" style={{ aspectRatio: ratio, width: `min(100cqw, ${ratio * 100}cqh)` }}>
                                 <VideoPlayer key={`${node.id}:${playback.url}`} src={playback.url} mimeType={playback.compatible ? "video/mp4" : metadata?.mimeType}
                                     title={title} className="absolute inset-0 size-full bg-black" hasAudio={metadata?.hasAudio} enableSpaceToggle
+                                    onTimeUpdate={(seconds) => setCurrentTimeMs(Math.max(0, Math.round(seconds * 1000)))}
                                     onVideoMetadata={({ videoWidth, videoHeight, duration }) => {
                                         setMetrics({ nodeId: node.id, width: videoWidth, height: videoHeight, durationMs: Number.isFinite(duration) ? duration * 1000 : 0 });
                                     }}
                                     onError={() => { if (!playback.requestCompatible()) playback.fail(); }}
                                 />
+                                {activeSubtitleEntry && activeSubtitleEntry.text.trim() ? (
+                                    <CanvasSubtitleOverlay text={activeSubtitleEntry.text} highlight={activeSubtitleHighlight} style={subtitleStyle} />
+                                ) : null}
                             </div>
                         </Suspense>
                     ) : loading}

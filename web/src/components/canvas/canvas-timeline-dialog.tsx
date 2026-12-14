@@ -7,7 +7,15 @@ import { ArrowLeft, Clapperboard } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { appendNodeClipToTimeline, buildTimelineFromNodes, isNodeInTimeline, syncTimelineSubtitleClips } from "@/lib/timeline/timeline-build";
+import {
+    appendNodeClipToTimeline,
+    buildTimelineFromNodes,
+    collectTimelineSubtitleSyncNodeIds,
+    extractNodeSubtitleEntriesFromTimeline,
+    isNodeInTimeline,
+    syncTimelineSubtitleClips,
+    timelineHasNonSubtitleEdits,
+} from "@/lib/timeline/timeline-build";
 import { clampClipTransitionIn, effectiveClipSpeed, findAdjacentVisualNeighbors } from "@/lib/timeline/timeline-canonical-plan";
 import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
 import {
@@ -62,7 +70,7 @@ type CanvasTimelineDialogProps = {
     onClose: () => void;
     onOpenSubtitleDialog?: (nodeId: string) => void;
     onSave: (timeline: TimelineProject) => void | Promise<void>;
-    onSaveSubtitles: (nodeId: string, entries: SrtEntry[]) => void;
+    onSaveSubtitles: (nodeId: string, entries: SrtEntry[], subtitleStyle?: TimelineSubtitleOutputStyle, updatedAt?: string) => void;
     onOpenAssetLibrary?: () => void;
     onOpenProjectAssets?: () => void;
     onUploadLocalFiles: (files: File[]) => Promise<TimelineDirectMedia[]>;
@@ -159,6 +167,7 @@ export function CanvasTimelineDialog({
     const [rippleEnabled, setRippleEnabled] = useState(true);
     const [previewPlaying, setPreviewPlaying] = useState(false);
     const authoredSubtitleNodeIdsRef = useRef<Set<string>>(new Set());
+    const subtitleStyleEditedRef = useRef(false);
     const selectedClipId = primaryClipId;
     const selectedClipIdSet = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
     const selectClips = useCallback((ids: string[], primary: string | null) => {
@@ -202,6 +211,7 @@ export function CanvasTimelineDialog({
         if (!open) {
             initializedRef.current = false;
             authoredSubtitleNodeIdsRef.current.clear();
+            subtitleStyleEditedRef.current = false;
             setDraftHydrated(false);
             setAutoFocusSubtitleClipId(null);
             dismissFeedback();
@@ -210,6 +220,7 @@ export function CanvasTimelineDialog({
         if (initializedRef.current) return;
         initializedRef.current = true;
         authoredSubtitleNodeIdsRef.current.clear();
+        subtitleStyleEditedRef.current = false;
         // When opening the timeline from a specific canvas node on a project with
         // no saved timeline yet, start clean and include only that node instead of
         // pulling every unrelated media/stem node from the canvas.
@@ -269,10 +280,16 @@ export function CanvasTimelineDialog({
 
     const updateClip = (clipId: string, patch: Partial<TimelineClip>, transient = false) => {
         const apply = transient ? replaceDraft : commitDraft;
-        apply((current) => ({
-            ...current,
-            clips: current.clips.map((clip) => (clip.id === clipId ? { ...clip, ...patch } : clip)),
-        }));
+        apply((current) => {
+            const target = current.clips.find((clip) => clip.id === clipId);
+            if (target?.kind === "subtitle" && target.nodeId) {
+                authoredSubtitleNodeIdsRef.current.add(target.nodeId);
+            }
+            return {
+                ...current,
+                clips: current.clips.map((clip) => (clip.id === clipId ? { ...clip, ...patch } : clip)),
+            };
+        });
     };
 
     const updateSelectedMediaNumbers = (patch: Partial<TimelineClip>) => {
@@ -334,6 +351,9 @@ export function CanvasTimelineDialog({
     };
 
     const updateOutputOptions = (nextOutput: TimelineProject["output"]) => {
+        if (JSON.stringify(nextOutput?.subtitleStyle ?? null) !== JSON.stringify(draft.output?.subtitleStyle ?? null)) {
+            subtitleStyleEditedRef.current = true;
+        }
         commitDraft((current) => ({
             ...current,
             output: nextOutput,
@@ -341,6 +361,7 @@ export function CanvasTimelineDialog({
     };
 
     const updateSubtitleStyle = useCallback((patch: Partial<TimelineSubtitleOutputStyle>) => {
+        subtitleStyleEditedRef.current = true;
         commitDraft((current) => ({
             ...current,
             output: {
@@ -372,9 +393,14 @@ export function CanvasTimelineDialog({
             return;
         }
         const targets = selectedClipIds.slice();
+        draft.clips.forEach((clip) => {
+            if (clip.kind === "subtitle" && clip.nodeId && targets.includes(clip.id)) {
+                authoredSubtitleNodeIdsRef.current.add(clip.nodeId);
+            }
+        });
         commitDraft((current) => deleteClipsFromProject(current, targets, { ripple: rippleEnabled }));
         selectClips([], null);
-    }, [commitDraft, message, rippleEnabled, selectClips, selectedClipIds]);
+    }, [commitDraft, draft.clips, message, rippleEnabled, selectClips, selectedClipIds]);
 
     const handleCloseGaps = useCallback(() => {
         const next = closeTrackGaps(draft);
@@ -652,45 +678,52 @@ export function CanvasTimelineDialog({
         onClose();
     };
 
-    const buildSubtitleEntriesForNode = (subNodeId: string, source: TimelineProject = draft): SrtEntry[] => {
-        const currentNode = nodes.find((item) => item.id === subNodeId);
-        const authoredInTimeline = authoredSubtitleNodeIdsRef.current.has(subNodeId);
-        if (!authoredInTimeline && (currentNode?.metadata?.subtitleEntries?.length ?? 0) === 0) return [];
-        const videoClip = source.clips.find((clip) => clip.nodeId === subNodeId && clip.kind === "video");
-        const baseMs = videoClip?.startMs ?? 0;
-        return source.clips
-            .filter((clip) => clip.nodeId === subNodeId && clip.kind === "subtitle" && Boolean(clip.text))
-            .sort((a, b) => a.startMs - b.startMs)
-            .map((clip, index) => ({
-                index: index + 1,
-                startMs: Math.max(0, Math.round(clip.startMs - baseMs)),
-                endMs: Math.max(0, Math.round(clip.startMs + clip.durationMs - baseMs)),
-                text: (clip.text || "").trim(),
-            }));
-    };
-
     const handleSave = async () => {
         if (saving || isExportBusy()) return;
+        const baseTimelineUpdatedMs = Date.parse(timeline?.updatedAt || "") || 0;
         const clearedSubtitleNodeIds = new Set(
             nodes
-                .filter((item) => !authoredSubtitleNodeIdsRef.current.has(item.id) && (item.metadata?.subtitleEntries?.length ?? 0) === 0)
+                .filter((item) => {
+                    if (authoredSubtitleNodeIdsRef.current.has(item.id)) return false;
+                    if ((item.metadata?.subtitleEntries?.length ?? 0) > 0) return false;
+                    const nodeUpdatedMs = Date.parse(item.metadata?.subtitleUpdatedAt || "") || 0;
+                    return nodeUpdatedMs > 0 && nodeUpdatedMs > baseTimelineUpdatedMs;
+                })
                 .map((item) => item.id),
         );
-        const base = normalizeTimelineProject({ ...draft, updatedAt: new Date().toISOString() });
-        const reconciledClips = clearedSubtitleNodeIds.size ? base.clips.filter((clip) => !(clip.kind === "subtitle" && clearedSubtitleNodeIds.has(clip.nodeId))) : base.clips;
-        const normalized = normalizeTimelineProject({ ...base, clips: reconciledClips });
+        const savedAt = new Date().toISOString();
+        const base = normalizeTimelineProject({ ...draft, updatedAt: savedAt });
+        const reconciledClips = clearedSubtitleNodeIds.size
+            ? base.clips.filter((clip) => !(clip.kind === "subtitle" && clearedSubtitleNodeIds.has(clip.nodeId)))
+            : base.clips;
+        const normalized = normalizeTimelineProject({ ...base, clips: reconciledClips, updatedAt: savedAt });
         setSaving(true);
         const error = await runTimelineDialogSaveAttempt(async () => {
             await onSave(normalized);
-            const previousSubtitleNodeIds = new Set((timeline?.clips || []).filter((clip) => clip.kind === "subtitle").map((clip) => clip.nodeId));
-            const nextSubtitleNodeIds = new Set(normalized.clips.filter((clip) => clip.kind === "subtitle").map((clip) => clip.nodeId));
-            const nodeSubtitleNodeIds = new Set(nodes.filter((item) => (item.metadata?.subtitleEntries?.length ?? 0) > 0).map((item) => item.id));
-            const subtitleNodeIds = new Set([...previousSubtitleNodeIds, ...nextSubtitleNodeIds, ...nodeSubtitleNodeIds]);
+            const subtitleNodeIds = collectTimelineSubtitleSyncNodeIds(normalized, timeline, nodes);
+            const timelineSubtitleStyle = normalized.output?.subtitleStyle;
             subtitleNodeIds.forEach((subNodeId) => {
-                if (subNodeId === MANUAL_SUBTITLE_NODE_ID || !nodes.some((item) => item.id === subNodeId)) return;
-                onSaveSubtitles(subNodeId, buildSubtitleEntriesForNode(subNodeId, normalized));
+                const targetNode = nodes.find((item) => item.id === subNodeId);
+                const shouldSyncStyle = Boolean(
+                    timelineSubtitleStyle && (subtitleStyleEditedRef.current || !targetNode?.metadata?.subtitleStyle),
+                );
+                onSaveSubtitles(
+                    subNodeId,
+                    extractNodeSubtitleEntriesFromTimeline(normalized, subNodeId, nodes),
+                    shouldSyncStyle ? timelineSubtitleStyle : undefined,
+                    savedAt,
+                );
             });
-            message.success("时间线已保存");
+            const hasMediaEdits = timelineHasNonSubtitleEdits(normalized, nodes);
+            if (hasMediaEdits && subtitleNodeIds.length > 0) {
+                message.success("时间线已保存，字幕已同步到画布视频节点（画面剪辑请点「生成新片段」输出到画布）");
+            } else if (hasMediaEdits) {
+                message.success("时间线已保存（原画布素材保持不变，需输出剪辑后视频请点「生成新片段」）");
+            } else if (subtitleNodeIds.length > 0) {
+                message.success("时间线已保存，字幕已同步到画布视频节点");
+            } else {
+                message.success("时间线已保存");
+            }
         }, onClose);
         if (error) message.error(error instanceof Error ? error.message : "时间线保存失败，请重试");
         setSaving(false);

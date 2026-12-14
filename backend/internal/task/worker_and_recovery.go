@@ -486,6 +486,7 @@ func ProcessTimelineTranscription(
 				return FailTimelineTask(repo, logInfo, task, "转写失败", err.Error())
 			}
 			executor.Client = client
+			executor.Client.WordTimestamps = true
 		} else {
 			if beef == nil {
 				return FailTimelineTask(repo, logInfo, task, "转写失败", "请先连接 BeefTV")
@@ -500,6 +501,7 @@ func ProcessTimelineTranscription(
 			}
 			executor.Client.HTTP = outbound.OutboundHTTPClient(20 * time.Minute)
 			executor.Client.Model, executor.Client.APIKey = modelID, cred.APIKey
+			executor.Client.WordTimestamps = true
 		}
 	}
 	result, err := executor.Run(ctx, input.ResourceID, input.Language, func(stage string, percent int) error {
