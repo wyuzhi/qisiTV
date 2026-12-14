@@ -1,6 +1,6 @@
 import { Dropdown, Tooltip, type MenuProps } from "antd";
 import { Blocks, BookOpen, Ellipsis, GitBranch, History, SquarePen, Trash2, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import type { AssistantSessionSummary } from "@/services/api/agent-assistant";
@@ -10,6 +10,7 @@ type Props = {
     canvasId: string;
     canvasTitle: string;
     pageHeaderActions?: ReactNode;
+    onRenameProject?: (title: string) => Promise<void>;
     sessions: readonly AssistantSessionSummary[];
     sessionId: string | null;
     sessionsDisabled: boolean;
@@ -27,6 +28,7 @@ export function CanvasAssistantHeader({
     canvasId,
     canvasTitle,
     pageHeaderActions,
+    onRenameProject,
     sessions,
     sessionId,
     sessionsDisabled,
@@ -120,11 +122,13 @@ export function CanvasAssistantHeader({
     return (
         <header className="canvas-assistant-header">
             <div className="canvas-assistant-heading">
-                <h2>{canvasId ? canvasTitle : "qisiTV Agent"}</h2>
+                {canvasId && onRenameProject ? (
+                    <AssistantProjectTitle key={canvasId} title={canvasTitle} onRename={onRenameProject} />
+                ) : <h2>{canvasId ? canvasTitle : "qisiTV Agent"}</h2>}
                 {pageHeaderActions}
             </div>
-            <div className="canvas-assistant-header-group">
-                {canvasId ? (
+            {canvasId ? (
+                <div className="canvas-assistant-header-group">
                     <Tooltip title="项目创作设定集（角色、画风与禁忌，助手与外部工具共用）">
                         <button
                             type="button"
@@ -132,39 +136,106 @@ export function CanvasAssistantHeader({
                             aria-label="创作设定集"
                             onClick={onOpenBible}
                         >
-                            <BookOpen size={13.5} aria-hidden="true" />
+                            <BookOpen aria-hidden="true" />
                             <span className="canvas-assistant-header-pill-label">设定集</span>
                         </button>
                     </Tooltip>
-                ) : null}
-            </div>
-            {canvasId ? (
-                <>
-                    <span className="canvas-assistant-header-divider" aria-hidden="true" />
-                    <div className="canvas-assistant-header-group">
-                        <Dropdown
-                            disabled={sessionsDisabled}
-                            open={sessionsMenuOpen && !sessionsDisabled}
-                            onOpenChange={(next) => onSessionsMenuOpenChange(next && !sessionsDisabled)}
-                            trigger={["click"]}
-                            placement="bottomRight"
-                            menu={{ items: sessionItems, selectedKeys: sessionId ? [sessionId] : [] }}
-                        >
-                            <Tooltip title={sessionsMenuOpen && !sessionsDisabled ? "" : "历史对话"}>
-                                <button
-                                    type="button"
-                                    className="canvas-assistant-icon-btn"
-                                    aria-label="历史对话"
-                                    data-active={sessionsMenuOpen && !sessionsDisabled ? "true" : undefined}
-                                    disabled={sessionsDisabled}
-                                >
-                                    <History size={15} aria-hidden="true" />
-                                </button>
-                            </Tooltip>
-                        </Dropdown>
-                    </div>
-                </>
+                    <Dropdown
+                        disabled={sessionsDisabled}
+                        open={sessionsMenuOpen && !sessionsDisabled}
+                        onOpenChange={(next) => onSessionsMenuOpenChange(next && !sessionsDisabled)}
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        menu={{ items: sessionItems, selectedKeys: sessionId ? [sessionId] : [] }}
+                    >
+                        <Tooltip title={sessionsMenuOpen && !sessionsDisabled ? "" : "历史对话"}>
+                            <button
+                                type="button"
+                                className="canvas-assistant-icon-btn"
+                                aria-label="历史对话"
+                                data-active={sessionsMenuOpen && !sessionsDisabled ? "true" : undefined}
+                                disabled={sessionsDisabled}
+                            >
+                                    <History aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                    </Dropdown>
+                </div>
             ) : null}
         </header>
+    );
+}
+
+function AssistantProjectTitle({ title, onRename }: { title: string; onRename: (title: string) => Promise<void> }) {
+    const [draft, setDraft] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
+    const editingRef = useRef(false);
+    const restoreFocusRef = useRef(false);
+    const buttonRef = useRef<HTMLButtonElement>(null);
+
+    useLayoutEffect(() => {
+        if (draft !== null || !restoreFocusRef.current) return;
+        restoreFocusRef.current = false;
+        buttonRef.current?.focus({ preventScroll: true });
+    }, [draft]);
+
+    const start = () => {
+        if (saving) return;
+        editingRef.current = true;
+        setDraft(title);
+    };
+
+    const finish = (save: boolean, restoreFocus = false) => {
+        if (!editingRef.current) return;
+        editingRef.current = false;
+        restoreFocusRef.current = restoreFocus;
+        const nextTitle = draft?.trim();
+        setDraft(null);
+        if (!save || !nextTitle || nextTitle === title) return;
+        setSaving(true);
+        void onRename(nextTitle).finally(() => setSaving(false));
+    };
+
+    return (
+        <h2 className="canvas-assistant-project-title" data-editing={draft !== null || undefined}>
+            {draft !== null ? (
+                <input
+                    className="canvas-assistant-project-title-input"
+                    type="text"
+                    aria-label="重命名项目"
+                    value={draft}
+                    autoFocus
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setDraft(event.currentTarget.value)}
+                    onBlur={() => finish(true)}
+                    onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key !== "Enter" && event.key !== "Escape") return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        finish(event.key === "Enter", true);
+                    }}
+                />
+            ) : (
+                <button
+                    ref={buttonRef}
+                    type="button"
+                    className="canvas-assistant-project-title-button"
+                    title={title}
+                    aria-description="双击或按 Enter 重命名项目"
+                    aria-keyshortcuts="F2"
+                    aria-disabled={saving || undefined}
+                    onDoubleClick={start}
+                    onClick={(event) => { if (event.detail === 0) start(); }}
+                    onKeyDown={(event) => {
+                        if (event.key !== "F2") return;
+                        event.preventDefault();
+                        start();
+                    }}
+                >
+                    {title}
+                </button>
+            )}
+        </h2>
     );
 }

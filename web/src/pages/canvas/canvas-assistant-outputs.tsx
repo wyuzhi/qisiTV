@@ -1,11 +1,14 @@
 import { Button } from "antd";
-import { Download, Eye, EyeOff, FileText } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Download, Eye, EyeOff, FileText, Play } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
-import { getResourceBlob, resourceStorageKey } from "@/services/api/resources";
+import { getResourceBlob, getResourceVideoPoster, resourceStorageKey } from "@/services/api/resources";
 import { downloadOwnedOrBrowserMedia, isWailsNativeShell } from "@/services/desktop-media-save";
 import type { AssistantTurnOutput } from "@/services/api/agent-assistant";
+import { CanvasAssistantTurnMenu, type AssistantTurnMenuItems } from "./canvas-assistant-turn-menu";
+import { useNearViewport } from "@/components/canvas/use-near-viewport";
+import { canUseSameOriginResourceAsset, resourcePosterAssetUrl } from "@/services/media-asset-url";
 
 const Player = lazy(() => import("@/components/video-player").then(module => ({ default: module.VideoPlayer })));
 
@@ -35,13 +38,11 @@ function isPreviewableDeliverable(fileName: string, mimeType?: string): boolean 
     return TEXT_PREVIEW_EXT_RE.test(fileName);
 }
 
-export function CanvasAssistantOutputs({ outputs }: { outputs: AssistantTurnOutput[] }) {
-    const videos = outputs.filter((output): output is Extract<AssistantTurnOutput, {kind:"video"}> => output.kind === "video");
-    const projects = outputs.filter((output): output is Extract<AssistantTurnOutput, {kind:"project"}> => output.kind === "project");
+export function CanvasAssistantFileOutputs({ outputs, includeProjects = true }: { outputs: AssistantTurnOutput[]; includeProjects?: boolean }) {
+    const projects = includeProjects ? outputs.filter(output => output.kind === "project") : [];
     const files = outputs.filter((output): output is Extract<AssistantTurnOutput, {kind:"file"}> => output.kind === "file");
     return (
         <>
-            <CanvasAssistantVideoOutputs outputs={videos} />
             {projects.map(output => <AssistantProjectDownload key={output.resourceId} output={output} />)}
             {files.map(output => (
                 <AssistantFileDeliverableCard
@@ -157,26 +158,51 @@ export function AssistantFileDeliverableCard({
     );
 }
 
-function AssistantProjectDownload({output}: {output: Extract<AssistantTurnOutput,{kind:"project"}>}) {
-    const [feedback,setFeedback] = useState("");
-    const [loading,setLoading] = useState(false);
-    async function download() {
-        let url = "";
-        setLoading(true);setFeedback("");
-        try {
-            if (!isWailsNativeShell()) {
-                const blob = await getResourceBlob(resourceStorageKey(output.resourceId));
-                if (!blob) throw Error("missing project"); url=URL.createObjectURL(blob);
-            }
-            const result = await downloadOwnedOrBrowserMedia({fileName:output.fileName,resourceId:output.resourceId,browserUrl:url || undefined});
-            if(result === "saved")setFeedback("工程已保存，可在 qisiTV 导入后继续编辑");
-        } catch { setFeedback("工程下载未完成，请重试"); }
-        finally { setLoading(false);if(url)setTimeout(()=>URL.revokeObjectURL(url),1000); }
-    }
-    return <div className="canvas-assistant-card"><strong>可编辑工程</strong><span>{output.fileName}</span><div className="canvas-assistant-card-actions"><Button size="small" loading={loading} onClick={()=>void download()}>下载工程</Button></div>{feedback?<span role="status">{feedback}</span>:null}</div>;
+export async function downloadAssistantProject(output: Extract<AssistantTurnOutput, { kind: "project" }>) {
+    return downloadOwnedOrBrowserMedia({ fileName: output.fileName, resourceId: output.resourceId, showProgress: true });
 }
 
-function CanvasAssistantVideoOutputs({ outputs }: { outputs: Extract<AssistantTurnOutput,{kind:"video"}>[] }) {
+function AssistantProjectDownload({ output }: { output: Extract<AssistantTurnOutput, { kind: "project" }> }) {
+    const [feedback, setFeedback] = useState("");
+    const [loading, setLoading] = useState(false);
+
+    async function download() {
+        setLoading(true);
+        setFeedback("");
+        try {
+            const result = await downloadAssistantProject(output);
+            if (result === "saved") setFeedback("工程已保存，可在 qisiTV 导入后继续编辑");
+            if (result === "download-started") setFeedback("工程下载已开始，请在浏览器下载列表中查看");
+        } catch {
+            setFeedback("工程下载未完成，请重试");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    return <div>
+        <div className="canvas-assistant-project-output">
+            <span>{output.fileName}</span>
+            <Button type="text" size="small" icon={<Download size={14} />} loading={loading} onClick={() => void download()}>下载工程</Button>
+        </div>
+        {feedback ? <span role="status">{feedback}</span> : null}
+    </div>;
+}
+
+export function CanvasAssistantVideoOutputs({ outputs, items = [], menuTriggerRef }: {
+    outputs: AssistantTurnOutput[];
+    items?: AssistantTurnMenuItems;
+    menuTriggerRef?: Ref<HTMLButtonElement>;
+}) {
+    const videos = outputs.filter(output => output.kind === "video");
+    return videos.length ? <AssistantVideoResults outputs={videos} items={items} menuTriggerRef={menuTriggerRef} /> : null;
+}
+
+function AssistantVideoResults({ outputs, items, menuTriggerRef }: {
+    outputs: Extract<AssistantTurnOutput, { kind: "video" }>[];
+    items: AssistantTurnMenuItems;
+    menuTriggerRef?: Ref<HTMLButtonElement>;
+}) {
     const signature = JSON.stringify(outputs.map(output => [output.taskId, output.kind, output.sourceRevision]));
     const identity = signature;
     const currentIdentity = useRef(identity);
@@ -187,6 +213,7 @@ function CanvasAssistantVideoOutputs({ outputs }: { outputs: Extract<AssistantTu
     const ownedURLs = useRef(new Set<string>());
     const requestSerial = useRef(0);
     const [retry, setRetry] = useState(0);
+    const [expandedVersions, setExpandedVersions] = useState(false);
     useEffect(() => {
         let cancelled = false;
         const controller = new AbortController();
@@ -256,17 +283,100 @@ function CanvasAssistantVideoOutputs({ outputs }: { outputs: Extract<AssistantTu
             if (url) { const savedURL = url; setTimeout(() => { URL.revokeObjectURL(savedURL); ownedURLs.current.delete(savedURL); }, 1000); }
         }
     }
-    return <div className="canvas-assistant-outputs" aria-label="成片结果">{outputs.map((output, index) => {
-        const task = tasks[output.taskId], ready = Boolean(assistantOutputResource(task));
-        const title = `成片${index + 1}`;
-        const unread = records.identity === identity && records.unread.includes(output.taskId);
-        const status = unread ? "暂时无法读取状态" : ready ? "已就绪" : !task ? "正在读取状态" : task.status === "failed" || task.status === "cancelled" ? "合成未完成" : task.status === "succeeded" ? "成片暂不可用" : task.status === "queued" || task.status === "running" ? "正在合成" : "暂时无法确认状态";
-        return <div key={output.taskId} className="canvas-assistant-card">
-            <strong>{title}</strong><span role="status">{status}</span>
-            {ready && output.taskId !== last?.taskId ? <span className="canvas-assistant-meta">{lastReady ? "之前的版本" : previousNotice}</span> : null}
-            {ready ? <div className="canvas-assistant-card-actions"><Button size="small" loading={playingTaskId === output.taskId && videoPlayback.loading} onClick={() => play(output.taskId)}>播放成片</Button><Button size="small" autoInsertSpace={false} onClick={() => void download(output.taskId, title)}>下载</Button></div> : null}
-            {unread ? <Button size="small" onClick={() => setRetry(value => value + 1)}>重读状态</Button> : null}
-            {playingTaskId === output.taskId && videoPlayback.error ? <span role="status">暂时无法播放，请重新读取成片。</span> : playingTaskId === output.taskId && videoPlayback.url ? <Suspense fallback={<span>正在读取播放器…</span>}><Player key={videoPlayback.url} src={videoPlayback.url} title={title} mimeType="video/mp4" autoPlay compactControls className="w-full" onError={() => { if (!videoPlayback.requestCompatible()) videoPlayback.fail(); }} /></Suspense> : null}
-        </div>;
-    })}{feedback?.identity === identity ? <span role="status">{feedback.text}</span> : null}</div>;
+    const entries = outputs.map((output, index) => ({
+        output,
+        title: `成片${index + 1}`,
+        resourceId: assistantOutputResource(tasks[output.taskId]),
+    }));
+    const ready = entries.filter(entry => entry.resourceId);
+    const primary = ready.at(-1);
+    const earlier = ready.slice(0, -1);
+    const visibleFilms = expandedVersions ? ready : ready.filter(entry => entry === primary || entry.output.taskId === playingTaskId);
+    const menuItems: AssistantTurnMenuItems = earlier.length ? [...items, {
+        key: "versions",
+        label: expandedVersions ? "收起其他版本" : `查看其他版本（${earlier.length}）`,
+        onClick: () => {
+            if (expandedVersions && playingTaskId !== primary?.output.taskId) setActivePlay(null);
+            setExpandedVersions(!expandedVersions);
+        },
+    }] : items;
+    const lastStatus = lastUnread ? "暂时无法读取合成状态" : !lastTask ? "正在读取合成状态"
+        : lastTask.status === "failed" || lastTask.status === "cancelled" ? "合成未完成"
+        : lastTask.status === "succeeded" ? "成片暂不可用"
+        : lastTask.status === "queued" || lastTask.status === "running" ? "正在合成" : "暂时无法确认合成状态";
+
+    return <section className="canvas-assistant-outputs" aria-label="成片结果">
+        {feedback?.identity === identity ? <span role="status">{feedback.text}</span> : null}
+        {last && !lastReady ? <div className="canvas-assistant-film-heading">
+            <span className="canvas-assistant-meta" role="status">{lastStatus}</span>
+            <div className="canvas-assistant-film-actions">
+                {lastUnread ? <Button size="small" onClick={() => setRetry(value => value + 1)}>重读状态</Button> : null}
+                {!primary ? <CanvasAssistantTurnMenu items={menuItems} triggerRef={menuTriggerRef} /> : null}
+            </div>
+        </div> : null}
+        {visibleFilms.map(({ output, title, resourceId }) => resourceId ? <div key={output.taskId} className="canvas-assistant-film">
+            <div className="canvas-assistant-film-heading">
+                <strong>{output.taskId === last?.taskId ? "最终成片" : title}</strong>
+                <div className="canvas-assistant-film-actions">
+                    <Button type="text" size="small" icon={<Download size={14} />} autoInsertSpace={false} onClick={() => void download(output.taskId, title)}>下载</Button>
+                    {output.taskId === primary?.output.taskId ? <CanvasAssistantTurnMenu items={menuItems} triggerRef={menuTriggerRef} /> : null}
+                </div>
+            </div>
+            <span className="sr-only" role="status">已就绪</span>
+            {output.taskId !== last?.taskId ? <span className="canvas-assistant-meta">{lastReady ? "之前的版本" : previousNotice}</span> : null}
+            <AssistantFilmPreview
+                key={resourceId}
+                resourceId={resourceId}
+                title={title}
+                playback={playingTaskId === output.taskId ? videoPlayback : undefined}
+                onPlay={() => play(output.taskId)}
+            />
+        </div> : null)}
+    </section>;
+}
+
+function AssistantFilmPreview({ resourceId, title, playback, onPlay }: {
+    resourceId: string;
+    title: string;
+    playback?: ReturnType<typeof useResourceVideoPlayback>;
+    onPlay: () => void;
+}) {
+    const previewRef = useRef<HTMLDivElement>(null);
+    const nearViewport = useNearViewport(previewRef);
+    const url = playback?.error ? "" : playback?.url;
+    const cover = <button type="button" className="canvas-assistant-film-cover" aria-label="播放成片" aria-description={title}
+        disabled={playback?.loading} onClick={onPlay}>
+        {nearViewport ? <AssistantFilmPoster resourceId={resourceId} /> : null}
+        <span className="canvas-assistant-film-play" aria-hidden="true"><Play size={20} fill="currentColor" /></span>
+    </button>;
+    return <>
+        <div ref={previewRef} className="canvas-assistant-film-screen">
+            {url && playback ? <Suspense fallback={cover}>
+                <Player key={url} src={url} title={title} mimeType="video/mp4" autoPlay compactControls onError={() => { if (!playback.requestCompatible()) playback.fail(); }} />
+            </Suspense> : cover}
+        </div>
+        {playback?.error ? <span className="canvas-assistant-meta" role="status">暂时无法播放，点击画面重试。</span> : playback?.loading ? <span className="canvas-assistant-meta" role="status">正在读取成片…</span> : null}
+    </>;
+}
+
+function AssistantFilmPoster({ resourceId }: { resourceId: string }) {
+    const directUrl = canUseSameOriginResourceAsset() ? resourcePosterAssetUrl(resourceId) : "";
+    const [blobUrl, setBlobUrl] = useState("");
+    useEffect(() => {
+        if (directUrl) return;
+        const controller = new AbortController();
+        let ownedUrl = "";
+        void getResourceVideoPoster(resourceId, { signal: controller.signal }).then(blob => {
+            if (controller.signal.aborted || !blob?.type.startsWith("image/")) return;
+            ownedUrl = URL.createObjectURL(blob);
+            setBlobUrl(ownedUrl);
+        }).catch(() => undefined);
+        return () => {
+            controller.abort();
+            if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+        };
+    }, [directUrl, resourceId]);
+    const url = directUrl || blobUrl;
+    return url ? <img src={url} alt="" className="canvas-assistant-film-poster" decoding="async"
+        onError={event => { event.currentTarget.hidden = true; }} /> : null;
 }

@@ -286,7 +286,7 @@ func TestWorkspaceSettingsRoutesSSEAndAgentOperations(t *testing.T) {
 		Op:     "workspace.settings.update",
 		OpID:   "op-ext-rw-1",
 		Caller: extRW,
-		Params: json.RawMessage(`{"taskCompletionSound":true,"taskCompletionSoundPreset":"marimba","taskCompletionSoundVolume":65}`),
+		Params: json.RawMessage(`{"taskCompletionSound":true,"taskCompletionSoundPreset":"marimba","taskCompletionSoundVolume":65,"taskWorkerConcurrency":42}`),
 	}); err != nil {
 		t.Fatalf("read-write external caller workspace.settings.update err = %v", err)
 	}
@@ -294,10 +294,19 @@ func TestWorkspaceSettingsRoutesSSEAndAgentOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetWorkspaceSettings after external update err = %v", err)
 	}
-	if !afterExt.Preferences.TaskCompletionSound || afterExt.Preferences.TaskCompletionSoundPreset != "marimba" || afterExt.Preferences.TaskCompletionSoundVolume != 65 {
-		t.Fatalf("expected external update applied (sound=true, preset=marimba, volume=65), got %+v", afterExt.Preferences)
+	if !afterExt.Preferences.TaskCompletionSound || afterExt.Preferences.TaskCompletionSoundPreset != "marimba" || afterExt.Preferences.TaskCompletionSoundVolume != 65 || afterExt.Preferences.TaskWorkerConcurrency != 42 {
+		t.Fatalf("expected external update applied (sound=true, preset=marimba, volume=65, concurrency=42), got %+v", afterExt.Preferences)
 	}
-	// Invalid preset, out-of-range volume, and forbidden auto-download directory from external caller must still be rejected cleanly.
+	// Invalid preset, out-of-range volume/concurrency, and forbidden auto-download directory from external caller must still be rejected cleanly.
+	if _, err := reg.Execute(operations.Request{
+		UserID: owner.ID,
+		Op:     "workspace.settings.update",
+		OpID:   "op-ext-rw-bad-concurrency",
+		Caller: extRW,
+		Params: json.RawMessage(`{"taskWorkerConcurrency":101}`),
+	}); err == nil {
+		t.Fatal("expected out-of-range taskWorkerConcurrency to fail validation")
+	}
 	if _, err := reg.Execute(operations.Request{
 		UserID: owner.ID,
 		Op:     "workspace.settings.update",

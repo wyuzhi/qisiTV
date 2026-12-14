@@ -1,6 +1,6 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { http } from "@/services/api/request";
-import { setRuntimeProtocolDefinitions, type ModelProtocolDefinition, type ModelProtocolWorkflow, type ProtocolCapability, type ProtocolConsumedInputs } from "@/lib/model-protocols";
+import { mediaOperationsForCapability, setRuntimeProtocolDefinitions, type ModelProtocolDefinition, type ModelProtocolWorkflow, type ProtocolCapability, type ProtocolConsumedInputs } from "@/lib/model-protocols";
 
 type PluginProviderCatalogItem = {
     id: string;
@@ -10,6 +10,7 @@ type PluginProviderCatalogItem = {
     description?: string;
     categories: string[];
     scopes: string[];
+    operations?: string[];
     create?: string;
     poll?: string;
     contentType?: string;
@@ -114,6 +115,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem, capability: Proto
         enabled: item.enabled && !item.unavailableReason && !item.retired,
         baseUrl: item.baseUrl,
         authType: item.authType,
+        operations: mediaOperationsForCapability(item.operations, capability),
         workflows: item.workflows || [],
         consumedInputs: item.consumedInputs,
         module: item.module,

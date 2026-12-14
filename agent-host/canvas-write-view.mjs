@@ -304,6 +304,7 @@ export function canvasWriteView(data, operation, params = {}) {
       nodeId: item?.nodeId,
       draftConfigured: item?.draftConfigured ?? true,
       ...(item?.revision !== undefined ? { revision: item.revision } : {}),
+      ...(item?.recommendedSkillId ? { recommendedSkillId: item.recommendedSkillId } : {}),
     }));
     return {
       ...data,

@@ -20,10 +20,12 @@ import { isCanvasEditorPath, isSpatialWorkbenchPath, shouldHydrateCanvasLibraryO
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { useWorkspaceButtonFeedback } from "@/hooks/use-workspace-button-feedback";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import { syncDesktopWindowState } from "@/services/desktop-window";
 import { notifyExternalCanvasEvent } from "@/services/canvas-external-writes";
+import { hydrateCanvasLibraryFolders } from "@/lib/canvas/canvas-folder-storage";
 import { hydrateLocalCanvasProjectsFromBackend, openLocalCanvasProjectFromBackend, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import {
     getBuiltinPresetsVersion,
@@ -110,7 +112,8 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const activeCanvasIdForWindow = resolveActiveCanvasId(pathname, search);
     const activeCanvasTitle = useCanvasStore((state) => {
         if (!activeCanvasIdForWindow) return "";
-        return state.projects.find((project) => project.id === activeCanvasIdForWindow)?.title?.trim() || "";
+        const target = state.projects.find((project) => project.id === activeCanvasIdForWindow);
+        return resolveCanvasProjectDisplayTitle(target, state.projects, "");
     });
 
     const lastOwnedRouteRef = useRef<string>("/project");
@@ -201,11 +204,13 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
+        void hydrateCanvasLibraryFolders().catch(() => undefined);
         const refreshProjects = () => {
             // The mounted canvas owns its revision stream and refresh. Reading
             // every project here competes with the first drag after activation.
             if (!shouldHydrateCanvasLibraryOnResume(appPathname(), document.hidden)) return;
             void hydrateLocalCanvasProjectsFromBackend();
+            void hydrateCanvasLibraryFolders().catch(() => undefined);
         };
         return subscribeWorkspaceResume(refreshProjects);
     }, []);
@@ -214,7 +219,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         if (!isEmbeddedRuntime()) return;
         const onMessage = createEmbeddedWorkspaceSyncHandler({
             getPathname: () => appPathname(),
-            hydrateProjects: () => { void hydrateLocalCanvasProjectsFromBackend(); },
+            hydrateProjects: () => {
+                void hydrateLocalCanvasProjectsFromBackend();
+                void hydrateCanvasLibraryFolders().catch(() => undefined);
+            },
             syncExtensions: () => {
                 void syncPluginsFromBackend().catch(() => undefined);
                 void hydrateLocalModelConfig().catch(() => undefined);
@@ -222,7 +230,11 @@ export default function UserLayout({ children }: { children: ReactNode }) {
             openCanvas: async (canvasId) => { await openLocalCanvasProjectFromBackend(canvasId, { notifyRefresh: true }); },
             refreshCanvas: async (canvasId) => { await refreshLocalCanvasProjectIfChanged(canvasId); },
             markExternalChange: notifyExternalCanvasEvent,
-            findCanvasTitle: (canvasId) => useCanvasStore.getState().projects.find((project) => project.id === canvasId)?.title,
+            findCanvasTitle: (canvasId) => {
+                const projects = useCanvasStore.getState().projects;
+                const target = projects.find((project) => project.id === canvasId);
+                return target ? resolveCanvasProjectDisplayTitle(target, projects, "") || undefined : undefined;
+            },
             canNotify: (canvasId) => canvasNoticeGate.allow(canvasId),
             openCanvasInUi: (canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`),
             notifyCanvasChange: (notice) => {

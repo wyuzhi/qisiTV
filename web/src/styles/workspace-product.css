@@ -1,7 +1,7 @@
 /* Product workspace styles organized into 3 authored sections:
    01-product-components  -> shared cards, controls, filters & responsive breakpoints
    02-workspace-shell     -> desktop shell frame, sidebar rail & headers
-   03-changelog-and-surfaces -> changelog modal & surface overrides */
+   03-changelog-and-surfaces -> native window controls, changelog modal & surface overrides */
 @import "./workspace-product/01-product-components.css";
 @import "./workspace-product/02-workspace-shell.css";
 @import "./workspace-product/03-changelog-and-surfaces.css";

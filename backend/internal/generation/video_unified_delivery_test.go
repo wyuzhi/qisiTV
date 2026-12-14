@@ -125,7 +125,7 @@ func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 			})
 		}
 	}
-	if len(roster) != 24 {
+	if len(roster) != 25 {
 		t.Fatalf("shipped video roster changed: %d %v", len(roster), roster)
 	}
 	t.Logf("downloadRoster=%v; renewalParserRoster=openai-videos,google-gemini-veo,dashscope-wan-video,volcengine-ark-seedance", roster)

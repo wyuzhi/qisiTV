@@ -1,6 +1,4 @@
 import { create } from "zustand";
-
-import { canvasWorkspaceProjectId, type CanvasWorkspaceProjectRecord } from "@/lib/canvas/canvas-workspace-project";
 import {
     getTaskCompletionSoundEnabled,
     hasTaskCompletionSoundPlayed,
@@ -87,23 +85,6 @@ export function resolveActiveCanvasId(pathname: string, search: string): string 
         return new URLSearchParams(search).get("canvasId")?.trim() || "";
     }
     return "";
-}
-
-export function buildProjectMemberCanvasMap<T extends Pick<CanvasWorkspaceProjectRecord, "id" | "workspaceProjectId">>(
-    canvases: readonly T[],
-): Map<string, string[]> {
-    const map = new Map<string, string[]>();
-    for (const canvas of canvases) {
-        const rootId = canvasWorkspaceProjectId(canvas);
-        const list = map.get(rootId);
-        if (list) {
-            if (canvas.id === rootId) list.unshift(canvas.id);
-            else list.push(canvas.id);
-        } else {
-            map.set(rootId, [canvas.id]);
-        }
-    }
-    return map;
 }
 
 export function summarizeWorkspaceProjectActivity(options: {
@@ -199,28 +180,23 @@ export function summarizeWorkspaceProjectActivity(options: {
     };
 }
 
-export function countWorkspaceLiveProjects<T extends Pick<CanvasWorkspaceProjectRecord, "id" | "workspaceProjectId">>(options: {
-    canvases: readonly T[];
+export function countWorkspaceLiveProjects(options: {
     sessionsByCanvas: Record<string, AssistantActiveSessionSummary>;
     activeTasksByCanvas: Record<string, CanvasActiveTaskSummary>;
 }): number {
-    const { canvases, sessionsByCanvas, activeTasksByCanvas } = options;
-    const rootByCanvasId = new Map<string, string>();
-    for (const canvas of canvases) {
-        rootByCanvasId.set(canvas.id, canvasWorkspaceProjectId(canvas));
-    }
-    const liveRoots = new Set<string>();
+    const { sessionsByCanvas, activeTasksByCanvas } = options;
+    const liveIds = new Set<string>();
     for (const [cid, session] of Object.entries(sessionsByCanvas)) {
         if (session.busy || session.phase === "approval") {
-            liveRoots.add(rootByCanvasId.get(cid) ?? cid);
+            liveIds.add(cid);
         }
     }
     for (const [cid, tasks] of Object.entries(activeTasksByCanvas)) {
         if (tasks.totalCount > 0) {
-            liveRoots.add(rootByCanvasId.get(cid) ?? cid);
+            liveIds.add(cid);
         }
     }
-    return liveRoots.size;
+    return liveIds.size;
 }
 
 function buildSummarySignature(
@@ -228,6 +204,7 @@ function buildSummarySignature(
     activeTasksByCanvas: Record<string, CanvasActiveTaskSummary>,
     pendingApprovals: AssistantPendingApproval[],
     unreadCompletedIds: string[],
+    conversationCanvasIds: string[],
 ): string {
     const sessionPart = Object.keys(sessionsByCanvas)
         .sort()
@@ -247,7 +224,8 @@ function buildSummarySignature(
         .map((a) => `${a.proposalId}:${a.canvasId ?? ""}:${a.estimatedCny ?? 0}:${a.unquotedCount ?? 0}`)
         .join("|");
     const unreadPart = unreadCompletedIds.slice().sort().join(",");
-    return `${sessionPart}#${taskPart}#${approvalPart}#${unreadPart}`;
+    const convPart = conversationCanvasIds.slice().sort().join(",");
+    return `${sessionPart}#${taskPart}#${approvalPart}#${unreadPart}#${convPart}`;
 }
 
 export type ApprovalDecisionOutcome = {
@@ -267,6 +245,7 @@ type MultiProjectState = {
     activeTasksByCanvas: Record<string, CanvasActiveTaskSummary>;
     pendingApprovals: AssistantPendingApproval[];
     unreadCompletedIds: string[];
+    conversationCanvasIds: string[];
     decidingProposalIds: Record<string, boolean>;
     decidedProposals: Record<string, "approve" | "reject">;
     hostDegraded: boolean;
@@ -274,6 +253,7 @@ type MultiProjectState = {
     lastProjectsFingerprint: string;
     lastSignature: string;
     markCanvasVisited: (canvasId: string) => void;
+    markCanvasHasConversation: (canvasId: string) => void;
     refreshSummary: (options?: {
         activeCanvasId?: string;
         signal?: AbortSignal;
@@ -305,6 +285,7 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
     activeTasksByCanvas: {},
     pendingApprovals: [],
     unreadCompletedIds: [],
+    conversationCanvasIds: [],
     decidingProposalIds: {},
     decidedProposals: {},
     hostDegraded: false,
@@ -367,6 +348,27 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                     state.activeTasksByCanvas,
                     state.pendingApprovals,
                     nextUnread,
+                    state.conversationCanvasIds,
+                ),
+            };
+        });
+    },
+
+    markCanvasHasConversation: (canvasId) => {
+        const clean = canvasId.trim();
+        if (!clean) return;
+        set((state) => {
+            if (state.conversationCanvasIds.includes(clean)) return state;
+            latestRefreshSeq += 1;
+            const nextConversationCanvasIds = [...state.conversationCanvasIds, clean];
+            return {
+                conversationCanvasIds: nextConversationCanvasIds,
+                lastSignature: buildSummarySignature(
+                    state.sessionsByCanvas,
+                    state.activeTasksByCanvas,
+                    state.pendingApprovals,
+                    state.unreadCompletedIds,
+                    nextConversationCanvasIds,
                 ),
             };
         });
@@ -435,7 +437,16 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                 }
                 if (activeCanvas) unread.delete(activeCanvas);
                 const nextUnread = Array.from(unread);
-                const nextSignature = buildSummarySignature(nextByCanvas, nextTasksByCanvas, summary.pendingApprovals, nextUnread);
+                const nextConversationCanvasIds = Array.isArray(summary.conversationCanvasIds)
+                    ? Array.from(new Set(summary.conversationCanvasIds.map((id) => id.trim()).filter(Boolean)))
+                    : state.conversationCanvasIds;
+                const nextSignature = buildSummarySignature(
+                    nextByCanvas,
+                    nextTasksByCanvas,
+                    summary.pendingApprovals,
+                    nextUnread,
+                    nextConversationCanvasIds,
+                );
                 const nextDegraded = !hostReachable;
                 if (nextSignature === state.lastSignature && nextDegraded === state.hostDegraded) {
                     return state;
@@ -445,6 +456,7 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                     activeTasksByCanvas: nextTasksByCanvas,
                     pendingApprovals: summary.pendingApprovals,
                     unreadCompletedIds: nextUnread,
+                    conversationCanvasIds: nextConversationCanvasIds,
                     hostDegraded: nextDegraded,
                     lastSignature: nextSignature,
                 };
@@ -507,6 +519,7 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                         state.activeTasksByCanvas,
                         nextApprovals,
                         state.unreadCompletedIds,
+                        state.conversationCanvasIds,
                     ),
                 };
             });
@@ -600,6 +613,7 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                             state.activeTasksByCanvas,
                             nextApprovals,
                             state.unreadCompletedIds,
+                            state.conversationCanvasIds,
                         ),
                     };
                 });

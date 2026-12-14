@@ -15,14 +15,14 @@ import (
 
 func (r *Repository) Projects(userID string) ([]model.Project, error) {
 	var projects []model.Project
-	err := r.db.Where("user_id = ?", userID).Order("updated_at desc").Find(&projects).Error
+	err := r.reader().Where("user_id = ?", userID).Order("updated_at desc").Find(&projects).Error
 	return projects, err
 }
 
 func (r *Repository) ProjectsPage(userID string, page int, pageSize int) ([]model.Project, int64, error) {
 	var projects []model.Project
 	var total int64
-	query := r.db.Model(&model.Project{}).Where("user_id = ?", userID)
+	query := r.reader().Model(&model.Project{}).Where("user_id = ?", userID)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -34,7 +34,7 @@ func (r *Repository) ProjectsPage(userID string, page int, pageSize int) ([]mode
 
 func (r *Repository) ProjectForUser(userID string, id string) (*model.Project, error) {
 	var project model.Project
-	if err := r.db.First(&project, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := r.reader().First(&project, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &project, nil
@@ -46,7 +46,7 @@ func (r *Repository) CreateProject(project *model.Project) error {
 
 func (r *Repository) ProjectFolders(userID string) ([]model.ProjectFolder, error) {
 	var folders []model.ProjectFolder
-	err := r.db.Where("user_id = ?", userID).Order("created_at asc").Find(&folders).Error
+	err := r.reader().Where("user_id = ?", userID).Order("created_at asc").Find(&folders).Error
 	return folders, err
 }
 
@@ -56,7 +56,7 @@ func (r *Repository) CreateProjectFolder(folder *model.ProjectFolder) error {
 
 func (r *Repository) ProjectFolderForUser(userID, id string) (*model.ProjectFolder, error) {
 	var folder model.ProjectFolder
-	if err := r.db.First(&folder, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := r.reader().First(&folder, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &folder, nil

@@ -501,6 +501,41 @@ test("missing resource duration is recovered from a real twelve-second WAV for r
     await page.close();
 }, 15000);
 
+test("a running Agent can revoke its budget without unlocking execution settings", async () => {
+    running = false; cancelled = false; activeMandateRecord = null;
+    const page = await browser.newPage();
+    const execution = page.getByRole("button", { name: "执行模式", exact: true });
+    try {
+        await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+        await execution.click();
+        await page.getByRole("button", { name: /预算内自动执行/ }).click();
+        await page.getByRole("button", { name: "¥50", exact: true }).click();
+        await execution.getByText("自动 · 余 ¥50", { exact: true }).waitFor();
+        const mandateId = activeMandateRecord?.id;
+
+        running = true;
+        activePermissionMode = "full-access";
+        await page.reload();
+        const stop = page.getByRole("button", { name: "停止", exact: true });
+        await stop.waitFor();
+        await execution.click();
+        const revoke = page.getByRole("button", { name: "撤销预算包", exact: true });
+        await revoke.waitFor();
+        expect(await revoke.isEnabled()).toBe(true);
+        expect(await page.getByRole("button", { name: "¥50", exact: true }).isDisabled()).toBe(true);
+        expect(await page.getByRole("button", { name: "当前画布", exact: true }).isDisabled()).toBe(true);
+        await revoke.click();
+        await execution.getByText("生成前询问", { exact: true }).waitFor();
+        expect(mandateRequests.at(-1)).toMatchObject({ method: "REVOKE", path: `/api/assistant/mandates/${mandateId}/revoke` });
+        expect(await stop.isVisible()).toBe(true);
+    } finally {
+        running = false;
+        activePermissionMode = undefined;
+        activeMandateRecord = null;
+        await page.close();
+    }
+}, 12000);
+
 test("permission choices persist; trusted active mode locks the turn and supplements cannot elevate it", async () => {
     running = false; cancelled = false; activeMandateRecord = null;
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });

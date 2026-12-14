@@ -229,7 +229,6 @@
     height: 26px;
     border-radius: var(--r-sm);
     border: 1px solid var(--border);
-    background: var(--bg-secondary);
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
@@ -237,11 +236,17 @@
     overflow: hidden;
     color: var(--muted-foreground);
 }
+.canvas-outline-thumb:not(.media-alpha-checker) {
+    background: var(--bg-secondary);
+}
 .canvas-outline-thumb img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+.canvas-outline-thumb.is-contain img {
+    object-fit: contain;
 }
 .canvas-outline-row-copy {
     flex: 1;

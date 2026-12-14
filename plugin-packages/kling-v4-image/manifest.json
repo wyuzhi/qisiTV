@@ -1,0 +1,1221 @@
+{
+  "apiVersion": "qisitv.plugin/v3",
+  "id": "kling-v4-image",
+  "name": "Kling Image 4.0",
+  "version": "1.0.0",
+  "author": "BeefTV",
+  "description": "Kling Image 4.0 新版 API（Bearer API Key，支持 2K/4K/8K、多图与主体参考、连贯组图及长图生成）。",
+  "permissions": [
+    "generation.run",
+    "media.read"
+  ],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "kling-v4-image",
+        "label": "Kling Image 4.0",
+        "capabilities": [
+          "image"
+        ],
+        "scopes": [
+          "admin.system-channel",
+          "user.custom-channel",
+          "canvas",
+          "creation",
+          "agent"
+        ],
+        "baseUrl": "https://api-beijing.klingai.com",
+        "requiresPublicMediaUrls": false,
+        "mediaTransport": {
+          "image": "inline"
+        },
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "parameters": [
+          {
+            "name": "model",
+            "type": "string",
+            "required": true,
+            "mapping": "path",
+            "description": "模型标识（kling-image-4.0、kling-4.0 或 kling-long-image-4.0）。"
+          },
+          {
+            "name": "prompt",
+            "type": "string",
+            "required": true,
+            "mapping": "contents[0].text",
+            "description": "图片提示词。"
+          },
+          {
+            "name": "images",
+            "type": "media[]",
+            "required": false,
+            "mapping": "contents[refer_image/style_refer_image/subject_refer_image]",
+            "description": "参考图；标准图最多 10 张（含主体），长图 ecommerce 必填 1–3 张，webpage 可选 style_refer_image 与 subject_refer_image 各 1 张。"
+          },
+          {
+            "name": "imageCount",
+            "type": "integer",
+            "required": false,
+            "mapping": "settings.n",
+            "description": "标准单图模式输出数量（1–9）；长图固定输出 1 张。"
+          },
+          {
+            "name": "aspectRatio",
+            "type": "string",
+            "required": false,
+            "mapping": "settings.aspect_ratio",
+            "description": "画面比例（仅标准图），默认 auto。"
+          },
+          {
+            "name": "resolution",
+            "type": "string",
+            "required": false,
+            "mapping": "settings.resolution",
+            "description": "分辨率档位：标准图 2k/4k/8k（默认 2k）；长图 1k/2k（默认 1k）。"
+          },
+          {
+            "name": "watermark",
+            "type": "boolean",
+            "required": false,
+            "mapping": "options.watermark_info.enabled",
+            "description": "是否同时生成含水印版本。"
+          },
+          {
+            "name": "providerOptions",
+            "type": "object",
+            "required": false,
+            "mapping": "contents/settings/options/body",
+            "description": "支持 result_type、series_amount、elements（标准图）、skill/length（长图）、external_task_id、callback_url 与顶层浅合并 body。"
+          }
+        ],
+        "variables": [
+          {
+            "name": "modelId",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$last": {
+                    "$split": [
+                      {
+                        "$trim": {
+                          "$coalesce": [
+                            {
+                              "$ref": "request.model"
+                            },
+                            ""
+                          ]
+                        }
+                      },
+                      "/"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "isLongImage",
+            "value": {
+              "$eq": [
+                {
+                  "$ref": "vars.modelId"
+                },
+                "kling-long-image-4.0"
+              ]
+            }
+          },
+          {
+            "name": "resultType",
+            "value": {
+              "$coalesce": [
+                {
+                  "$lower": {
+                    "$trim": {
+                      "$coalesce": [
+                        {
+                          "$ref": "request.providerOptions.kling-v4-image.result_type"
+                        },
+                        ""
+                      ]
+                    }
+                  }
+                },
+                "single"
+              ]
+            }
+          },
+          {
+            "name": "elements",
+            "value": {
+              "$coalesce": [
+                {
+                  "$ref": "request.providerOptions.kling-v4-image.elements"
+                },
+                []
+              ]
+            }
+          },
+          {
+            "name": "skill",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.providerOptions.kling-v4-image.skill"
+                    },
+                    ""
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "length",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.providerOptions.kling-v4-image.length"
+                    },
+                    ""
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "styleReferImages",
+            "value": {
+              "$filter": {
+                "from": {
+                  "$sortByOrder": {
+                    "$coalesce": [
+                      {
+                        "$ref": "request.images"
+                      },
+                      []
+                    ]
+                  }
+                },
+                "as": "media",
+                "where": {
+                  "$eq": [
+                    {
+                      "$lower": {
+                        "$trim": {
+                          "$ref": "media.role"
+                        }
+                      }
+                    },
+                    "style_refer_image"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "subjectReferImages",
+            "value": {
+              "$filter": {
+                "from": {
+                  "$sortByOrder": {
+                    "$coalesce": [
+                      {
+                        "$ref": "request.images"
+                      },
+                      []
+                    ]
+                  }
+                },
+                "as": "media",
+                "where": {
+                  "$eq": [
+                    {
+                      "$lower": {
+                        "$trim": {
+                          "$ref": "media.role"
+                        }
+                      }
+                    },
+                    "subject_refer_image"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "referImages",
+            "value": {
+              "$filter": {
+                "from": {
+                  "$sortByOrder": {
+                    "$coalesce": [
+                      {
+                        "$ref": "request.images"
+                      },
+                      []
+                    ]
+                  }
+                },
+                "as": "media",
+                "where": {
+                  "$not": {
+                    "$in": [
+                      {
+                        "$lower": {
+                          "$trim": {
+                            "$ref": "media.role"
+                          }
+                        }
+                      },
+                      [
+                        "style_refer_image",
+                        "subject_refer_image"
+                      ]
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "reqResolution",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.resolution"
+                    },
+                    ""
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "reqQuality",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.quality"
+                    },
+                    ""
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "name": "resolution",
+            "value": {
+              "$if": {
+                "condition": {
+                  "$not": {
+                    "$in": [
+                      {
+                        "$ref": "vars.reqResolution"
+                      },
+                      [
+                        "",
+                        "auto",
+                        "any"
+                      ]
+                    ]
+                  }
+                },
+                "then": {
+                  "$ref": "vars.reqResolution"
+                },
+                "else": {
+                  "$if": {
+                    "condition": {
+                      "$not": {
+                        "$in": [
+                          {
+                            "$ref": "vars.reqQuality"
+                          },
+                          [
+                            "",
+                            "auto",
+                            "any"
+                          ]
+                        ]
+                      }
+                    },
+                    "then": {
+                      "$ref": "vars.reqQuality"
+                    },
+                    "else": {
+                      "$if": {
+                        "condition": {
+                          "$ref": "vars.isLongImage"
+                        },
+                        "then": "1k",
+                        "else": "2k"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "aspectRatio",
+            "value": {
+              "$lower": {
+                "$trim": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.aspectRatio"
+                    },
+                    ""
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "validations": [
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$ref": "vars.modelId"
+                },
+                [
+                  "kling-image-4.0",
+                  "kling-4.0",
+                  "kling-long-image-4.0"
+                ]
+              ]
+            },
+            "message": "Kling Image 4.0 插件仅支持 kling-image-4.0、kling-4.0 或 kling-long-image-4.0 模型"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$ref": "vars.isLongImage"
+                },
+                {
+                  "$lte": [
+                    {
+                      "$add": [
+                        {
+                          "$len": {
+                            "$coalesce": [
+                              {
+                                "$ref": "request.images"
+                              },
+                              []
+                            ]
+                          }
+                        },
+                        {
+                          "$len": {
+                            "$ref": "vars.elements"
+                          }
+                        }
+                      ]
+                    },
+                    10
+                  ]
+                }
+              ]
+            },
+            "message": "Kling Image 4.0 最多支持 10 张参考图与参考主体（合计）"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$ref": "vars.isLongImage"
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "vars.resultType"
+                    },
+                    [
+                      "single",
+                      "series"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "Kling Image 4.0 的 result_type 仅支持 single 或 series"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$ref": "vars.isLongImage"
+                },
+                {
+                  "$eq": [
+                    {
+                      "$ref": "vars.resultType"
+                    },
+                    "series"
+                  ]
+                },
+                {
+                  "$lte": [
+                    {
+                      "$coalesce": [
+                        {
+                          "$ref": "request.imageCount"
+                        },
+                        1
+                      ]
+                    },
+                    9
+                  ]
+                }
+              ]
+            },
+            "message": "Kling Image 4.0 单图模式每次最多生成 9 张"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$ref": "vars.isLongImage"
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "vars.resolution"
+                    },
+                    [
+                      "2k",
+                      "4k",
+                      "8k"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "Kling Image 4.0 分辨率仅支持 2k、4k 或 8k"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "vars.skill"
+                    },
+                    [
+                      "ecommerce",
+                      "webpage"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 长图生成须指定 skill 为 ecommerce 或 webpage"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "vars.elements"
+                      }
+                    },
+                    0
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 长图生成不支持主体库（elements）引用"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "vars.resolution"
+                    },
+                    [
+                      "1k",
+                      "2k"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 长图生成分辨率仅支持 1k 或 2k"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$lte": [
+                    {
+                      "$coalesce": [
+                        {
+                          "$ref": "request.imageCount"
+                        },
+                        1
+                      ]
+                    },
+                    1
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 长图生成每次固定输出 1 张完整长图"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$ne": [
+                    {
+                      "$ref": "vars.skill"
+                    },
+                    "ecommerce"
+                  ]
+                },
+                {
+                  "$and": [
+                    {
+                      "$in": [
+                        {
+                          "$ref": "vars.length"
+                        },
+                        [
+                          "",
+                          "short",
+                          "medium",
+                          "long"
+                        ]
+                      ]
+                    },
+                    {
+                      "$gte": [
+                        {
+                          "$len": {
+                            "$ref": "vars.referImages"
+                          }
+                        },
+                        1
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "vars.referImages"
+                          }
+                        },
+                        3
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$len": {
+                            "$ref": "vars.styleReferImages"
+                          }
+                        },
+                        0
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$len": {
+                            "$ref": "vars.subjectReferImages"
+                          }
+                        },
+                        0
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 电商详情页长图须传入 1–3 张商品参考图（不支持 style/subject_refer_image），length 仅支持 short/medium/long"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "vars.isLongImage"
+                  }
+                },
+                {
+                  "$ne": [
+                    {
+                      "$ref": "vars.skill"
+                    },
+                    "webpage"
+                  ]
+                },
+                {
+                  "$and": [
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "vars.length"
+                        },
+                        ""
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$len": {
+                            "$ref": "vars.referImages"
+                          }
+                        },
+                        0
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "vars.styleReferImages"
+                          }
+                        },
+                        1
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "vars.subjectReferImages"
+                          }
+                        },
+                        1
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "Kling 网页设计长图不支持 length 与普通 refer_image，仅支持 style_refer_image 与 subject_refer_image 各最多 1 张"
+          }
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/image-generation/kling-4.0",
+          "originPath": true,
+          "pathTemplate": {
+            "$if": {
+              "condition": {
+                "$ref": "vars.isLongImage"
+              },
+              "then": "/long-image-generation/kling-4.0",
+              "else": "/image-generation/kling-4.0"
+            }
+          },
+          "contentType": "application/json",
+          "body": {
+            "$merge": [
+              {
+                "$if": {
+                  "condition": {
+                    "$ref": "vars.isLongImage"
+                  },
+                  "then": {
+                    "contents": {
+                      "$concatArrays": [
+                        [
+                          {
+                            "type": "prompt",
+                            "text": {
+                              "$ref": "request.prompt"
+                            }
+                          }
+                        ],
+                        {
+                          "$map": {
+                            "from": {
+                              "$ref": "vars.referImages"
+                            },
+                            "as": "media",
+                            "in": {
+                              "type": "refer_image",
+                              "url": {
+                                "$ref": "media.value"
+                              },
+                              "id": {
+                                "$concat": [
+                                  "image_",
+                                  {
+                                    "$add": [
+                                      {
+                                        "$ref": "mediaIndex"
+                                      },
+                                      1
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "$map": {
+                            "from": {
+                              "$ref": "vars.styleReferImages"
+                            },
+                            "as": "media",
+                            "in": {
+                              "type": "style_refer_image",
+                              "url": {
+                                "$ref": "media.value"
+                              },
+                              "id": {
+                                "$concat": [
+                                  "style_",
+                                  {
+                                    "$add": [
+                                      {
+                                        "$ref": "mediaIndex"
+                                      },
+                                      1
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "$map": {
+                            "from": {
+                              "$ref": "vars.subjectReferImages"
+                            },
+                            "as": "media",
+                            "in": {
+                              "type": "subject_refer_image",
+                              "url": {
+                                "$ref": "media.value"
+                              },
+                              "id": {
+                                "$concat": [
+                                  "subject_",
+                                  {
+                                    "$add": [
+                                      {
+                                        "$ref": "mediaIndex"
+                                      },
+                                      1
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "settings": {
+                      "skill": {
+                        "$ref": "vars.skill"
+                      },
+                      "length": {
+                        "$omitEmpty": {
+                          "$if": {
+                            "condition": {
+                              "$eq": [
+                                {
+                                  "$ref": "vars.skill"
+                                },
+                                "ecommerce"
+                              ]
+                            },
+                            "then": {
+                              "$if": {
+                                "condition": {
+                                  "$ne": [
+                                    {
+                                      "$ref": "vars.length"
+                                    },
+                                    ""
+                                  ]
+                                },
+                                "then": {
+                                  "$ref": "vars.length"
+                                },
+                                "else": "medium"
+                              }
+                            },
+                            "else": null
+                          }
+                        }
+                      },
+                      "resolution": {
+                        "$ref": "vars.resolution"
+                      }
+                    },
+                    "options": {
+                      "callback_url": {
+                        "$omitEmpty": {
+                          "$ref": "request.providerOptions.kling-v4-image.callback_url"
+                        }
+                      },
+                      "external_task_id": {
+                        "$omitEmpty": {
+                          "$ref": "request.providerOptions.kling-v4-image.external_task_id"
+                        }
+                      },
+                      "watermark_info": {
+                        "enabled": {
+                          "$toBool": {
+                            "$ref": "request.watermark"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "contents": {
+                      "$concatArrays": [
+                        [
+                          {
+                            "type": "prompt",
+                            "text": {
+                              "$ref": "request.prompt"
+                            }
+                          }
+                        ],
+                        {
+                          "$map": {
+                            "from": {
+                              "$sortByOrder": {
+                                "$ref": "request.images"
+                              }
+                            },
+                            "as": "media",
+                            "in": {
+                              "type": "refer_image",
+                              "url": {
+                                "$ref": "media.value"
+                              },
+                              "id": {
+                                "$concat": [
+                                  "image_",
+                                  {
+                                    "$add": [
+                                      {
+                                        "$ref": "mediaIndex"
+                                      },
+                                      1
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "$map": {
+                            "from": {
+                              "$ref": "vars.elements"
+                            },
+                            "as": "elem",
+                            "in": {
+                              "type": "element",
+                              "element_id": {
+                                "$ref": "elem.element_id"
+                              },
+                              "id": {
+                                "$coalesce": [
+                                  {
+                                    "$ref": "elem.id"
+                                  },
+                                  {
+                                    "$concat": [
+                                      "element_",
+                                      {
+                                        "$add": [
+                                          {
+                                            "$ref": "elemIndex"
+                                          },
+                                          1
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "settings": {
+                      "result_type": {
+                        "$ref": "vars.resultType"
+                      },
+                      "n": {
+                        "$omitEmpty": {
+                          "$if": {
+                            "condition": {
+                              "$and": [
+                                {
+                                  "$ne": [
+                                    {
+                                      "$ref": "vars.resultType"
+                                    },
+                                    "series"
+                                  ]
+                                },
+                                {
+                                  "$gt": [
+                                    {
+                                      "$ref": "request.imageCount"
+                                    },
+                                    0
+                                  ]
+                                }
+                              ]
+                            },
+                            "then": {
+                              "$toInt": {
+                                "$ref": "request.imageCount"
+                              }
+                            },
+                            "else": null
+                          }
+                        }
+                      },
+                      "series_amount": {
+                        "$omitEmpty": {
+                          "$if": {
+                            "condition": {
+                              "$eq": [
+                                {
+                                  "$ref": "vars.resultType"
+                                },
+                                "series"
+                              ]
+                            },
+                            "then": {
+                              "$ref": "request.providerOptions.kling-v4-image.series_amount"
+                            },
+                            "else": null
+                          }
+                        }
+                      },
+                      "resolution": {
+                        "$ref": "vars.resolution"
+                      },
+                      "aspect_ratio": {
+                        "$if": {
+                          "condition": {
+                            "$in": [
+                              {
+                                "$ref": "vars.aspectRatio"
+                              },
+                              [
+                                "16:9",
+                                "9:16",
+                                "1:1",
+                                "4:3",
+                                "3:4",
+                                "3:2",
+                                "2:3",
+                                "21:9",
+                                "auto"
+                              ]
+                            ]
+                          },
+                          "then": {
+                            "$ref": "vars.aspectRatio"
+                          },
+                          "else": "auto"
+                        }
+                      }
+                    },
+                    "options": {
+                      "callback_url": {
+                        "$omitEmpty": {
+                          "$ref": "request.providerOptions.kling-v4-image.callback_url"
+                        }
+                      },
+                      "external_task_id": {
+                        "$omitEmpty": {
+                          "$ref": "request.providerOptions.kling-v4-image.external_task_id"
+                        }
+                      },
+                      "watermark_info": {
+                        "enabled": {
+                          "$toBool": {
+                            "$ref": "request.watermark"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.kling-v4-image.body"
+                  },
+                  {
+                    "$ref": "request.providerOptions.kling-v4-image.extra_body"
+                  },
+                  {}
+                ]
+              }
+            ]
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/tasks",
+          "originPath": true,
+          "query": {
+            "task_ids": {
+              "$ref": "taskId"
+            }
+          }
+        },
+        "response": {
+          "taskId": {
+            "$coalesce": [
+              {
+                "$ref": "response.data.id"
+              },
+              {
+                "$ref": "response.data.0.id"
+              },
+              {
+                "$ref": "taskId"
+              }
+            ]
+          },
+          "status": {
+            "$coalesce": [
+              {
+                "$ref": "response.data.0.status"
+              },
+              {
+                "$ref": "response.data.status"
+              },
+              "pending"
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              {
+                "$ref": "response.data.0.error.message"
+              },
+              {
+                "$ref": "response.data.0.message"
+              },
+              {
+                "$ref": "response.data.0.task_status_msg"
+              },
+              {
+                "$ref": "response.data.0.fail_reason"
+              },
+              {
+                "$ref": "response.error.message"
+              },
+              {
+                "$ref": "response.message"
+              }
+            ]
+          },
+          "images": {
+            "$filter": {
+              "from": {
+                "$coalesce": [
+                  {
+                    "$ref": "response.data.0.outputs"
+                  },
+                  []
+                ]
+              },
+              "as": "item",
+              "where": {
+                "$eq": [
+                  {
+                    "$ref": "item.type"
+                  },
+                  "image"
+                ]
+              }
+            }
+          },
+          "usage": {
+            "$coalesce": [
+              {
+                "$ref": "response.data.0.usage"
+              },
+              {
+                "$ref": "response.data.0.billing.0"
+              }
+            ]
+          },
+          "errorPaths": [
+            "code",
+            "error.code"
+          ],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  },
+  "documentation": "# Kling Image 4.0\n\n本插件由 BeefTV 提供，qisiTV 分支维护。该目录是 qisiTV 声明式协议插件源码，适配可灵 AI（Kling AI）新一代 Kling Image 4.0 图片与长图生成接口（Bearer API Key 鉴权、`POST /image-generation/kling-4.0`、`POST /long-image-generation/kling-4.0` 与 `GET /tasks?task_ids=...`）。\n\n支持文生图、多图参考与主体库引用（合计最多 10 项）、单图与连贯组图（2–10 张）、原生 2K / 4K / 8K 分辨率，以及 `kling-long-image-4.0` 电商详情页与网页设计长图生成（1K / 2K）。\n\n完整接口见 [docs/interface.md](docs/interface.md)。\n\n---\n\n# Kling Image 4.0 接口字段\n\n## 协议身份\n\n- 插件 ID：`kling-v4-image`。\n- Provider ID：`kling-v4-image`。\n- 能力：`image`。\n- 默认 Base URL：`https://api-beijing.klingai.com`。\n- 鉴权驱动：`bearer`（新版可灵开发者平台单 API Key）。\n- 创建：`kling-image-4.0` / `kling-4.0` 走 `POST /image-generation/kling-4.0`，`kling-long-image-4.0` 走 `POST /long-image-generation/kling-4.0`（根路径，无 `/v1` 前缀）。\n- 查询：`GET /tasks?task_ids={{taskId}}`。\n\n## 配置字段\n\n| 字段 | 类型 | 必填 | 含义 |\n| --- | --- | --- | --- |\n| `apiKey` | secret | 是 | Kling API Key (`api-key-kling-...`) |\n\n## 统一字段映射\n\n| 统一字段 | 类型 | 必填 | 上游映射 | 说明 |\n| --- | --- | --- | --- | --- |\n| `model` | string | 是 | URL path 路由 | `kling-image-4.0`、`kling-4.0` 或 `kling-long-image-4.0`（兼容带前缀写法）。 |\n| `prompt` | string | 是 | `contents[0].text` | 图片提示词，支持 `@image_1` / `@element_1` / `@style_1` / `@subject_1` 引用素材。 |\n| `images` | media[] | 否 | `contents` (`refer_image`/`style_refer_image`/`subject_refer_image`) | 标准图最多 10 张（与 `elements` 合计 ≤10）；长图 `ecommerce` 必填 1–3 张 `refer_image`，`webpage` 可选 ≤1 张 `style_refer_image` 与 ≤1 张 `subject_refer_image`。 |\n| `imageCount` | integer | 否 | `settings.n` | 标准单图模式输出张数（1–9）；长图固定输出 1 张。 |\n| `aspectRatio` | string | 否 | `settings.aspect_ratio` | 仅标准图生效：`16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `3:2` / `2:3` / `21:9` / `auto`。 |\n| `resolution` | string | 否 | `settings.resolution` | 标准图：`2k` / `4k` / `8k`（默认 `2k`）；长图：`1k` / `2k`（默认 `1k`）。 |\n| `watermark` | boolean | 否 | `options.watermark_info.enabled` | 是否同时生成含水印版本。 |\n| `providerOptions` | object | 否 | `contents` / `settings` / `options` / 顶层扩展 | 标准图支持 `result_type`（`single`/`series`）、`series_amount`（`2–10`/`auto`）、`elements`（`[{element_id, id}]`）；长图支持 `skill`（`ecommerce`/`webpage`）、`length`（`short`/`medium`/`long`，仅 `ecommerce`）；通用支持 `external_task_id`、`callback_url` 与顶层浅合并 `body`。 |\n\n## 响应与错误\n\n插件把上游 `data.id` / `data[0].status` / `data[0].outputs[type=image]` 与 `usage`/`billing` 映射为统一结果，优先读取任务级错误描述（`data[0].error.message` / `data[0].message` / `data[0].task_status_msg` / `data[0].fail_reason`）。临时图片 URL 标记为 ephemeral，由宿主立即下载持久化；HTTP 错误、非零业务 `code` 与 `error.code` 保持失败语义。\n\n## 兼容边界\n\n本插件使用 `qisitv.plugin/v3` 清单（含 `variables`），仅适配可灵新一代 Kling 4.0 Bearer API（`POST /image-generation/kling-4.0`、`POST /long-image-generation/kling-4.0` + `GET /tasks?task_ids=...`）；旧版 v1/v2 AK+SK JWT 接口请继续使用 `kling-image`。\n\n<!-- QISITV_PLUGIN_MANIFEST_START -->\n## Manifest 完整接口定义\n\n以下 JSON 与插件包内实际 `manifest.json` 逐字段一致，覆盖插件身份、权限、配置、鉴权、参数、校验、创建、Agent、查询、取消、结果下载、响应和 Agent 响应映射。`documentation` 字段的值就是当前完整文档；为避免文档在自身内部无限递归，JSON 中仅用等义占位文本表示正文。\n\n```json\n{\n  \"apiVersion\": \"qisitv.plugin/v3\",\n  \"id\": \"kling-v4-image\",\n  \"name\": \"Kling Image 4.0\",\n  \"version\": \"1.0.0\",\n  \"author\": \"BeefTV\",\n  \"description\": \"Kling Image 4.0 新版 API（Bearer API Key，支持 2K/4K/8K、多图与主体参考、连贯组图及长图生成）。\",\n  \"permissions\": [\n    \"generation.run\",\n    \"media.read\"\n  ],\n  \"configuration\": {\n    \"fields\": [\n      {\n        \"name\": \"apiKey\",\n        \"type\": \"secret\",\n        \"label\": \"API Key\",\n        \"required\": true\n      }\n    ]\n  },\n  \"contributes\": {\n    \"providers\": [\n      {\n        \"id\": \"kling-v4-image\",\n        \"label\": \"Kling Image 4.0\",\n        \"capabilities\": [\n          \"image\"\n        ],\n        \"scopes\": [\n          \"admin.system-channel\",\n          \"user.custom-channel\",\n          \"canvas\",\n          \"creation\",\n          \"agent\"\n        ],\n        \"baseUrl\": \"https://api-beijing.klingai.com\",\n        \"requiresPublicMediaUrls\": false,\n        \"mediaTransport\": {\n          \"image\": \"inline\"\n        },\n        \"auth\": {\n          \"type\": \"bearer\",\n          \"field\": \"apiKey\"\n        },\n        \"parameters\": [\n          {\n            \"name\": \"model\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"path\",\n            \"description\": \"模型标识（kling-image-4.0、kling-4.0 或 kling-long-image-4.0）。\"\n          },\n          {\n            \"name\": \"prompt\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"contents[0].text\",\n            \"description\": \"图片提示词。\"\n          },\n          {\n            \"name\": \"images\",\n            \"type\": \"media[]\",\n            \"required\": false,\n            \"mapping\": \"contents[refer_image/style_refer_image/subject_refer_image]\",\n            \"description\": \"参考图；标准图最多 10 张（含主体），长图 ecommerce 必填 1–3 张，webpage 可选 style_refer_image 与 subject_refer_image 各 1 张。\"\n          },\n          {\n            \"name\": \"imageCount\",\n            \"type\": \"integer\",\n            \"required\": false,\n            \"mapping\": \"settings.n\",\n            \"description\": \"标准单图模式输出数量（1–9）；长图固定输出 1 张。\"\n          },\n          {\n            \"name\": \"aspectRatio\",\n            \"type\": \"string\",\n            \"required\": false,\n            \"mapping\": \"settings.aspect_ratio\",\n            \"description\": \"画面比例（仅标准图），默认 auto。\"\n          },\n          {\n            \"name\": \"resolution\",\n            \"type\": \"string\",\n            \"required\": false,\n            \"mapping\": \"settings.resolution\",\n            \"description\": \"分辨率档位：标准图 2k/4k/8k（默认 2k）；长图 1k/2k（默认 1k）。\"\n          },\n          {\n            \"name\": \"watermark\",\n            \"type\": \"boolean\",\n            \"required\": false,\n            \"mapping\": \"options.watermark_info.enabled\",\n            \"description\": \"是否同时生成含水印版本。\"\n          },\n          {\n            \"name\": \"providerOptions\",\n            \"type\": \"object\",\n            \"required\": false,\n            \"mapping\": \"contents/settings/options/body\",\n            \"description\": \"支持 result_type、series_amount、elements（标准图）、skill/length（长图）、external_task_id、callback_url 与顶层浅合并 body。\"\n          }\n        ],\n        \"variables\": [\n          {\n            \"name\": \"modelId\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$last\": {\n                    \"$split\": [\n                      {\n                        \"$trim\": {\n                          \"$coalesce\": [\n                            {\n                              \"$ref\": \"request.model\"\n                            },\n                            \"\"\n                          ]\n                        }\n                      },\n                      \"/\"\n                    ]\n                  }\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"isLongImage\",\n            \"value\": {\n              \"$eq\": [\n                {\n                  \"$ref\": \"vars.modelId\"\n                },\n                \"kling-long-image-4.0\"\n              ]\n            }\n          },\n          {\n            \"name\": \"resultType\",\n            \"value\": {\n              \"$coalesce\": [\n                {\n                  \"$lower\": {\n                    \"$trim\": {\n                      \"$coalesce\": [\n                        {\n                          \"$ref\": \"request.providerOptions.kling-v4-image.result_type\"\n                        },\n                        \"\"\n                      ]\n                    }\n                  }\n                },\n                \"single\"\n              ]\n            }\n          },\n          {\n            \"name\": \"elements\",\n            \"value\": {\n              \"$coalesce\": [\n                {\n                  \"$ref\": \"request.providerOptions.kling-v4-image.elements\"\n                },\n                []\n              ]\n            }\n          },\n          {\n            \"name\": \"skill\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.providerOptions.kling-v4-image.skill\"\n                    },\n                    \"\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"length\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.providerOptions.kling-v4-image.length\"\n                    },\n                    \"\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"styleReferImages\",\n            \"value\": {\n              \"$filter\": {\n                \"from\": {\n                  \"$sortByOrder\": {\n                    \"$coalesce\": [\n                      {\n                        \"$ref\": \"request.images\"\n                      },\n                      []\n                    ]\n                  }\n                },\n                \"as\": \"media\",\n                \"where\": {\n                  \"$eq\": [\n                    {\n                      \"$lower\": {\n                        \"$trim\": {\n                          \"$ref\": \"media.role\"\n                        }\n                      }\n                    },\n                    \"style_refer_image\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"subjectReferImages\",\n            \"value\": {\n              \"$filter\": {\n                \"from\": {\n                  \"$sortByOrder\": {\n                    \"$coalesce\": [\n                      {\n                        \"$ref\": \"request.images\"\n                      },\n                      []\n                    ]\n                  }\n                },\n                \"as\": \"media\",\n                \"where\": {\n                  \"$eq\": [\n                    {\n                      \"$lower\": {\n                        \"$trim\": {\n                          \"$ref\": \"media.role\"\n                        }\n                      }\n                    },\n                    \"subject_refer_image\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"referImages\",\n            \"value\": {\n              \"$filter\": {\n                \"from\": {\n                  \"$sortByOrder\": {\n                    \"$coalesce\": [\n                      {\n                        \"$ref\": \"request.images\"\n                      },\n                      []\n                    ]\n                  }\n                },\n                \"as\": \"media\",\n                \"where\": {\n                  \"$not\": {\n                    \"$in\": [\n                      {\n                        \"$lower\": {\n                          \"$trim\": {\n                            \"$ref\": \"media.role\"\n                          }\n                        }\n                      },\n                      [\n                        \"style_refer_image\",\n                        \"subject_refer_image\"\n                      ]\n                    ]\n                  }\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"reqResolution\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.resolution\"\n                    },\n                    \"\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"reqQuality\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.quality\"\n                    },\n                    \"\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"resolution\",\n            \"value\": {\n              \"$if\": {\n                \"condition\": {\n                  \"$not\": {\n                    \"$in\": [\n                      {\n                        \"$ref\": \"vars.reqResolution\"\n                      },\n                      [\n                        \"\",\n                        \"auto\",\n                        \"any\"\n                      ]\n                    ]\n                  }\n                },\n                \"then\": {\n                  \"$ref\": \"vars.reqResolution\"\n                },\n                \"else\": {\n                  \"$if\": {\n                    \"condition\": {\n                      \"$not\": {\n                        \"$in\": [\n                          {\n                            \"$ref\": \"vars.reqQuality\"\n                          },\n                          [\n                            \"\",\n                            \"auto\",\n                            \"any\"\n                          ]\n                        ]\n                      }\n                    },\n                    \"then\": {\n                      \"$ref\": \"vars.reqQuality\"\n                    },\n                    \"else\": {\n                      \"$if\": {\n                        \"condition\": {\n                          \"$ref\": \"vars.isLongImage\"\n                        },\n                        \"then\": \"1k\",\n                        \"else\": \"2k\"\n                      }\n                    }\n                  }\n                }\n              }\n            }\n          },\n          {\n            \"name\": \"aspectRatio\",\n            \"value\": {\n              \"$lower\": {\n                \"$trim\": {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.aspectRatio\"\n                    },\n                    \"\"\n                  ]\n                }\n              }\n            }\n          }\n        ],\n        \"validations\": [\n          {\n            \"assert\": {\n              \"$in\": [\n                {\n                  \"$ref\": \"vars.modelId\"\n                },\n                [\n                  \"kling-image-4.0\",\n                  \"kling-4.0\",\n                  \"kling-long-image-4.0\"\n                ]\n              ]\n            },\n            \"message\": \"Kling Image 4.0 插件仅支持 kling-image-4.0、kling-4.0 或 kling-long-image-4.0 模型\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$ref\": \"vars.isLongImage\"\n                },\n                {\n                  \"$lte\": [\n                    {\n                      \"$add\": [\n                        {\n                          \"$len\": {\n                            \"$coalesce\": [\n                              {\n                                \"$ref\": \"request.images\"\n                              },\n                              []\n                            ]\n                          }\n                        },\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.elements\"\n                          }\n                        }\n                      ]\n                    },\n                    10\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling Image 4.0 最多支持 10 张参考图与参考主体（合计）\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$ref\": \"vars.isLongImage\"\n                },\n                {\n                  \"$in\": [\n                    {\n                      \"$ref\": \"vars.resultType\"\n                    },\n                    [\n                      \"single\",\n                      \"series\"\n                    ]\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling Image 4.0 的 result_type 仅支持 single 或 series\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$ref\": \"vars.isLongImage\"\n                },\n                {\n                  \"$eq\": [\n                    {\n                      \"$ref\": \"vars.resultType\"\n                    },\n                    \"series\"\n                  ]\n                },\n                {\n                  \"$lte\": [\n                    {\n                      \"$coalesce\": [\n                        {\n                          \"$ref\": \"request.imageCount\"\n                        },\n                        1\n                      ]\n                    },\n                    9\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling Image 4.0 单图模式每次最多生成 9 张\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$ref\": \"vars.isLongImage\"\n                },\n                {\n                  \"$in\": [\n                    {\n                      \"$ref\": \"vars.resolution\"\n                    },\n                    [\n                      \"2k\",\n                      \"4k\",\n                      \"8k\"\n                    ]\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling Image 4.0 分辨率仅支持 2k、4k 或 8k\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$in\": [\n                    {\n                      \"$ref\": \"vars.skill\"\n                    },\n                    [\n                      \"ecommerce\",\n                      \"webpage\"\n                    ]\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 长图生成须指定 skill 为 ecommerce 或 webpage\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$eq\": [\n                    {\n                      \"$len\": {\n                        \"$ref\": \"vars.elements\"\n                      }\n                    },\n                    0\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 长图生成不支持主体库（elements）引用\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$in\": [\n                    {\n                      \"$ref\": \"vars.resolution\"\n                    },\n                    [\n                      \"1k\",\n                      \"2k\"\n                    ]\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 长图生成分辨率仅支持 1k 或 2k\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$lte\": [\n                    {\n                      \"$coalesce\": [\n                        {\n                          \"$ref\": \"request.imageCount\"\n                        },\n                        1\n                      ]\n                    },\n                    1\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 长图生成每次固定输出 1 张完整长图\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$ne\": [\n                    {\n                      \"$ref\": \"vars.skill\"\n                    },\n                    \"ecommerce\"\n                  ]\n                },\n                {\n                  \"$and\": [\n                    {\n                      \"$in\": [\n                        {\n                          \"$ref\": \"vars.length\"\n                        },\n                        [\n                          \"\",\n                          \"short\",\n                          \"medium\",\n                          \"long\"\n                        ]\n                      ]\n                    },\n                    {\n                      \"$gte\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.referImages\"\n                          }\n                        },\n                        1\n                      ]\n                    },\n                    {\n                      \"$lte\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.referImages\"\n                          }\n                        },\n                        3\n                      ]\n                    },\n                    {\n                      \"$eq\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.styleReferImages\"\n                          }\n                        },\n                        0\n                      ]\n                    },\n                    {\n                      \"$eq\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.subjectReferImages\"\n                          }\n                        },\n                        0\n                      ]\n                    }\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 电商详情页长图须传入 1–3 张商品参考图（不支持 style/subject_refer_image），length 仅支持 short/medium/long\"\n          },\n          {\n            \"assert\": {\n              \"$or\": [\n                {\n                  \"$not\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  }\n                },\n                {\n                  \"$ne\": [\n                    {\n                      \"$ref\": \"vars.skill\"\n                    },\n                    \"webpage\"\n                  ]\n                },\n                {\n                  \"$and\": [\n                    {\n                      \"$eq\": [\n                        {\n                          \"$ref\": \"vars.length\"\n                        },\n                        \"\"\n                      ]\n                    },\n                    {\n                      \"$eq\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.referImages\"\n                          }\n                        },\n                        0\n                      ]\n                    },\n                    {\n                      \"$lte\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.styleReferImages\"\n                          }\n                        },\n                        1\n                      ]\n                    },\n                    {\n                      \"$lte\": [\n                        {\n                          \"$len\": {\n                            \"$ref\": \"vars.subjectReferImages\"\n                          }\n                        },\n                        1\n                      ]\n                    }\n                  ]\n                }\n              ]\n            },\n            \"message\": \"Kling 网页设计长图不支持 length 与普通 refer_image，仅支持 style_refer_image 与 subject_refer_image 各最多 1 张\"\n          }\n        ],\n        \"create\": {\n          \"method\": \"POST\",\n          \"path\": \"/image-generation/kling-4.0\",\n          \"originPath\": true,\n          \"pathTemplate\": {\n            \"$if\": {\n              \"condition\": {\n                \"$ref\": \"vars.isLongImage\"\n              },\n              \"then\": \"/long-image-generation/kling-4.0\",\n              \"else\": \"/image-generation/kling-4.0\"\n            }\n          },\n          \"contentType\": \"application/json\",\n          \"body\": {\n            \"$merge\": [\n              {\n                \"$if\": {\n                  \"condition\": {\n                    \"$ref\": \"vars.isLongImage\"\n                  },\n                  \"then\": {\n                    \"contents\": {\n                      \"$concatArrays\": [\n                        [\n                          {\n                            \"type\": \"prompt\",\n                            \"text\": {\n                              \"$ref\": \"request.prompt\"\n                            }\n                          }\n                        ],\n                        {\n                          \"$map\": {\n                            \"from\": {\n                              \"$ref\": \"vars.referImages\"\n                            },\n                            \"as\": \"media\",\n                            \"in\": {\n                              \"type\": \"refer_image\",\n                              \"url\": {\n                                \"$ref\": \"media.value\"\n                              },\n                              \"id\": {\n                                \"$concat\": [\n                                  \"image_\",\n                                  {\n                                    \"$add\": [\n                                      {\n                                        \"$ref\": \"mediaIndex\"\n                                      },\n                                      1\n                                    ]\n                                  }\n                                ]\n                              }\n                            }\n                          }\n                        },\n                        {\n                          \"$map\": {\n                            \"from\": {\n                              \"$ref\": \"vars.styleReferImages\"\n                            },\n                            \"as\": \"media\",\n                            \"in\": {\n                              \"type\": \"style_refer_image\",\n                              \"url\": {\n                                \"$ref\": \"media.value\"\n                              },\n                              \"id\": {\n                                \"$concat\": [\n                                  \"style_\",\n                                  {\n                                    \"$add\": [\n                                      {\n                                        \"$ref\": \"mediaIndex\"\n                                      },\n                                      1\n                                    ]\n                                  }\n                                ]\n                              }\n                            }\n                          }\n                        },\n                        {\n                          \"$map\": {\n                            \"from\": {\n                              \"$ref\": \"vars.subjectReferImages\"\n                            },\n                            \"as\": \"media\",\n                            \"in\": {\n                              \"type\": \"subject_refer_image\",\n                              \"url\": {\n                                \"$ref\": \"media.value\"\n                              },\n                              \"id\": {\n                                \"$concat\": [\n                                  \"subject_\",\n                                  {\n                                    \"$add\": [\n                                      {\n                                        \"$ref\": \"mediaIndex\"\n                                      },\n                                      1\n                                    ]\n                                  }\n                                ]\n                              }\n                            }\n                          }\n                        }\n                      ]\n                    },\n                    \"settings\": {\n                      \"skill\": {\n                        \"$ref\": \"vars.skill\"\n                      },\n                      \"length\": {\n                        \"$omitEmpty\": {\n                          \"$if\": {\n                            \"condition\": {\n                              \"$eq\": [\n                                {\n                                  \"$ref\": \"vars.skill\"\n                                },\n                                \"ecommerce\"\n                              ]\n                            },\n                            \"then\": {\n                              \"$if\": {\n                                \"condition\": {\n                                  \"$ne\": [\n                                    {\n                                      \"$ref\": \"vars.length\"\n                                    },\n                                    \"\"\n                                  ]\n                                },\n                                \"then\": {\n                                  \"$ref\": \"vars.length\"\n                                },\n                                \"else\": \"medium\"\n                              }\n                            },\n                            \"else\": null\n                          }\n                        }\n                      },\n                      \"resolution\": {\n                        \"$ref\": \"vars.resolution\"\n                      }\n                    },\n                    \"options\": {\n                      \"callback_url\": {\n                        \"$omitEmpty\": {\n                          \"$ref\": \"request.providerOptions.kling-v4-image.callback_url\"\n                        }\n                      },\n                      \"external_task_id\": {\n                        \"$omitEmpty\": {\n                          \"$ref\": \"request.providerOptions.kling-v4-image.external_task_id\"\n                        }\n                      },\n                      \"watermark_info\": {\n                        \"enabled\": {\n                          \"$toBool\": {\n                            \"$ref\": \"request.watermark\"\n                          }\n                        }\n                      }\n                    }\n                  },\n                  \"else\": {\n                    \"contents\": {\n                      \"$concatArrays\": [\n                        [\n                          {\n                            \"type\": \"prompt\",\n                            \"text\": {\n                              \"$ref\": \"request.prompt\"\n                            }\n                          }\n                        ],\n                        {\n                          \"$map\": {\n                            \"from\": {\n                              \"$sortByOrder\": {\n                                \"$ref\": \"request.images\"\n                              }\n                            },\n                            \"as\": \"media\",\n                            \"in\": {\n                              \"type\": \"refer_image\",\n                              \"url\": {\n                                \"$ref\": \"media.value\"\n                              },\n                              \"id\": {\n                                \"$concat\": [\n                                  \"image_\",\n                                  {\n                                    \"$add\": [\n                                      {\n                                        \"$ref\": \"mediaIndex\"\n                                      },\n                                      1\n                                    ]\n                                  }\n                                ]\n                              }\n                            }\n                          }\n                        },\n                        {\n                          \"$map\": {\n                            \"from\": {\n                              \"$ref\": \"vars.elements\"\n                            },\n                            \"as\": \"elem\",\n                            \"in\": {\n                              \"type\": \"element\",\n                              \"element_id\": {\n                                \"$ref\": \"elem.element_id\"\n                              },\n                              \"id\": {\n                                \"$coalesce\": [\n                                  {\n                                    \"$ref\": \"elem.id\"\n                                  },\n                                  {\n                                    \"$concat\": [\n                                      \"element_\",\n                                      {\n                                        \"$add\": [\n                                          {\n                                            \"$ref\": \"elemIndex\"\n                                          },\n                                          1\n                                        ]\n                                      }\n                                    ]\n                                  }\n                                ]\n                              }\n                            }\n                          }\n                        }\n                      ]\n                    },\n                    \"settings\": {\n                      \"result_type\": {\n                        \"$ref\": \"vars.resultType\"\n                      },\n                      \"n\": {\n                        \"$omitEmpty\": {\n                          \"$if\": {\n                            \"condition\": {\n                              \"$and\": [\n                                {\n                                  \"$ne\": [\n                                    {\n                                      \"$ref\": \"vars.resultType\"\n                                    },\n                                    \"series\"\n                                  ]\n                                },\n                                {\n                                  \"$gt\": [\n                                    {\n                                      \"$ref\": \"request.imageCount\"\n                                    },\n                                    0\n                                  ]\n                                }\n                              ]\n                            },\n                            \"then\": {\n                              \"$toInt\": {\n                                \"$ref\": \"request.imageCount\"\n                              }\n                            },\n                            \"else\": null\n                          }\n                        }\n                      },\n                      \"series_amount\": {\n                        \"$omitEmpty\": {\n                          \"$if\": {\n                            \"condition\": {\n                              \"$eq\": [\n                                {\n                                  \"$ref\": \"vars.resultType\"\n                                },\n                                \"series\"\n                              ]\n                            },\n                            \"then\": {\n                              \"$ref\": \"request.providerOptions.kling-v4-image.series_amount\"\n                            },\n                            \"else\": null\n                          }\n                        }\n                      },\n                      \"resolution\": {\n                        \"$ref\": \"vars.resolution\"\n                      },\n                      \"aspect_ratio\": {\n                        \"$if\": {\n                          \"condition\": {\n                            \"$in\": [\n                              {\n                                \"$ref\": \"vars.aspectRatio\"\n                              },\n                              [\n                                \"16:9\",\n                                \"9:16\",\n                                \"1:1\",\n                                \"4:3\",\n                                \"3:4\",\n                                \"3:2\",\n                                \"2:3\",\n                                \"21:9\",\n                                \"auto\"\n                              ]\n                            ]\n                          },\n                          \"then\": {\n                            \"$ref\": \"vars.aspectRatio\"\n                          },\n                          \"else\": \"auto\"\n                        }\n                      }\n                    },\n                    \"options\": {\n                      \"callback_url\": {\n                        \"$omitEmpty\": {\n                          \"$ref\": \"request.providerOptions.kling-v4-image.callback_url\"\n                        }\n                      },\n                      \"external_task_id\": {\n                        \"$omitEmpty\": {\n                          \"$ref\": \"request.providerOptions.kling-v4-image.external_task_id\"\n                        }\n                      },\n                      \"watermark_info\": {\n                        \"enabled\": {\n                          \"$toBool\": {\n                            \"$ref\": \"request.watermark\"\n                          }\n                        }\n                      }\n                    }\n                  }\n                }\n              },\n              {\n                \"$coalesce\": [\n                  {\n                    \"$ref\": \"request.providerOptions.kling-v4-image.body\"\n                  },\n                  {\n                    \"$ref\": \"request.providerOptions.kling-v4-image.extra_body\"\n                  },\n                  {}\n                ]\n              }\n            ]\n          }\n        },\n        \"poll\": {\n          \"method\": \"GET\",\n          \"path\": \"/tasks\",\n          \"originPath\": true,\n          \"query\": {\n            \"task_ids\": {\n              \"$ref\": \"taskId\"\n            }\n          }\n        },\n        \"response\": {\n          \"taskId\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.data.id\"\n              },\n              {\n                \"$ref\": \"response.data.0.id\"\n              },\n              {\n                \"$ref\": \"taskId\"\n              }\n            ]\n          },\n          \"status\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.data.0.status\"\n              },\n              {\n                \"$ref\": \"response.data.status\"\n              },\n              \"pending\"\n            ]\n          },\n          \"message\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.data.0.error.message\"\n              },\n              {\n                \"$ref\": \"response.data.0.message\"\n              },\n              {\n                \"$ref\": \"response.data.0.task_status_msg\"\n              },\n              {\n                \"$ref\": \"response.data.0.fail_reason\"\n              },\n              {\n                \"$ref\": \"response.error.message\"\n              },\n              {\n                \"$ref\": \"response.message\"\n              }\n            ]\n          },\n          \"images\": {\n            \"$filter\": {\n              \"from\": {\n                \"$coalesce\": [\n                  {\n                    \"$ref\": \"response.data.0.outputs\"\n                  },\n                  []\n                ]\n              },\n              \"as\": \"item\",\n              \"where\": {\n                \"$eq\": [\n                  {\n                    \"$ref\": \"item.type\"\n                  },\n                  \"image\"\n                ]\n              }\n            }\n          },\n          \"usage\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.data.0.usage\"\n              },\n              {\n                \"$ref\": \"response.data.0.billing.0\"\n              }\n            ]\n          },\n          \"errorPaths\": [\n            \"code\",\n            \"error.code\"\n          ],\n          \"resultEphemeral\": true\n        }\n      }\n    ]\n  },\n  \"documentation\": \"<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>\"\n}\n```\n<!-- QISITV_PLUGIN_MANIFEST_END -->\n"
+}

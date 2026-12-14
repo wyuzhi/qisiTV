@@ -581,9 +581,12 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onSplit
         <div className="canvas-video-trim-track">
             {retake ? (
                 <div className="canvas-video-retake-range-row">
-                    <output className="canvas-video-retake-range" aria-label="重拍时间范围">
-                        {durationMs ? `${formatCanvasVideoRetakeTime(range.startMs)}–${formatCanvasVideoRetakeTime(range.endMs)}` : "正在读取视频时长"}
-                    </output>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <output className="canvas-video-retake-range" aria-label="重拍时间范围">
+                            {durationMs ? `${formatCanvasVideoRetakeTime(range.startMs)}–${formatCanvasVideoRetakeTime(range.endMs)}` : "正在读取视频时长"}
+                        </output>
+                        <span className="text-[11px] leading-snug" style={{ color: "var(--user-ink-muted, #a3a3a3)" }}>按原视频总时长计费 · 仅改所选区间</span>
+                    </div>
                     {cancelButton}
                 </div>
             ) : (

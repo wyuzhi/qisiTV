@@ -58,6 +58,17 @@ describe("canvas media node semantics", () => {
         expect(canOpenCanvasNodePromptPanel(derived)).toBe(false);
         expect(getNodeGenerationMode(imported)).toBeNull();
         expect(getNodeGenerationMode(derived)).toBeNull();
+
+        // Explicitly reopening a completed image node for in-place regeneration promotes it cleanly.
+        const reopened = mediaNode(CanvasNodeType.Image, {
+            nodeRole: "result",
+            resultOrigin: "library",
+            content: "image",
+            prompt: "re-render prompt",
+            generationResultPlacement: "replace-node",
+        });
+        expect(canOpenCanvasNodePromptPanel(reopened)).toBe(true);
+        expect(getNodeGenerationMode(reopened)).toBe("image");
     });
 
     test("explicit role wins over legacy content inference", () => {

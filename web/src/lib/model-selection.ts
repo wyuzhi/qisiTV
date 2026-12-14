@@ -1,4 +1,4 @@
-import { audioSpeechProfile, type AudioSpeechProfile } from "@/lib/audio-generation";
+import { audioSpeechProfile, resolveEffectiveAudioReferenceCounts, type AudioSpeechProfile } from "@/lib/audio-generation";
 import { audioModelSupportsVideoReference } from "@/lib/audio-mode-bundle";
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { channelForId } from "@/lib/channel-identity";
@@ -85,6 +85,20 @@ function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCap
     return sanitizeMediaCapabilities(profile.mediaCapabilities)?.audio;
 }
 
+function resolveVoicePreviewUrl(rawUrl?: string, channelBaseUrl?: string): string | undefined {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return undefined;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined;
+    const base = String(channelBaseUrl || "").trim();
+    if (!/^https?:\/\//i.test(base)) return undefined;
+    try {
+        return new URL(trimmed, new URL(base).origin).toString();
+    } catch {
+        return undefined;
+    }
+}
+
 export function resolvedAudioSpeechProfile(config: AiConfig, model: string): AudioSpeechProfile {
     const channel = config?.channels?.length ? resolveModelChannel(config, model) : undefined;
     const modelProfile = channel ? channelModelProfile(channel, modelOptionName(model)) : undefined;
@@ -95,7 +109,99 @@ export function resolvedAudioSpeechProfile(config: AiConfig, model: string): Aud
         sanitized?.audio ??
         (sanitized?.video?.operations.includes("video_translation") ? sanitized.video : undefined);
     const customAudio = modelProfile?.capabilityConfig?.audio;
-    return audioSpeechProfile(model, declaredMedia, customAudio);
+    const profile = audioSpeechProfile(model, declaredMedia, customAudio);
+    if (!profile.voices.some((item) => item.previewUrl)) return profile;
+    return {
+        ...profile,
+        voices: profile.voices.map((item) => {
+            if (!item.previewUrl) return item;
+            const resolved = resolveVoicePreviewUrl(item.previewUrl, channel?.baseUrl);
+            return resolved ? { ...item, previewUrl: resolved } : { value: item.value, label: item.label };
+        }),
+    };
+}
+
+export type CatalogPresetVoiceOption = {
+    voiceKey: string;
+    label: string;
+    provider: string;
+    modelLabel: string;
+    previewUrl?: string;
+};
+
+export type CatalogPresetVoiceGroup = {
+    key: string;
+    label: string;
+    options: CatalogPresetVoiceOption[];
+};
+
+/**
+ * Collect concrete preset voices (excluding dynamic "auto") from all configured
+ * audio models in the active workspace config, deduplicating sibling models
+ * that expose the exact same voice set.
+ */
+export function collectCatalogPresetVoices(config: AiConfig): CatalogPresetVoiceGroup[] {
+    if (!config?.channels?.length) return [];
+    const audioModels = selectableModelsByCapability(config, "audio");
+    if (!audioModels.length) return [];
+
+    type PendingGroup = {
+        signature: string;
+        modelLabels: string[];
+        options: CatalogPresetVoiceOption[];
+    };
+    const bySignature = new Map<string, PendingGroup>();
+    const optionByVoiceKey = new Map<string, CatalogPresetVoiceOption>();
+
+    for (const model of audioModels) {
+        const profile = resolvedAudioSpeechProfile(config, model);
+        if (!profile.showVoice || !profile.voices.length) continue;
+        const concreteVoices = profile.voices.filter((item) => item.value.trim() && item.value.trim().toLowerCase() !== "auto");
+        if (!concreteVoices.length) continue;
+
+        const modelLabel = configuredModelDisplayName(config, model);
+        const signature = concreteVoices.map((item) => item.value).join("\u0000");
+        const existing = bySignature.get(signature);
+        if (existing) {
+            if (!existing.modelLabels.includes(modelLabel)) existing.modelLabels.push(modelLabel);
+            // Upgrade missing preview URLs strictly by voice key (never positional index).
+            for (const voice of concreteVoices) {
+                const target = optionByVoiceKey.get(voice.value);
+                if (voice.previewUrl && target && !target.previewUrl) {
+                    target.previewUrl = voice.previewUrl;
+                }
+            }
+            continue;
+        }
+
+        const freshOptions: CatalogPresetVoiceOption[] = [];
+        for (const voice of concreteVoices) {
+            const seen = optionByVoiceKey.get(voice.value);
+            if (seen) {
+                if (voice.previewUrl && !seen.previewUrl) {
+                    seen.previewUrl = voice.previewUrl;
+                }
+                continue;
+            }
+            const opt: CatalogPresetVoiceOption = {
+                voiceKey: voice.value,
+                label: voice.label,
+                provider: modelOptionName(model),
+                modelLabel,
+                ...(voice.previewUrl ? { previewUrl: voice.previewUrl } : {}),
+            };
+            optionByVoiceKey.set(voice.value, opt);
+            freshOptions.push(opt);
+        }
+        if (!freshOptions.length) continue;
+        bySignature.set(signature, { signature, modelLabels: [modelLabel], options: freshOptions });
+    }
+
+    return Array.from(bySignature.values()).map((group) => ({
+        key: group.signature,
+        label: group.modelLabels.join(" / "),
+        options: group.options,
+    }));
 }
 
 export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio" | "video"): boolean {
@@ -206,19 +312,17 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         }
     }
     const audioCapability = declaredAudioMediaCapability(config, model);
-    const voiceSampleChars = input.characterVoiceAudioCount ?? 0;
-    const multiSpeakerVoiceSamples =
-        input.characterCount > 1 &&
-        input.imageCount === 0 &&
-        voiceSampleChars >= input.characterCount &&
-        Boolean(audioCapability?.referenceKinds.includes("audio"));
-    if (input.characterCount > 1 && !multiSpeakerVoiceSamples) {
+    const audioRefs = resolveEffectiveAudioReferenceCounts(input, audioCapability);
+    if (input.characterCount > 1 && !audioRefs.multiSpeakerVoiceSamples) {
         return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
     }
     if (!audioCapability) return null;
-    const totalAudioCount = input.characterVoiceSamplesHydrated ? input.audioCount : input.audioCount + voiceSampleChars;
-    if (input.imageCount > 0 && !audioCapability.referenceKinds.includes("image")) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
-    if (totalAudioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    if (input.imageCount > 0 && !audioRefs.supportsImageRef) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
+    if (audioRefs.totalAudioCount > 0 && !audioRefs.supportsAudioRef) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    const maxAudios = audioCapability.controls?.audio_urls?.max;
+    if (audioRefs.supportsAudioRef && typeof maxAudios === "number" && maxAudios > 0 && audioRefs.totalAudioCount > maxAudios) {
+        return { reason: `最多支持 ${maxAudios} 个参考音频`, shortReason: `最多 ${maxAudios} 个参考音频` };
+    }
     return null;
 }
 
@@ -233,7 +337,18 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
         case "video":
             return { size: config.size, videoSeconds: Number(config.videoSeconds), vquality: config.vquality, videoGenerateAudio: config.videoGenerateAudio === "true", videoWatermark: config.videoWatermark === "true" };
         case "audio":
-            return { audioVoice: config.audioVoice, audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed), audioPitch: Number(config.audioPitch), audioVolume: Number(config.audioVolume) };
+            return {
+                audioVoice: config.audioVoice,
+                audioEmotion: config.audioEmotion,
+                audioFormat: config.audioFormat,
+                audioSampleRate: config.audioSampleRate,
+                audioSpeed: Number(config.audioSpeed),
+                audioPitch: Number(config.audioPitch),
+                audioVolume: Number(config.audioVolume),
+                audioInstructions: config.audioInstructions,
+                audioRefText: config.audioRefText,
+                audioLanguage: config.audioLanguage,
+            };
         default:
             return {};
     }
@@ -340,7 +455,7 @@ export function normalizeMaskEditQuality(quality: string | undefined, size: stri
     const match = String(size || "").trim().toLowerCase().match(/^(\d+)x(\d+)$/);
     if (!match) return resolveSupported(quality || defaultQuality) || defaultQuality || "auto";
     const pixels = Number(match[1]) * Number(match[2]);
-    const tier = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= 8_294_400 ? "4k" : "";
+    const tier = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= 16_777_216 ? "4k" : pixels <= 75_497_472 ? "8k" : "";
     return (tier && resolveSupported(tier)) || resolveSupported(quality || defaultQuality) || defaultQuality || "auto";
 }
 
@@ -434,7 +549,7 @@ export function resolveModelVideoBooleanOptions(config: AiConfig, model: string,
     const profile = modelCapabilityConfigFor(config, model).video!;
     const defaults = resolveModelGenerationDefaults(config, model, "video", explicit, fallback);
     return {
-        videoGenerateAudio: profile.generateAudio.supported ? (defaults.videoGenerateAudio ?? String(profile.generateAudio.default)) : "false",
+        videoGenerateAudio: profile.generateAudio.supported ? (defaults.videoGenerateAudio ?? String(profile.generateAudio.default)) : String(profile.generateAudio.default),
         videoWatermark: profile.watermark.supported ? (defaults.videoWatermark ?? String(profile.watermark.default)) : "false",
     };
 }

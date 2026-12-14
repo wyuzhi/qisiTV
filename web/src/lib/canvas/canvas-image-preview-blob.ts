@@ -104,7 +104,7 @@ export async function createCanvasImagePreviewBlob(original: Blob, maxSize: numb
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = "high";
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const outputMime = normalizedMime === "image/png" ? "image/png" : "image/jpeg";
+        const outputMime = normalizedMime === "image/png" || normalizedMime === "image/webp" ? "image/png" : "image/jpeg";
         const outputQuality = outputMime === "image/jpeg" ? 0.86 : undefined;
         return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("图片预览编码失败")), outputMime, outputQuality));
     } finally {

@@ -147,6 +147,7 @@ declare global {
             setColorTheme: (theme: "dark" | "light") => void;
             setReadOnly: (value: boolean) => void;
             loadStandaloneProtectedSrc: (src: string) => void;
+            loadLegacy2048Capped4KNode: () => void;
             loadProtectedPeekAndZeroSizeNode: () => void;
             loadFailedSingleShotNode: () => void;
             load50VersionColdNode: () => void;
@@ -189,6 +190,33 @@ function HarnessApp() {
         },
         loadStandaloneProtectedSrc: (src) => {
             setStandaloneSrc(src);
+            setOpen(true);
+        },
+        loadLegacy2048Capped4KNode: () => {
+            setVideoNode(null);
+            setStandaloneSrc(null);
+            const legacyNode: CanvasNodeData = {
+                id: "node-legacy-4k",
+                type: CanvasNodeType.Image,
+                title: "旧版4K图",
+                position: { x: 100, y: 100 },
+                width: 420,
+                height: 210,
+                metadata: {
+                    status: "success",
+                    content: "/api/resources/res-legacy-4k/file",
+                    storageKey: "resource:res-legacy-4k",
+                    assetId: "asset-legacy-4k",
+                    naturalWidth: 2048,
+                    naturalHeight: 1024,
+                    bytes: 4194304,
+                    mimeType: "image/png",
+                    prompt: "4K LEGACY PREVIEW CAP FIX",
+                    imageHistoryResetAt: "2026-11-16T08:00:00.000Z",
+                },
+            };
+            nodeRef.current = legacyNode;
+            setNode(legacyNode);
             setOpen(true);
         },
         loadProtectedPeekAndZeroSizeNode: () => {

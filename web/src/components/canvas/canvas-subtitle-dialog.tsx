@@ -1,6 +1,6 @@
 import "./canvas-media-editors.css";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { App, Button, Dropdown, Input, InputNumber, Progress } from "antd";
+import { App, Button, Dropdown, Input, Progress } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { SubtitleStylePanel } from "./canvas-subtitle-style-panel";
 import { Captions, FileDown, FileUp, ListPlus, LoaderCircle, Plus, Scissors, Sparkles, Trash2 } from "lucide-react";
@@ -11,14 +11,17 @@ import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { cacheResourceObjectUrl } from "@/services/resource-blob-cache";
-import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey } from "@/services/api/resources";
+import { ensureBackendMediaResourceId, hasTranscribableMediaSource } from "@/services/ensure-media-resource";
 import { parseSubtitleText, serializeSrtEntries } from "@/lib/timeline/srt-parser";
 import { DEFAULT_MAX_CHARS_PER_ENTRY, resegmentSrtEntries, splitLongEntry } from "@/lib/timeline/srt-resegment";
 import { buildFallbackHighlights, remapHighlightsAfterResegment } from "@/lib/timeline/subtitle-highlights";
 import { generateSubtitleHighlights, type SubtitleHighlightProgress } from "@/lib/timeline/subtitle-highlight-runner";
 import { createDefaultSubtitleStyle, type SrtEntry, type SubtitleHighlight, type SubtitleStyle } from "@/types/timeline";
+import { MIN_CLIP_DURATION_MS } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 import { SubtitleHighlightedText } from "./canvas-subtitle-text";
+import { SubtitleTimeInput } from "./subtitle-time-input";
 import { CanvasTranscriptionControls } from "./canvas-transcription-controls";
 
 type CanvasSubtitleDialogProps = {
@@ -50,53 +53,68 @@ export function CanvasSubtitleDialog({ node, open, projectId, config, onClose, o
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textInputRef = useRef<HTMLInputElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
-    // 打开弹窗时从节点 metadata 同步字幕数据；关闭后卸载，重开重新读取。
+    const latestNodeRef = useRef(node);
+    latestNodeRef.current = node;
+    const videoResolvedNodeIdRef = useRef<string | null>(null);
+    const videoUrlRef = useRef("");
+    videoUrlRef.current = videoUrl;
+    const nodeStorageKey = node.metadata?.storageKey || "";
+    const nodeContent = node.metadata?.content || "";
+    // 打开弹窗或切换目标节点时同步字幕草稿；同一节点仅升级 storageKey 时保留用户未保存的编辑。
     useEffect(() => {
         if (!open) return;
-        setEntries(node.metadata?.subtitleEntries || []);
-        setHighlights(node.metadata?.subtitleHighlights || []);
-        setStyle(node.metadata?.subtitleStyle || createDefaultSubtitleStyle());
+        const current = latestNodeRef.current;
+        setEntries(current.metadata?.subtitleEntries || []);
+        setHighlights(current.metadata?.subtitleHighlights || []);
+        setStyle(current.metadata?.subtitleStyle || createDefaultSubtitleStyle());
         setRunning(false);
         setProgress(null);
-    }, [open, node]);
+    }, [open, node.id]);
 
     useEffect(() => {
         return () => abortRef.current?.abort();
     }, []);
 
     // 打开弹窗时解析视频地址，用于字幕叠加预览。
-    // 远端资源优先走节点同款缓存下载（对象 URL），失败再退回资源代理地址。
+    // 远端资源优先走节点同款缓存下载（对象 URL），失败再退回资源代理地址；
+    // 同一节点已加载有效预览时，不因按需提升 storageKey 而重置播放进度或重载视频。
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            videoResolvedNodeIdRef.current = null;
+            return;
+        }
+        const sameNodeAlreadyLoaded = videoResolvedNodeIdRef.current === node.id && Boolean(videoUrlRef.current);
+        if (sameNodeAlreadyLoaded) return;
         let cancelled = false;
-        setCurrentTimeMs(0);
-        setVideoSize(null);
-        setVideoError(false);
-        const fallback = node.metadata?.content || "";
-        const storageKey = node.metadata?.storageKey || "";
+        if (videoResolvedNodeIdRef.current !== node.id) {
+            setCurrentTimeMs(0);
+            setVideoSize(null);
+            setVideoError(false);
+        }
+        videoResolvedNodeIdRef.current = node.id;
         const applyUrl = (url: string) => {
             if (!cancelled) setVideoUrl(url);
         };
-        if (resourceIdFromStorageKey(storageKey)) {
-            void cacheResourceObjectUrl(storageKey)
+        if (resourceIdFromStorageKey(nodeStorageKey)) {
+            void cacheResourceObjectUrl(nodeStorageKey)
                 .then((cached) => {
                     if (cancelled) return;
                     if (cached) {
                         setVideoUrl(cached);
                     } else {
-                        void resolveMediaUrl(storageKey, fallback, { renderable: true }).then(applyUrl);
+                        void resolveMediaUrl(nodeStorageKey, nodeContent, { renderable: true }).then(applyUrl);
                     }
                 })
                 .catch(() => {
-                    if (!cancelled) void resolveMediaUrl(storageKey, fallback, { renderable: true }).then(applyUrl);
+                    if (!cancelled) void resolveMediaUrl(nodeStorageKey, nodeContent, { renderable: true }).then(applyUrl);
                 });
         } else {
-            void resolveMediaUrl(storageKey, fallback, { renderable: true }).then(applyUrl);
+            void resolveMediaUrl(nodeStorageKey, nodeContent, { renderable: true }).then(applyUrl);
         }
         return () => {
             cancelled = true;
         };
-    }, [open, node]);
+    }, [open, node.id, nodeStorageKey, nodeContent]);
 
     const previewRatio = videoSize ? videoSize.width / videoSize.height : 16 / 9;
 
@@ -115,7 +133,11 @@ export function CanvasSubtitleDialog({ node, open, projectId, config, onClose, o
         renumber(
             list
                 .filter((entry) => entry.text.trim())
-                .map((entry) => ({ ...entry, startMs: Math.max(0, entry.startMs), endMs: Math.max(0, entry.endMs) }))
+                .map((entry) => {
+                    const startMs = Math.max(0, Math.round(entry.startMs));
+                    const endMs = Math.max(startMs + MIN_CLIP_DURATION_MS, Math.round(entry.endMs));
+                    return { ...entry, startMs, endMs };
+                })
                 .sort((a, b) => a.startMs - b.startMs || a.index - b.index),
         );
 
@@ -371,9 +393,35 @@ export function CanvasSubtitleDialog({ node, open, projectId, config, onClose, o
                                     {idx + 1}
                                 </span>
                                 <div className="subtitle-editor-timing">
-                                    <InputNumber size="small" disabled={busy} min={0} step={100} value={entry.startMs} onChange={(startMs) => updateEntry(idx, { startMs: startMs ?? 0 })} aria-label={`第 ${idx + 1} 条开始时间（毫秒）`} />
+                                    <SubtitleTimeInput
+                                        targetKey={`${node.id}:${entry.index}:${idx}:start`}
+                                        disabled={busy}
+                                        precision={0}
+                                        step={100}
+                                        value={entry.startMs}
+                                        ariaLabel={`第 ${idx + 1} 条开始时间（毫秒）`}
+                                        onCommit={(nextStart) => {
+                                            const startMs = Math.max(0, Math.round(nextStart));
+                                            const patch: Partial<SrtEntry> = { startMs };
+                                            if (entry.endMs < startMs + MIN_CLIP_DURATION_MS) {
+                                                patch.endMs = startMs + MIN_CLIP_DURATION_MS;
+                                            }
+                                            updateEntry(idx, patch);
+                                        }}
+                                    />
                                     <span className="text-xs opacity-40">→</span>
-                                    <InputNumber size="small" disabled={busy} min={0} step={100} value={entry.endMs} onChange={(endMs) => updateEntry(idx, { endMs: endMs ?? 0 })} aria-label={`第 ${idx + 1} 条结束时间（毫秒）`} />
+                                    <SubtitleTimeInput
+                                        targetKey={`${node.id}:${entry.index}:${idx}:end`}
+                                        disabled={busy}
+                                        precision={0}
+                                        step={100}
+                                        value={entry.endMs}
+                                        ariaLabel={`第 ${idx + 1} 条结束时间（毫秒）`}
+                                        onCommit={(nextEnd) => {
+                                            const endMs = Math.max(entry.startMs + MIN_CLIP_DURATION_MS, Math.round(nextEnd));
+                                            updateEntry(idx, { endMs });
+                                        }}
+                                    />
                                 </div>
                                 <div className="ml-auto flex gap-1.5">
                                     <button
@@ -486,10 +534,34 @@ export function CanvasSubtitleDialog({ node, open, projectId, config, onClose, o
                     </div>
                 ) : null}
                 <CanvasTranscriptionControls
-                    key={`${projectId}:${node.id}:${node.metadata?.storageKey || ""}`}
+                    key={`${projectId}:${node.id}`}
                     projectId={projectId}
                     nodeId={node.id}
-                    resourceId={resourceIdFromStorageKey(node.metadata?.storageKey || "")}
+                    resourceId={ownedResourceIdFromMediaRef(node.metadata?.storageKey, node.metadata?.content) || null}
+                    hasMediaSource={hasTranscribableMediaSource({
+                        storageKey: node.metadata?.storageKey,
+                        content: node.metadata?.content,
+                        uploading: node.metadata?.fileUpload === "uploading",
+                    })}
+                    ensureResourceId={async (signal) => {
+                        const resolved = await ensureBackendMediaResourceId({
+                            storageKey: node.metadata?.storageKey,
+                            content: node.metadata?.content,
+                            kind: node.type === "audio" ? "audio" : "video",
+                            fileName: node.title || undefined,
+                            width: node.metadata?.naturalWidth,
+                            height: node.metadata?.naturalHeight,
+                            durationMs: node.metadata?.durationMs,
+                            signal,
+                        });
+                        if (resolved.uploaded && resolved.storageKey !== node.metadata?.storageKey) {
+                            onSave(node.id, {
+                                storageKey: resolved.storageKey,
+                                fileUpload: undefined,
+                            });
+                        }
+                        return resolved.resourceId;
+                    }}
                     disabled={busy}
                     onRunningChange={setTranscriptionRunning}
                     onResult={(next) => {

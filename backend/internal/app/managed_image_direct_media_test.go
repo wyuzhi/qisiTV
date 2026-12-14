@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -78,8 +80,21 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 					t.Fatalf("large fixture too small: %d", len(referenceBytes))
 				}
 			}
+			wantUploads := tc.refs
+			if tc.mask {
+				wantUploads++
+			}
+			// Give each reference/mask slot distinct valid PNG bytes so multi-ref ordering
+			// and per-slot upload counts are verified without triggering content-hash dedup.
+			referenceSlots := make([][]byte, wantUploads)
+			expectedStorageBytes := 0
+			for i := 0; i < wantUploads; i++ {
+				referenceSlots[i] = distinctPNGFixture(t, referenceBytes, i)
+				expectedStorageBytes += len(referenceSlots[i])
+			}
 			gatewayBytes, storageBytes, posts, puts, completes, downloads := 0, 0, 0, 0, 0, 0
 			uploads := map[string]generation.BeefTVSeedanceUploadRequest{}
+			expectedByTicket := map[string][]byte{}
 			objects := map[string][]byte{}
 			storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
@@ -91,10 +106,12 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 					data, _ := io.ReadAll(r.Body)
 					storageBytes += len(data)
 					puts++
-					if r.ContentLength != int64(len(referenceBytes)) || !bytes.Equal(data, referenceBytes) {
+					ticket := strings.TrimPrefix(r.URL.Path, "/objects/")
+					expected := expectedByTicket[ticket]
+					if r.ContentLength != int64(len(expected)) || !bytes.Equal(data, expected) {
 						t.Error("direct PUT changed image bytes or length")
 					}
-					objects[strings.TrimPrefix(r.URL.Path, "/objects/")] = data
+					objects[ticket] = data
 					return
 				}
 				if r.URL.Path == "/delivery" {
@@ -138,12 +155,20 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					digest := sha256.Sum256(referenceBytes)
-					if req.Kind != "image" || req.Bytes != int64(len(referenceBytes)) || req.Mime != "image/png" || req.SHA256 != hex.EncodeToString(digest[:]) {
+					idx := len(uploads)
+					if idx >= len(referenceSlots) {
+						t.Errorf("unexpected extra upload #%d", idx)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					expected := referenceSlots[idx]
+					digest := sha256.Sum256(expected)
+					if req.Kind != "image" || req.Bytes != int64(len(expected)) || req.Mime != "image/png" || req.SHA256 != hex.EncodeToString(digest[:]) {
 						t.Error("upload metadata differs from local image")
 					}
-					ticket := fmt.Sprintf("ticket-%d", len(uploads))
+					ticket := fmt.Sprintf("ticket-%d", idx)
 					uploads[ticket] = req
+					expectedByTicket[ticket] = expected
 					_ = json.NewEncoder(w).Encode(generation.BeefTVSeedanceUploadSession{Ticket: ticket, UploadURL: storage.URL + "/objects/" + ticket, UploadMethod: "PUT", RequiredHeaders: map[string]string{"Content-Type": "image/png"}})
 				case "/v1/media/uploads/complete":
 					var req struct {
@@ -151,7 +176,7 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 					}
 					_ = json.Unmarshal(data, &req)
 					metadata, ok := uploads[req.Ticket]
-					if !ok || !bytes.Equal(objects[req.Ticket], referenceBytes) {
+					if !ok || !bytes.Equal(objects[req.Ticket], expectedByTicket[req.Ticket]) {
 						t.Error("complete did not validate original ticket and uploaded bytes")
 					}
 					completes++
@@ -220,10 +245,10 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 				input.Config.TransparentBackground = "true"
 			}
 			for i := 0; i < tc.refs; i++ {
-				input.ReferenceImages = append(input.ReferenceImages, seedManagedImageLocalResource(t, svc, fmt.Sprintf("reference-%d", i), referenceBytes))
+				input.ReferenceImages = append(input.ReferenceImages, seedManagedImageLocalResource(t, svc, fmt.Sprintf("reference-%d", i), referenceSlots[i]))
 			}
 			if tc.mask {
-				mask := seedManagedImageLocalResource(t, svc, "mask", referenceBytes)
+				mask := seedManagedImageLocalResource(t, svc, "mask", referenceSlots[tc.refs])
 				input.Mask = &mask
 			}
 			inputJSON, _ := json.Marshal(input)
@@ -250,10 +275,6 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 				closeDB(t, db)
 				t.Fatal(err)
 			}
-			wantUploads := tc.refs
-			if tc.mask {
-				wantUploads++
-			}
 			if tc.mode == "layers" {
 				layers := result["imageLayers"].([]map[string]any)
 				if len(layers) != 2 || layers[1]["name"] != "layer-1" || layers[1]["z_index"] != float64(2) {
@@ -278,7 +299,7 @@ func TestManagedImageDirectReferencesPersistAndReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 			mu.Lock()
-			if posts != 1 || puts != wantUploads || completes != wantUploads || downloads != tc.outputs || storageBytes != wantUploads*len(referenceBytes) {
+			if posts != 1 || puts != wantUploads || completes != wantUploads || downloads != tc.outputs || storageBytes != expectedStorageBytes {
 				mu.Unlock()
 				closeDB(t, db)
 				t.Fatalf("posts=%d puts=%d completes=%d downloads=%d storageBytes=%d gatewayBytes=%d", posts, puts, completes, downloads, storageBytes, gatewayBytes)
@@ -357,4 +378,23 @@ func seedManagedImageLocalResource(t *testing.T, svc *Service, id string, data [
 		t.Fatal(err)
 	}
 	return generation.Media{StorageKey: "resource:" + id}
+}
+
+func distinctPNGFixture(t *testing.T, base []byte, slot int) []byte {
+	t.Helper()
+	const iendLen = 12
+	if len(base) < 8+iendLen || string(base[len(base)-8:len(base)-4]) != "IEND" {
+		t.Fatalf("unexpected PNG fixture trailer (len=%d)", len(base))
+	}
+	payload := fmt.Sprintf("slot\x00%02d", slot)
+	chunk := make([]byte, 12+len(payload))
+	binary.BigEndian.PutUint32(chunk[0:4], uint32(len(payload)))
+	copy(chunk[4:8], "tEXt")
+	copy(chunk[8:8+len(payload)], payload)
+	binary.BigEndian.PutUint32(chunk[8+len(payload):], crc32.ChecksumIEEE(chunk[4:8+len(payload)]))
+	out := make([]byte, 0, len(base)+len(chunk))
+	out = append(out, base[:len(base)-iendLen]...)
+	out = append(out, chunk...)
+	out = append(out, base[len(base)-iendLen:]...)
+	return out
 }

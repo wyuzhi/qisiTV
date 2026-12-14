@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
 import { isDedicatedMediaToolCapability, sanitizeMediaCapabilities, type MediaCapabilities } from "@/lib/media-capabilities";
-import { applyFetchedChannelModelCatalog } from "@/lib/channel-model-catalog";
+import { applyFetchedChannelModelCatalog, sanitizeChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import { findDeclaredMediaTool } from "@/lib/seed-audio-tools";
 import { findCloudDepthCaptureTool, isCloudDepthCaptureNode, videoReferenceForDepthNode } from "@/lib/canvas/canvas-cloud-depth-capture";
 import { isDepthCaptureResultNode } from "@/lib/canvas/canvas-depth-capture";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
-import { createModelChannel, defaultConfig, useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { createModelChannel, defaultConfig, normalizeConfigSnapshot, selectableModelsByCapability, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const depthCap: MediaCapabilities = {
@@ -167,5 +167,82 @@ describe("Cloud video depth capture capability discovery and node classification
         });
         expect(prepared.type).toBe("canvas_video");
         expect(prepared.input?.metadata).toMatchObject({ videoOperation: "depth_capture" });
+    });
+
+    test("custom channel pointing to beeftv excludes video-depth-anything-small-beeftv from video picker and heals stale profiles", () => {
+        const rawCatalogItem = sanitizeChannelModelCatalogItem({
+            id: "video-depth-anything-small-beeftv",
+            displayName: "Video Depth Anything Small",
+            supportedEndpointTypes: ["openai-video"],
+            mediaCapabilitiesVersion: "v1",
+            mediaCapabilities: {
+                video: {
+                    operations: ["depth_capture"],
+                    options: null,
+                    reference_kinds: ["video"],
+                    max_outputs: 1,
+                    output_formats: ["mp4"],
+                },
+            },
+        });
+        expect(rawCatalogItem?.mediaCapabilities?.video?.operations).toEqual(["depth_capture"]);
+        expect(rawCatalogItem?.mediaCapabilities?.video?.options).toEqual([]);
+
+        const staleCustomChannel = createModelChannel({
+            id: "custom-beeftv",
+            name: "自定义 BeefTV",
+            baseUrl: "https://beeftv.cn",
+            apiKey: "sk-custom",
+            models: ["video-depth-anything-small-beeftv", "wan3.0-video"],
+            modelProfiles: [
+                {
+                    model: "video-depth-anything-small-beeftv",
+                    displayName: "Video Depth Anything Small",
+                    capability: "video",
+                    protocol: "openai-videos",
+                },
+                {
+                    model: "wan3.0-video",
+                    displayName: "Wan 3.0",
+                    capability: "video",
+                    protocol: "openai-videos",
+                },
+            ],
+        });
+
+        const synced = applyFetchedChannelModelCatalog(staleCustomChannel, {
+            models: ["video-depth-anything-small-beeftv", "wan3.0-video"],
+            catalog: [
+                rawCatalogItem!,
+                {
+                    id: "wan3.0-video",
+                    displayName: "Wan 3.0",
+                    supportedEndpointTypes: ["openai-video"],
+                },
+            ],
+        });
+        const normalized = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [synced] } }).config;
+        expect(selectableModelsByCapability(normalized, "video")).toEqual(["custom-beeftv::wan3.0-video"]);
+        expect(findDeclaredMediaTool(normalized, "video", "depth_capture")).toBeNull();
+
+        // Even when a custom channel precedes official BeefTV, managed tool discovery still picks official BeefTV.
+        const managedBeefTV = applyFetchedChannelModelCatalog(
+            createModelChannel({
+                id: "beeftv",
+                name: "BeefTV 官方算力",
+                baseUrl: "https://beeftv.cn",
+                credentialRef: "beeftv",
+                models: [],
+                modelProfiles: [],
+            }),
+            {
+                models: ["video-depth-anything-small-beeftv"],
+                catalog: [rawCatalogItem!],
+            },
+        );
+        const combined = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [synced, managedBeefTV] } }).config;
+        expect(findDeclaredMediaTool(combined, "video", "depth_capture")?.modelOption).toBe(
+            "beeftv::video-depth-anything-small-beeftv",
+        );
     });
 });

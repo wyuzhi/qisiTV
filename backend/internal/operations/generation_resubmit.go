@@ -3,6 +3,7 @@ package operations
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 	"qisitv/backend/internal/assistantturns"
@@ -165,6 +166,57 @@ func CheckGenerationNodesReleasableInTx(tx *gorm.DB, userID string, doc map[stri
 		}
 	}
 	return "", false, nil
+}
+
+// validateProposedProductionNodesInTx performs a single-pass release & Wave 2+
+// admissibility check in parity with prepareAssistantProduction so a multi-wave
+// proposal never overquotes already-completed upstream nodes or stalls on
+// Wave 2+ with continuation_target_changed.
+func validateProposedProductionNodesInTx(tx *gorm.DB, userID string, owned map[string]map[string]any, wave1 map[string]bool, targets []GenerationTarget, regenerate bool) error {
+	if tx == nil || len(targets) == 0 {
+		return nil
+	}
+	rule := releaseFailedOnly
+	if regenerate {
+		rule = releaseEnded
+	}
+	repo := repository.New(tx)
+	for _, target := range targets {
+		node := owned[target.NodeID]
+		if node == nil {
+			continue
+		}
+		state, checkErr := inspectGenerationNodeReleaseInTx(repo, tx, userID, node, rule)
+		if checkErr != nil {
+			return AsError(checkErr)
+		}
+		details := state.Details
+		if details == nil {
+			details = map[string]any{"nodeId": target.NodeID}
+		}
+		if !state.Releasable {
+			if !regenerate && state.AlreadyCompleted {
+				return PreconditionFailed(
+					"generation_task_exists",
+					fmt.Sprintf("节点 %s 已有已完成的生成结果，请勿放进普通整片制作提议（已完成的上游参考节点无需加入 productionNodeIds）；如需原地重做请将 regenerate 设为 true，或新建节点", target.NodeID),
+					details,
+				)
+			}
+			return PreconditionFailed(
+				"generation_task_exists",
+				fmt.Sprintf("节点 %s 已关联进行中、待结算或状态未确认的生成任务，请先等待、查询原任务或新建节点，勿重复提交", target.NodeID),
+				details,
+			)
+		}
+		if !regenerate && !wave1[target.NodeID] && state.HasTaskState {
+			return PreconditionFailed(
+				"generation_task_exists",
+				fmt.Sprintf("节点 %s 已有历史生成状态，不能作为普通整片计划的后续波次自动推进；如需原地重做请将 regenerate 设为 true，或将其放入首批 nodeIds / 新建节点", target.NodeID),
+				details,
+			)
+		}
+	}
+	return nil
 }
 
 func releaseGenerationNodes(domain Domain, tx *gorm.DB, userID, canvasID string, targets []GenerationTarget, rule generationReleaseRule) error {

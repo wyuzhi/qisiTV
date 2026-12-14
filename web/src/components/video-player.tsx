@@ -29,6 +29,7 @@ type VideoPlayerProps = {
     onError?: () => void;
     onVideoMetadata?: (video: HTMLVideoElement) => void;
     onFirstFramePresented?: () => void;
+    onTimeUpdate?: (currentTimeSec: number) => void;
 };
 
 const zhCNTranslations = {
@@ -93,6 +94,7 @@ export function VideoPlayer({
     onError,
     onVideoMetadata,
     onFirstFramePresented,
+    onTimeUpdate,
 }: VideoPlayerProps) {
     const { detectedHasAudio, noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
     const autoPlayAttemptedRef = useRef(false);
@@ -242,11 +244,15 @@ export function VideoPlayer({
                 const media = isVideoProvider(provider) ? (provider.media as HTMLVideoElement) : undefined;
                 probeVideoAudio(media, { elementOnly: true });
             }}
-            onTimeUpdate={(_detail, event) => {
+            onTimeUpdate={(detail, event) => {
+                if (Number.isFinite(detail.currentTime)) onTimeUpdate?.(detail.currentTime);
                 if (detectedHasAudio !== undefined) return;
                 const provider = event.target.provider;
                 const media = isVideoProvider(provider) ? (provider.media as HTMLVideoElement) : undefined;
                 probeVideoAudio(media, { elementOnly: true });
+            }}
+            onSeeked={(currentTime) => {
+                if (Number.isFinite(currentTime)) onTimeUpdate?.(currentTime);
             }}
             onError={reportError}
             onLoadedMetadata={(event) => {
@@ -254,7 +260,10 @@ export function VideoPlayer({
                 const media = isVideoProvider(provider) ? (provider.media as HTMLVideoElement) : undefined;
                 if (rejectUndecodable(media)) return;
                 probeVideoAudio(media);
-                if (media) onVideoMetadata?.(media);
+                if (media) {
+                    onVideoMetadata?.(media);
+                    if (Number.isFinite(media.currentTime)) onTimeUpdate?.(media.currentTime);
+                }
             }}
             onLoadedData={(event) => {
                 const provider = event.target.provider;

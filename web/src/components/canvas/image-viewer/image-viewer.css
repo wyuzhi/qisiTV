@@ -43,6 +43,14 @@
     background: var(--viewer-item-hover);
 }
 
+.media-viewer-video-stage-wrap {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+
 .media-viewer-video-stage {
     display: grid;
     flex: 1;
@@ -52,7 +60,54 @@
     container-type: size;
 }
 
+.media-viewer-video-stage-wrap.has-sibling-nav .media-viewer-video-stage {
+    margin-inline: clamp(48px, 5vw, 64px);
+}
+
+.media-viewer-stage-nav {
+    position: absolute;
+    top: 50%;
+    z-index: 10;
+    display: grid;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    transform: translateY(-50%);
+    border: 1px solid;
+    border-radius: 999px;
+    transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.media-viewer-stage-nav.prev {
+    left: 12px;
+}
+
+.media-viewer-stage-nav.next {
+    right: 12px;
+}
+
+.media-viewer-stage-nav:disabled {
+    cursor: not-allowed;
+    opacity: 0.28;
+}
+
+.media-viewer-stage-nav:not(:disabled):hover {
+    transform: translateY(-50%) scale(1.06);
+}
+
 .media-viewer-video-frame {
     position: relative;
     max-height: 100%;
+}
+
+/* macOS 无边框窗口：红绿灯压在顶栏左上角，给标题让出和画布顶栏一致的安全区，并让顶栏可拖动窗口。 */
+[data-desktop-titlebar="mac-inset"] [data-canvas-media-viewer] .media-viewer-header {
+    padding-left: 82px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar="mac-inset"] [data-canvas-media-viewer] .media-viewer-header :is(button, a, input, select, textarea, [role="button"], [role="menu"]) {
+    --wails-draggable: no-drag;
+    -webkit-app-region: no-drag;
 }

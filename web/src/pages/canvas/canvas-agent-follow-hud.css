@@ -10,6 +10,16 @@
     z-index: var(--z-toolbar);
 }
 
+@container canvas-work-area (max-width: 1120px) {
+    .canvas-agent-follow-hud-anchor {
+        top: calc(var(--canvas-topbar-h, 48px) + 8px);
+    }
+
+    [data-canvas-editor]:has(.canvas-agent-follow-hud-anchor) .canvas-outline-dock {
+        top: calc(var(--canvas-topbar-h, 48px) + 56px);
+    }
+}
+
 .canvas-agent-follow-hud {
     display: inline-flex;
     align-items: center;

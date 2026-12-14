@@ -28,7 +28,6 @@ import {
     alignDocumentedVideoRouteLimits,
     DEFAULT_VIDEO_PROMPT_MAX_CHARS,
     defaultVideoCapabilityConfig,
-    isSeedance25Model,
     isSeedance2Family,
     isVideoReferenceMode,
     normalizeVideoGenerationControls,
@@ -46,6 +45,7 @@ import {
     videoReferencesForOperation,
     videoResolutionRequest,
     videoSupportsAdvancedControls,
+    videoSupportsLastFrameOnly,
     videoSupportsMiddleFrame,
     videoSupportsReferenceOrder,
     videoSupportsTaskTypeConstraints,
@@ -64,7 +64,6 @@ export {
     imageCapabilitySupportsDirectMatting,
     imageResponseFormatSelectable,
     imageSizeRequest,
-    isSeedance25Model,
     isSeedance2Family,
     isVideoReferenceMode,
     normalizeCapabilityString,
@@ -89,6 +88,7 @@ export {
     videoReferencesForOperation,
     videoResolutionRequest,
     videoSupportsAdvancedControls,
+    videoSupportsLastFrameOnly,
     videoSupportsMiddleFrame,
     videoSupportsReferenceOrder,
     videoSupportsTaskTypeConstraints,
@@ -473,6 +473,9 @@ function applyProtocolConsumedVideoCapability(video: VideoCapabilityConfig, cons
     }
     if (!consumed.middleFrame) {
         video.middleFrame = false;
+    }
+    if (!consumed.lastFrame) {
+        video.lastFrameOnly = false;
     }
     if (!consumed.videos) {
         video.references.maxVideos = 0;

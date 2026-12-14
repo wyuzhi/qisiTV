@@ -7,6 +7,7 @@ import { Camera, RotateCcw, Send, X } from "lucide-react";
 import { CanvasAngleScene } from "@/components/canvas/canvas-angle-scene";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { aceternityMotion } from "@/lib/aceternity-motion";
+import { describeAngleDistance, type CanvasImageAngleParams } from "@/lib/canvas/canvas-angle";
 import { canvasThemes } from "@/lib/canvas-theme";
 import {
     isProtectedResourceFileUrl,
@@ -18,12 +19,7 @@ import { canUseSameOriginResourceAsset, resourcePreviewAssetUrl } from "@/servic
 import { cacheResourceObjectUrl, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
-export type CanvasImageAngleParams = {
-    horizontalAngle: number;
-    pitchAngle: number;
-    cameraDistance: number;
-    wideAngle: boolean;
-};
+export type { CanvasImageAngleParams };
 
 type AnglePresetId = "front" | "left" | "right" | "back" | "top" | "bottom";
 
@@ -36,12 +32,6 @@ const presets: Array<{ id: AnglePresetId; label: string; horizontalAngle: number
     { id: "top", label: "俯拍", horizontalAngle: 0, pitchAngle: 60 },
     { id: "bottom", label: "仰拍", horizontalAngle: 0, pitchAngle: -60 },
 ];
-
-function distanceLabel(value: number) {
-    if (value <= 3) return "近景";
-    if (value >= 7) return "全景";
-    return "中景";
-}
 
 const ANGLE_PREVIEW_SIZE = 512;
 
@@ -129,7 +119,10 @@ export function CanvasNodeAnglePanel({
     );
 
     const update = <Key extends keyof CanvasImageAngleParams>(key: Key, value: CanvasImageAngleParams[Key]) => setParams((current) => ({ ...current, [key]: value }));
-    const activePreset = presets.find((preset) => preset.horizontalAngle === params.horizontalAngle && preset.pitchAngle === params.pitchAngle);
+    const activePreset = presets.find((preset) =>
+        preset.pitchAngle === params.pitchAngle &&
+        (preset.id === "back" ? Math.abs(params.horizontalAngle) === 180 : preset.horizontalAngle === params.horizontalAngle),
+    );
     const viewLabel = activePreset?.label || "自定义";
 
     return (
@@ -194,7 +187,7 @@ export function CanvasNodeAnglePanel({
                     </div>
                     <AngleSlider label="水平环绕" value={params.horizontalAngle} min={-180} max={180} suffix="°" onChange={(value) => update("horizontalAngle", value)} />
                     <AngleSlider label="垂直俯仰" value={params.pitchAngle} min={-60} max={60} suffix="°" onChange={(value) => update("pitchAngle", value)} />
-                    <AngleSlider label="景别缩放" value={params.cameraDistance} min={1} max={10} step={0.1} suffix={distanceLabel(params.cameraDistance)} onChange={(value) => update("cameraDistance", value)} />
+                    <AngleSlider label="景别缩放" value={params.cameraDistance} min={1} max={10} step={0.1} suffix={describeAngleDistance(params.cameraDistance)} onChange={(value) => update("cameraDistance", value)} />
                     <div className="grid h-8 grid-cols-[62px_minmax(0,1fr)] items-center gap-2">
                         <span className="text-[var(--fs-tiny)] font-medium opacity-60">镜头</span>
                         <AngleSeg value={params.wideAngle ? "wide" : "standard"} options={[{ label: "标准", value: "standard" }, { label: "广角", value: "wide" }]} onChange={(value) => update("wideAngle", value === "wide")} />
@@ -204,7 +197,7 @@ export function CanvasNodeAnglePanel({
             <div className="flex h-11 items-center gap-2 border-t px-3" style={{ borderColor: theme.toolbar.border }}>
                 <span className="text-[var(--fs-tiny)] opacity-60">当前视角</span>
                 <span className="text-xs font-semibold">{viewLabel}</span>
-                <span className="text-[var(--fs-tiny)] opacity-60">{params.horizontalAngle}° / {params.pitchAngle}° · {params.cameraDistance.toFixed(1)} {distanceLabel(params.cameraDistance)}</span>
+                <span className="text-[var(--fs-tiny)] opacity-60">{params.horizontalAngle}° / {params.pitchAngle}° · {params.cameraDistance.toFixed(1)} {describeAngleDistance(params.cameraDistance)}</span>
                 <span className="flex-1" />
                 <button type="button" className="flex h-8 items-center gap-1.5 rounded-[var(--dock-item-radius)] px-2 text-[var(--fs-label)] font-medium transition hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setParams(defaultParams)}><RotateCcw className="size-3.5" />重置</button>
                 <motion.button type="button" whileHover={reducedMotion ? undefined : { y: -1 }} whileTap={reducedMotion ? undefined : { scale: 0.97 }} className="canvas-angle-generate flex h-8 items-center gap-1.5 rounded-[var(--dock-item-radius)] px-3 text-[var(--fs-label)] font-semibold" style={{ background: theme.node.activeStroke, color: theme.node.panel }} onClick={() => onConfirm(params)}><Send className="size-3.5" />生成新角度</motion.button>

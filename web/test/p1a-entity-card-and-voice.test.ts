@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { entityCardAiGenerateRoleAndLabel } from "../src/components/assets/entity-card-ai-generate-popover";
 import { resolveCanvasNodeGenerationPreview } from "../src/components/canvas/canvas-node-generation";
 import { hydrateNodeGenerationContext } from "../src/components/canvas/canvas-node-generation-hydrate";
 import { audioModelReferenceLimits, resolveEffectiveAudioNodeState } from "../src/lib/audio-mode-bundle";
 import { renderAudioCharacterVoiceBindings } from "../src/lib/canvas/generation-reference-contract";
-import { buildEntityCardDraftFromNode, buildEntityCardGeneratePrompt, ENTITY_REPRESENTATION_ROLES } from "../src/lib/entity-card";
+import { buildEntityCardDraftFromNode } from "../src/lib/entity-card";
 import { modelCompatibilityError } from "../src/lib/model-selection";
 import { prepareAudioRetryConfig } from "../src/pages/canvas/canvas-generation-retry-plan";
 import { useAssetStore } from "../src/stores/use-asset-store";
@@ -105,24 +104,6 @@ describe("P1-A 主体卡与角色音色注入", () => {
         const propDraft = buildEntityCardDraftFromNode(namedPropNode, "prop");
         expect(propDraft.title).toBe("旧黄铜怀表");
         expect(propDraft.definition?.description).toContain("米白色风衣");
-    });
-
-    test("AI 出图预设为不同主体类别生成合法的 role 和提示词", () => {
-        const portrait = buildEntityCardGeneratePrompt("character", "林晚", { appearance: "齐肩黑发" }, "portrait");
-        const turnaround = buildEntityCardGeneratePrompt("character", "林晚", { appearance: "齐肩黑发" }, "turnaround");
-        expect(portrait).toContain("9:16");
-        expect(portrait).toContain("定妆主图");
-        expect(turnaround).toContain("16:9");
-        expect(turnaround).toContain("三视图");
-        expect(turnaround).toContain("林晚");
-
-        for (const cat of ["character", "environment", "prop"] as const) {
-            const allowedRoles = ENTITY_REPRESENTATION_ROLES[cat].map((item) => item.value);
-            const p = entityCardAiGenerateRoleAndLabel(cat, "portrait");
-            const t = entityCardAiGenerateRoleAndLabel(cat, "turnaround");
-            expect(allowedRoles).toContain(p.role);
-            expect(allowedRoles).toContain(t.role);
-        }
     });
 
     test("audio 模式支持角色卡绑定音频参考样本，自动注入 referenceAudios 并跳过人像图回退", async () => {

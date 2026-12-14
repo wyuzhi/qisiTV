@@ -13,20 +13,20 @@ const lifecycle = readFileSync(new URL("../src/pages/canvas/use-canvas-project-l
 test("local project library exposes the complete local workspace lifecycle", () => {
     expect(libraryPage).toContain("useCanvasStore");
     expect(libraryPage).toContain("beginLocalCanvasProject");
-    expect(libraryPage).toContain("新建文件夹");
+    expect(libraryPage).toContain("新建项目");
     expect(libraryPage).toContain("回收站");
     expect(libraryPage).toContain("导入");
     expect(libraryPage).toContain("exportCanvasProjects");
     expect(libraryPage).toContain("搜索项目");
-    expect(libraryPage).toContain('createCanvasLibraryFolder("未命名文件夹")');
-    expect(libraryPage).toContain('title="重命名文件夹"');
+    expect(libraryPage).toContain('createCanvasLibraryFolder("未命名项目")');
+    expect(libraryPage).toContain('title="命名项目"');
     expect(libraryPage).not.toContain('title={editingFolderId ? "重命名文件夹" : "新建文件夹"}');
-    expect(libraryPage).toContain('const visibleFolders = !archivedView && folderFilter === "all" ? folders : [];');
+    expect(libraryPage).toContain('const visibleFolders = !archivedView && effectiveFolderFilter === "all" ? folders : [];');
     expect(libraryPage).toContain("archiveWorkspaceProjectWithToast");
     expect(libraryPage).toContain("已归档");
     expect(libraryPage).not.toContain("window.prompt(\"文件夹名称\"");
     expect(card).toContain("重命名");
-    expect(card).toContain("移动至文件夹");
+    expect(card).toContain("移入项目");
     expect(card).toContain("创建副本");
     expect(card).toContain("删除");
     expect(recycleBin).toContain("恢复到项目列表");
@@ -39,6 +39,7 @@ test("local project library exposes the complete local workspace lifecycle", () 
     expect(exportTypes).toContain("CanvasFolder & { coverPath?: string");
     expect(deleteDialog).not.toContain('import.meta.env.VITE_CANVAS_LOCAL_MODE !== "false"');
     expect(deleteDialog).toContain("deleteWorkspaceCanvasProjects");
-    expect(lifecycle).toContain("createWorkspaceCanvasProject");
-    expect(lifecycle).toContain("deleteWorkspaceCanvasProjects");
+    expect(lifecycle).toContain("renameCurrentProject");
+    expect(libraryPage).toContain("duplicateWorkspaceCanvasProject");
+    expect(libraryPage).toContain("deleteWorkspaceProjectFolder");
 });

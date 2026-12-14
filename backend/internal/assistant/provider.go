@@ -40,15 +40,16 @@ type Provider struct {
 	ChannelID   string
 	ChannelName string
 	// Model 是渠道内的模型 id（不含 channel:: 前缀）；ModelKey 是配置里的原值。
-	Model           string
-	ModelKey        string
-	Protocol        string
-	BaseURL         string
-	APIKey          string
-	Headers         []outbound.OutboundHeader
-	ContextWindow   int
-	MaxTokens       int
-	InputModalities []string
+	Model            string
+	ModelKey         string
+	Protocol         string
+	BaseURL          string
+	APIKey           string
+	Headers          []outbound.OutboundHeader
+	ContextWindow    int
+	MaxTokens        int
+	InputModalities  []string
+	ReasoningEfforts []string
 }
 
 // Fingerprint 是「当前生效的供应商配置」的稳定指纹：变化即说明宿主环境已过期。
@@ -59,6 +60,7 @@ func (p Provider) Fingerprint() string {
 		p.ChannelID, p.Model, p.BaseURL, p.Protocol, hex.EncodeToString(sum[:]),
 		strconv.Itoa(p.ContextWindow), strconv.Itoa(p.MaxTokens),
 		strings.Join(p.InputModalities, ","),
+		strings.Join(p.ReasoningEfforts, ","),
 	}
 	for _, header := range p.Headers {
 		hSum := sha256.Sum256([]byte(header.Name + "\x01" + header.Value))

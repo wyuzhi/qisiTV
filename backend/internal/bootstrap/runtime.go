@@ -78,6 +78,7 @@ type Runtime struct {
 	started                atomic.Bool
 	closed                 atomic.Bool
 	safeModeRequested      atomic.Bool
+	migratingFlag          *atomic.Bool
 	closeOnce              sync.Once
 	closedCh               chan struct{}
 	workspaceBootstrapOnce sync.Once
@@ -212,6 +213,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		return nil, beefTVErr
 	}
 	svc.SetBeefTV(beefTVConnection)
+	storageCleanupSvc, migratingFlag := wireStorageCleanup(cfg.DataDir, repo, svc)
 	allowedLocalMountRoots := cfg.LocalMountAllowedRoots
 	if len(allowedLocalMountRoots) == 0 && cfg.Profile != ProfileDesktop {
 		allowedLocalMountRoots = localmount.ParseAllowedRoots(os.Getenv("CANVAS_LOCAL_MOUNT_ROOTS"))
@@ -295,6 +297,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	}
 	workspaceSettingsSvc := workspacesettings.NewService(svc.DataDir())
 	transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
+	svc.SetLocalWorkerConcurrencyProvider(workspaceSettingsSvc.TaskWorkerConcurrency)
 	assistantHostOpts := assistantruntime.OptionsFromService(svc)
 	assistantHostOpts.OnLifecycle = func(ev assistantruntime.LifecycleEvent) {
 		if traces := svc.SupportTrace(); traces != nil && ev.Reason != "" {
@@ -317,7 +320,11 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	})
 	svc.SetAssistantContinuationSubmitter(canvasHandler.AssistantContinuationSubmitter(svc, assistantHost))
 	api := router.Group("/api")
-	status := newSystemStatus(db, svc, true)
+	statusDB := readDB
+	if statusDB == nil {
+		statusDB = db
+	}
+	status := newSystemStatus(statusDB, svc, true)
 	registerSystemStatusRoutes(api, status)
 	var opsRegistry *agentops.Registry
 	canvasHandler.RegisterDesktopCanvasAPIWithDependencies(api, svc, canvasHandler.RuntimeDependencies{
@@ -328,6 +335,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		Tasks:              localRoot.Tasks,
 		Generation:         localRoot.Generation,
 		BeefTV:             beefTVConnection,
+		StorageCleanup:     storageCleanupSvc,
 		WorkspaceSettings:  workspaceSettingsSvc,
 		AssistantHost:      assistantHost,
 		ReadDB:             readDB,
@@ -374,6 +382,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		serveErr:               make(chan error, 1),
 		closedCh:               make(chan struct{}),
 		workspaceBootstrapDone: make(chan struct{}),
+		migratingFlag:          migratingFlag,
 	}
 	rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/media/") {
@@ -720,10 +729,6 @@ func (r *Runtime) SetLocalMountDirTokenResolver(resolver localmount.DirTokenReso
 	if r != nil && r.localMounts != nil {
 		r.localMounts.SetDirTokenResolver(resolver)
 	}
-}
-
-func (r *Runtime) PrepareStorageMigration(ctx context.Context) (func(), error) {
-	return r.service.PrepareStorageMigration(ctx)
 }
 
 func (r *Runtime) cancelAssistantStartup() chan struct{} {

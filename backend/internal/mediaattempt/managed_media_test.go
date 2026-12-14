@@ -3,13 +3,14 @@ package mediaattempt
 import (
 	"context"
 	"encoding/json"
-	"qisitv/backend/internal/beeftv"
-	"qisitv/backend/internal/database"
-	"qisitv/backend/internal/model"
-	"qisitv/backend/internal/repository"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/database"
+	"qisitv/backend/internal/generation"
+	"qisitv/backend/internal/model"
+	"qisitv/backend/internal/repository"
 	"testing"
 	"time"
 
@@ -120,5 +121,132 @@ func TestManagedMediaActiveStageAndObserveTiming(t *testing.T) {
 	}
 	if observedElapsed < 20*time.Millisecond {
 		t.Fatalf("expected observedElapsed >= 20ms, got %v", observedElapsed)
+	}
+}
+
+func TestUserConcurrencyLimitDoesNotDeferImageRecoveryWhileBare429Does(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "test.db")),
+		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := database.MigrateLocalSchema(db); err != nil {
+		t.Fatalf("migrate schema: %v", err)
+	}
+	repo := repository.New(db)
+	now := time.Now()
+	task := model.Task{
+		ID:        "task-img-concurrency",
+		UserID:    "u1",
+		Type:      "canvas_image",
+		Status:    model.TaskStatusRunning,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	attempt := model.RouteAttempt{
+		ID:            "attempt-img-1",
+		TaskID:        task.ID,
+		RouteRun:      1,
+		AttemptNumber: 1,
+		ChannelID:     beeftv.ChannelID,
+		Status:        "running",
+		StartedAt:     now,
+	}
+	if err := db.Create(&attempt).Error; err != nil {
+		t.Fatalf("create attempt: %v", err)
+	}
+	sub := model.ImageSubmission{
+		AttemptID: attempt.ID,
+		TaskID:    task.ID,
+		UserID:    task.UserID,
+		SendCount: 1,
+		CreatedAt: now,
+	}
+	if err := db.Create(&sub).Error; err != nil {
+		t.Fatalf("create image submission: %v", err)
+	}
+
+	svc := &Service{repo: repo}
+	concurrencyErr := &beeftv.MediaHTTPError{
+		StatusCode: http.StatusTooManyRequests,
+		LimitScope: "relay-user",
+		TaskError: beeftv.MediaTaskError{
+			Code:     "user_concurrency_limit_reached",
+			Category: "rate_limit",
+			Message:  "当前账号最多允许 50 个并发请求，请稍后重试",
+		},
+	}
+	if !ImageTaskEnded(concurrencyErr) {
+		t.Fatalf("expected ImageTaskEnded=true for user_concurrency_limit_reached")
+	}
+	if svc.ShouldDeferImageRecovery(task, concurrencyErr, false) {
+		t.Fatalf("user_concurrency_limit_reached must not defer image recovery into GET 404 loop")
+	}
+
+	bare429 := &beeftv.MediaHTTPError{
+		StatusCode: http.StatusTooManyRequests,
+		Body:       `{"error":{"message":"rate limited"}}`,
+	}
+	if ImageTaskEnded(bare429) {
+		t.Fatalf("expected ImageTaskEnded=false for bare 429")
+	}
+	if !svc.ShouldDeferImageRecovery(task, bare429, false) {
+		t.Fatalf("bare 429 must still defer managed image recovery to protect billing safety")
+	}
+
+	for _, code := range []string{"external_api_concurrency_limit_reached", "external_api_ipm_limit_reached", "external_api_rpm_limit_reached"} {
+		limitErr := &beeftv.MediaHTTPError{
+			StatusCode: http.StatusTooManyRequests,
+			TaskError:  beeftv.MediaTaskError{Code: code, Category: "rate_limit", Message: "limit reached"},
+		}
+		if !ImageTaskEnded(limitErr) {
+			t.Fatalf("expected ImageTaskEnded=true for %s", code)
+		}
+		if svc.ShouldDeferImageRecovery(task, limitErr, false) {
+			t.Fatalf("%s must not defer image recovery into GET 404 loop", code)
+		}
+	}
+
+	// Non-managed/BYOK image 429 concurrency retry accepts ONLY proven pre-handler BeefTV
+	// concurrency signals carrying no job/task id, never arbitrary upstream concurrency codes.
+	for _, positive := range []generation.HTTPError{
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"external_api_concurrency_limit_reached","message":"外部 API Key 已达到并发上限，请稍后重试"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"user_concurrency_limit_reached","message":"当前账号已达到并发上限，请稍后重试"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"","message":"外部 API Key 已达到并发上限，请稍后重试"}}`,
+			LimitScope: "external-api-concurrency",
+		},
+	} {
+		if !DefiniteImageThrottle(positive) {
+			t.Fatalf("expected DefiniteImageThrottle=true for proven pre-handler BeefTV concurrency 429: %+v", positive)
+		}
+	}
+	for _, negative := range []generation.HTTPError{
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"InflightBatchsizeExceeded","message":"too many inflight requests"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"media_request_capacity_exceeded","message":"capacity exceeded"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"task_id":"job-123","error":{"code":"external_api_concurrency_limit_reached","message":"limit reached"}}`,
+		},
+	} {
+		if DefiniteImageThrottle(negative) {
+			t.Fatalf("expected DefiniteImageThrottle=false for unproven/job-bearing concurrency 429: %+v", negative)
+		}
 	}
 }

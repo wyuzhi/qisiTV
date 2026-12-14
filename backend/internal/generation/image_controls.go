@@ -65,7 +65,12 @@ func applyDeclaredImageControls(profile *ImageCapabilityConfig, config Config, o
 		"output_format":       effectiveFormat,
 		"layer_decomposition": effectiveLayers,
 	}
+	sizeParam := strings.ToLower(strings.TrimSpace(profile.Size.Parameter))
+	sizeOwnsAspectRatio := sizeParam == "aspect_ratio" || (sizeParam == "size" && len(profile.Size.Presets) > 0)
 	for key, spec := range profile.Controls {
+		if sizeOwnsAspectRatio && key == "aspect_ratio" {
+			continue
+		}
 		raw, exists := config.ImageControls[key]
 		if !exists || raw == nil {
 			continue

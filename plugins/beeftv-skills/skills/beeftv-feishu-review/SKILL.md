@@ -1,6 +1,6 @@
 ---
 name: beeftv-feishu-review
-description: 当需要将飞书文档评论、飞书多维表格审片记录与 BeefTV 画布镜头联动改稿，并在用户确认后把修改回执写回飞书时使用。
+description: 仅限已连接飞书 MCP 时使用：拉取飞书文档评论或多维表格审片记录，映射 BeefTV 画布镜头低成本改稿，并在用户确认外部确认卡后回写飞书。不适合无飞书 MCP 连接时的纯画布审片修复（走 beeftv-media-review）。
 ---
 
 # 飞书审片意见联动改稿

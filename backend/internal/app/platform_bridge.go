@@ -50,6 +50,9 @@ func (s *Service) platformDomain() *platform.Service {
 	})
 	return s.platform
 }
+func (s *Service) SetLocalWorkerConcurrencyProvider(fn func() int) {
+	s.platformDomain().SetLocalWorkerConcurrencyProvider(fn)
+}
 func (s *Service) RuntimePolicy() (RuntimePolicySetting, error) {
 	return s.platformDomain().RuntimePolicy()
 }

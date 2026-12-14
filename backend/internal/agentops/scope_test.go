@@ -52,10 +52,14 @@ func TestAssistantScopeAllowsOnlyVerifiedResources(t *testing.T) {
 		{"未引用素材不可读", "asset.get", `{"assetId":"asset-other"}`, true},
 		{"当前节点媒体可检查", "media.overview", `{"canvasId":"canvas-a","nodeId":"node-a"}`, false},
 		{"关联素材媒体可检查", "media.check", `{"canvasId":"canvas-a","assetId":"asset-ref"}`, false},
+		{"附带资源媒体可检查", "media.overview", `{"canvasId":"canvas-a","resourceId":"res-doc"}`, false},
+		{"未附带资源媒体不可检查", "media.overview", `{"canvasId":"canvas-a","resourceId":"res-other"}`, true},
 		{"未引用媒体不可检查", "media.inspect", `{"canvasId":"canvas-a","assetId":"asset-other"}`, true},
 		{"额外画布媒体不可检查", "media.overview", `{"canvasId":"canvas-b","nodeId":"node-b"}`, true},
 		{"当前节点可委托审片", "media.review", `{"canvasId":"canvas-a","nodeId":"node-a"}`, false},
 		{"关联素材可委托审片", "media.review", `{"canvasId":"canvas-a","assetId":"asset-ref"}`, false},
+		{"附带资源可委托审片", "media.review", `{"canvasId":"canvas-a","resourceId":"res-doc"}`, false},
+		{"未附带资源不可委托审片", "media.review", `{"canvasId":"canvas-a","resourceId":"res-other"}`, true},
 		{"未引用素材不可委托审片", "media.review", `{"canvasId":"canvas-a","assetId":"asset-other"}`, true},
 		{"额外画布不可委托审片", "media.review", `{"canvasId":"canvas-b","nodeId":"node-b"}`, true},
 		{"审片来源不可歧义", "media.review", `{"canvasId":"canvas-a","nodeId":"node-a","assetId":"asset-ref"}`, true},
@@ -208,11 +212,11 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 	agentops.RegisterDefaultOps(registry)
 	var typedNil *agentops.AssistantScope
 	listed := registry.List(agentops.Caller{Kind: agentops.CallerManual, Scope: typedNil})
-	if len(listed) != 89 {
+	if len(listed) != 95 {
 		t.Fatalf("空指针范围不应收窄目录，得到 %d", len(listed))
 	}
 	empty := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{}, false))
-	if len(empty) != 79 {
+	if len(empty) != 85 {
 		t.Fatalf("空助手范围应只露出助手集合，得到 %d", len(empty))
 	}
 	if got := registry.List(agentops.AssistantCaller(nil, false)); len(got) != 0 {
@@ -223,19 +227,40 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 	registry := agentops.NewRegistry(nil, nil)
 	agentops.RegisterDefaultOps(registry)
-	for mode, want := range map[string]int{"read-only": 38, "canvas": 79, "full-access": 83} {
+	for mode, want := range map[string]int{"read-only": 42, "canvas": 85, "full-access": 89} {
 		descriptors := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{PermissionMode: mode}, false))
 		if len(descriptors) != want {
 			t.Fatalf("%s catalog=%d want=%d", mode, len(descriptors), want)
 		}
 		bound := false
+		splitShots := false
+		storageInspect := false
+		storageCleanup := false
 		for _, d := range descriptors {
 			if d.ID == "canvas.node.bind_asset" {
 				bound = true
 			}
+			if d.ID == "canvas.video.split_shots" {
+				splitShots = true
+			}
+			if d.ID == "workspace.storage.inspect" {
+				storageInspect = true
+			}
+			if d.ID == "workspace.storage.cleanup" {
+				storageCleanup = true
+			}
 		}
 		if bound != (mode != "read-only") {
 			t.Fatalf("%s binding visibility=%v", mode, bound)
+		}
+		if splitShots != (mode != "read-only") {
+			t.Fatalf("%s canvas.video.split_shots visibility=%v", mode, splitShots)
+		}
+		if !storageInspect {
+			t.Fatalf("%s should expose read-only workspace.storage.inspect", mode)
+		}
+		if storageCleanup != (mode != "read-only") {
+			t.Fatalf("%s workspace.storage.cleanup visibility=%v", mode, storageCleanup)
 		}
 	}
 }

@@ -83,8 +83,20 @@ func LegacyVideoBody(input LegacyVideoInput) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	dropUnassignedFrameImages := false
+	if metadata["operation"] == "image_to_video" {
+		for _, ref := range refs {
+			if ref.Kind == "image" && (ref.Role == "first_frame" || ref.Role == "last_frame" || ref.Role == "middle_frame") {
+				dropUnassignedFrameImages = true
+				break
+			}
+		}
+	}
 	content := make([]map[string]any, 0, len(refs))
 	for _, ref := range refs {
+		if dropUnassignedFrameImages && ref.Kind == "image" && ref.Role == "reference_image" {
+			continue
+		}
 		if ref.URL == "" {
 			return nil, ErrReferencesNotUploaded
 		}

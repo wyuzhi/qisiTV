@@ -48,9 +48,9 @@ func registerCanvasVideoSmartEraseOp(r *Registry) {
 			`"expectedRevision":{"type":"integer","minimum":0,"description":"提交创建擦除结果节点时必填的当前画布 revision（estimateOnly:true 时可省略）"},` +
 			`"estimateOnly":{"type":"boolean","description":"为 true 时仅免费询价，不修改画布、不扣费"},` +
 			`"eraseType":{"type":"string","enum":["subtitle","watermark","privacy"],"description":"擦除模式：subtitle 去字幕（默认）、watermark 去水印、privacy 隐私打码"},` +
-			`"eraseMethod":{"type":"string","enum":["auto","custom"],"description":"区域模式：auto 自动识别或 custom 自定义归一化矩形区域（省略时按服务端能力默认选择）"},` +
-			`"subtitleModel":{"type":"string","description":"可选去字幕模型"},` +
-			`"watermarkModel":{"type":"string","description":"可选去水印模型"},` +
+			`"eraseMethod":{"type":"string","enum":["auto","custom"],"description":"区域模式：auto 自动识别或 custom 自定义归一化矩形区域；传入 region 时自动使用 custom。去角标/文字水印推荐 custom + 略宽于水印的 region + watermarkModel=\"basic\"（auto 仅覆盖常见电视台台标，普通文字角标易漏检）"},` +
+			`"subtitleModel":{"type":"string","description":"可选去字幕模型（standard 标准 / area 区域 / mega 增强）"},` +
+			`"watermarkModel":{"type":"string","description":"可选去水印模型（basic 基础去水印，框选去水印默认首选且实测清除干净；advanced 高级模型）"},` +
 			`"privacyModel":{"type":"string","description":"可选隐私保护模型"},` +
 			`"privacyTargets":{"type":"array","items":{"type":"string"},"description":"隐私打码目标列表（如 face、plate）"},` +
 			`"region":{"type":"object","additionalProperties":false,"properties":{"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","minimum":0.01,"maximum":1},"height":{"type":"number","minimum":0.01,"maximum":1}},"required":["x","y","width","height"],"description":"eraseMethod 为 custom 时的归一化擦除框（0–1，含 x/y/width/height）"},` +
@@ -91,6 +91,10 @@ func normalizeSmartEraseRequest(
 		return generation.SubtitleEraseRequest{}, InvalidArg("invalid_erase_type", "eraseType 仅支持 subtitle、watermark 或 privacy")
 	}
 	eraseMethod := strings.ToLower(strings.TrimSpace(args.EraseMethod))
+	// 传入自定义擦除框但未显式写 eraseMethod 时自动切换为 custom，避免上游默认回退 auto 丢弃框选坐标。
+	if eraseMethod == "" && args.Region != nil {
+		eraseMethod = "custom"
+	}
 	// 未指定时保持空值，让上游 ValidateSmartEraseRequestCapabilities 按实时可用能力选择默认方式。
 	if eraseMethod != "" && eraseMethod != "auto" && eraseMethod != "custom" {
 		return generation.SubtitleEraseRequest{}, InvalidArg("invalid_erase_method", "eraseMethod 仅支持 auto 或 custom")
@@ -129,11 +133,53 @@ func normalizeSmartEraseRequest(
 		)
 		caps := processor.VideoSubtitleEraseCapabilities(capCtx)
 		cancel()
+		// 框选去水印默认优先选用 basic（实测去文字/角标水印干净且性价比最高），仅在服务端实际开放时生效。
+		if req.EraseType == "watermark" && req.EraseMethod == "custom" && req.WatermarkModel == "" {
+			if smartEraseCapsAllowWatermarkModel(caps, "basic") {
+				req.WatermarkModel = "basic"
+			}
+		}
 		if err := generation.ValidateSmartEraseRequestCapabilities(&req, caps); err != nil {
 			return generation.SubtitleEraseRequest{}, mapDomainError(err)
 		}
+	} else if req.EraseType == "watermark" && req.EraseMethod == "custom" && req.WatermarkModel == "" {
+		req.WatermarkModel = "basic"
 	}
 	return req, nil
+}
+
+func smartEraseCapsAllowWatermarkModel(caps map[string]any, modelName string) bool {
+	if caps == nil {
+		return true
+	}
+	loaded, _ := caps["capabilitiesLoaded"].(bool)
+	if !loaded {
+		return true
+	}
+	switch list := caps["watermarkModels"].(type) {
+	case []string:
+		if len(list) == 0 {
+			return true
+		}
+		for _, item := range list {
+			if strings.EqualFold(strings.TrimSpace(item), modelName) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		if len(list) == 0 {
+			return true
+		}
+		for _, raw := range list {
+			if s, ok := raw.(string); ok && strings.EqualFold(strings.TrimSpace(s), modelName) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func videoSmartEraseTargetDigest(canvasID, nodeID, resourceID string, req generation.SubtitleEraseRequest) string {
@@ -268,7 +314,7 @@ func opCanvasVideoSmartErase(ctx *Context, raw json.RawMessage) (any, error) {
 		if estErr != nil {
 			return nil, mapDomainError(estErr)
 		}
-		return map[string]any{
+		out := map[string]any{
 			"canvasId":     args.CanvasID,
 			"nodeId":       args.NodeID,
 			"resourceId":   resourceID,
@@ -277,7 +323,17 @@ func opCanvasVideoSmartErase(ctx *Context, raw json.RawMessage) (any, error) {
 			"estimateOnly": true,
 			"estimatedCny": extractQuoteAmountCNY(quote),
 			"estimate":     quote,
-		}, nil
+		}
+		if erReq.SubtitleModel != "" {
+			out["subtitleModel"] = erReq.SubtitleModel
+		}
+		if erReq.WatermarkModel != "" {
+			out["watermarkModel"] = erReq.WatermarkModel
+		}
+		if erReq.PrivacyModel != "" {
+			out["privacyModel"] = erReq.PrivacyModel
+		}
+		return out, nil
 	}
 
 	label := smartEraseLabel(erReq.EraseType)
@@ -331,9 +387,23 @@ func opCanvasVideoSmartErase(ctx *Context, raw json.RawMessage) (any, error) {
 				reqCopy,
 			)
 		},
-		ExtraResult: map[string]any{
-			"eraseType":   erReq.EraseType,
-			"eraseMethod": erReq.EraseMethod,
-		},
+		ExtraResult: buildSmartEraseExtraResult(erReq),
 	})
+}
+
+func buildSmartEraseExtraResult(req generation.SubtitleEraseRequest) map[string]any {
+	out := map[string]any{
+		"eraseType":   req.EraseType,
+		"eraseMethod": req.EraseMethod,
+	}
+	if req.SubtitleModel != "" {
+		out["subtitleModel"] = req.SubtitleModel
+	}
+	if req.WatermarkModel != "" {
+		out["watermarkModel"] = req.WatermarkModel
+	}
+	if req.PrivacyModel != "" {
+		out["privacyModel"] = req.PrivacyModel
+	}
+	return out
 }

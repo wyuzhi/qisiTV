@@ -178,6 +178,7 @@ func TestVideoCapabilityPreservesDeclarativeControlFieldsAcrossRoundTrip(t *test
 	enabled := true
 	disabled := false
 	profile := DefaultModelCapabilityConfigForModel("openai-videos", "opaque-future-video")
+	profile.Video.LastFrameOnly = &enabled
 	profile.Video.MiddleFrame = &enabled
 	profile.Video.ReferenceOrder = &disabled
 	profile.Video.PreferReferenceMode = &enabled
@@ -203,7 +204,7 @@ func TestVideoCapabilityPreservesDeclarativeControlFieldsAcrossRoundTrip(t *test
 		t.Fatalf("ModelCapabilityConfigToMap failed: %v", err)
 	}
 	videoMap, _ := mapped["video"].(map[string]any)
-	if videoMap["middleFrame"] != true || videoMap["referenceOrder"] != false || videoMap["preferReferenceMode"] != true {
+	if videoMap["lastFrameOnly"] != true || videoMap["middleFrame"] != true || videoMap["referenceOrder"] != false || videoMap["preferReferenceMode"] != true {
 		t.Fatalf("flags lost in map projection: %#v", videoMap)
 	}
 	controlsMap, _ := videoMap["controls"].(map[string]any)
@@ -218,8 +219,42 @@ func TestVideoCapabilityPreservesDeclarativeControlFieldsAcrossRoundTrip(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Video == nil || decoded.Video.MiddleFrame == nil || !*decoded.Video.MiddleFrame || decoded.Video.ReferenceOrder == nil || *decoded.Video.ReferenceOrder || decoded.Video.PreferReferenceMode == nil || !*decoded.Video.PreferReferenceMode || !decoded.Video.Controls.HasAny() {
+	if decoded.Video == nil || decoded.Video.LastFrameOnly == nil || !*decoded.Video.LastFrameOnly || decoded.Video.MiddleFrame == nil || !*decoded.Video.MiddleFrame || decoded.Video.ReferenceOrder == nil || *decoded.Video.ReferenceOrder || decoded.Video.PreferReferenceMode == nil || !*decoded.Video.PreferReferenceMode || !decoded.Video.Controls.HasAny() {
 		t.Fatalf("decoded declarative fields mismatch: %#v", decoded.Video)
+	}
+
+	videoJSON, err := json.Marshal(videoMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, ok := NormalizeCatalogVideoCapability(videoJSON)
+	if !ok || normalized["lastFrameOnly"] != true {
+		t.Fatalf("NormalizeCatalogVideoCapability lost lastFrameOnly: ok=%v got=%#v", ok, normalized)
+	}
+	badLastFrameOnly := map[string]any{}
+	for k, v := range videoMap {
+		badLastFrameOnly[k] = v
+	}
+	badLastFrameOnly["lastFrameOnly"] = "yes"
+	badJSON, err := json.Marshal(badLastFrameOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := NormalizeCatalogVideoCapability(badJSON); ok {
+		t.Fatal("non-boolean lastFrameOnly accepted")
+	}
+	compactedTrue := compactVideoCapabilityMap(normalized, 0)
+	if compactedTrue["lastFrameOnly"] != true {
+		t.Fatalf("compactVideoCapabilityMap dropped true lastFrameOnly: %#v", compactedTrue)
+	}
+	falseMap := map[string]any{}
+	for k, v := range normalized {
+		falseMap[k] = v
+	}
+	falseMap["lastFrameOnly"] = false
+	compactedFalse := compactVideoCapabilityMap(falseMap, 0)
+	if _, present := compactedFalse["lastFrameOnly"]; present {
+		t.Fatalf("compactVideoCapabilityMap kept false lastFrameOnly: %#v", compactedFalse)
 	}
 
 	invalidExpansion := *profile.Video

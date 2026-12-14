@@ -3,7 +3,6 @@ import { App, Button, Input, Select } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
-import { EntityCardAiGeneratePopover } from "@/components/assets/entity-card-ai-generate-popover";
 import { EntityCardRepresentationsSection, EntityCategoryGlyph } from "@/components/assets/entity-card-representations-section";
 import { EntityCardVersionLockBar } from "@/components/assets/entity-card-version-lock-bar";
 import { EntityCardVoiceSection } from "@/components/assets/entity-card-voice-section";
@@ -604,26 +603,6 @@ export function EntityCardModal({
                     <EntityCardRepresentationsSection
                         category={category}
                         readOnly={contentLocked}
-                        aiGenerateTrigger={
-                            <EntityCardAiGeneratePopover
-                                category={category}
-                                title={title}
-                                definition={definition}
-                                primaryRep={representations[0] || null}
-                                disabled={contentLocked || remainingSlots <= 0 || uploadingImages || saving}
-                                projectId={defaultCanvasId}
-                                onGenerated={(rep) => {
-                                    void ensurePersistableImageRep({
-                                        url: rep.url || "",
-                                        storageKey: rep.storageKey,
-                                        width: rep.width,
-                                        height: rep.height,
-                                        role: rep.role,
-                                        label: rep.label,
-                                    });
-                                }}
-                            />
-                        }
                         title={title}
                         representations={representations}
                         activeRep={activeRep}

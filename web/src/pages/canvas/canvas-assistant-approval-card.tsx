@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import type {
     AssistantPendingApproval,
-    AssistantProductionMandate,
     CreateAssistantMandateInput,
 } from "@/services/api/agent-assistant";
 
@@ -245,38 +244,6 @@ export function CanvasAssistantApprovalCard({
                     拒绝
                 </Button>
             </div>
-        </div>
-    );
-}
-
-type MandateBarProps = {
-    mandate: AssistantProductionMandate | null | undefined;
-    busy?: boolean;
-    readOnly?: boolean;
-    onRevoke: () => void;
-};
-
-export function CanvasAssistantMandateBar({ mandate, busy = false, readOnly = false, onRevoke }: MandateBarProps) {
-    if (!mandate || mandate.status !== "active") return null;
-    const unquotedNote = mandate.maxUnquotedCount > 0
-        ? ` · 无报价余 ${mandate.remainingUnquoted}/${mandate.maxUnquotedCount} 次`
-        : "";
-    return (
-        <div className="canvas-assistant-mandate-bar" role="status" aria-label="当前制作预算包">
-            <div className="canvas-assistant-mandate-info">
-                <span className="canvas-assistant-proposal-status-row">
-                    <span className="canvas-assistant-status-dot" data-tone="active" aria-hidden="true" />
-                    <span>本片预算包生效中</span>
-                </span>
-                <span className="canvas-assistant-meta">
-                    {`剩余 ${formatMandateCny(mandate.remainingCny)} / 上限 ${formatMandateCny(mandate.maxAmountCny)}（已用 ${formatMandateCny(mandate.spentAmountCny)}，预留 ${formatMandateCny(mandate.reservedAmountCny)}${unquotedNote}）`}
-                </span>
-            </div>
-            {!readOnly ? (
-                <Button size="small" loading={busy} onClick={onRevoke}>
-                    撤销预算包
-                </Button>
-            ) : null}
         </div>
     );
 }

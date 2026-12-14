@@ -553,6 +553,7 @@ export function useCanvasProjectMediaAndSelection({
         canEditGenerationInput: readOnly ? undefined : canEditGenerationInput,
         askVideoAtTime: readOnly || !onRequestAssistantDraft ? undefined : askVideoAtTime,
         sendAnnotationToAssistant: readOnly || !onRequestAssistantDraft ? undefined : sendAnnotationToAssistant,
+        spawnReversePromptVideoNodes: readOnly ? undefined : mediaTools.spawnReversePromptVideoNodes,
     });
 
     const cancelImageCrop = useCallback(() => setCropNodeId(null), [setCropNodeId]);

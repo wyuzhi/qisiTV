@@ -732,6 +732,26 @@ func ResolveAuthorizedOrderForTurnInTx(tx *gorm.DB, userID, canvasID, turnID str
 	return LookupConfirmedOrderPlanInTx(tx, userID, canvasID, cont.SourceTurnID, cont.ProposalID)
 }
 
+func ProductionTaskKey(plan GenerationAuthorization, nodeID string) string {
+	return "proposal:" + plan.ProposalID + ":" + nodeID
+}
+
+func ProductionTaskKeys(plan GenerationAuthorization, targets []GenerationTarget) []string {
+	keys := make([]string, len(targets))
+	for i, target := range targets {
+		keys[i] = ProductionTaskKey(plan, target.NodeID)
+	}
+	return keys
+}
+
+func GenerationTargetNodeIDs(targets []GenerationTarget) []string {
+	ids := make([]string, len(targets))
+	for i, target := range targets {
+		ids[i] = target.NodeID
+	}
+	return ids
+}
+
 func ProductionTargetHash(target GenerationTarget) string {
 	encoded, _ := json.Marshal(NormalizeGenerationTarget(target))
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))

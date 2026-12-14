@@ -346,7 +346,7 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                 target.openSettings(section);
                 return true;
             }
-            if (section === "storage" || section === "channels" || section === "prompts") {
+            if (section === "storage" || section === "channels" || section === "prompts" || section === "mcp") {
                 navigateToSettings({ section });
                 return true;
             }

@@ -120,7 +120,9 @@ export function canvasMediaNodeSemanticLabel(node: CanvasNodeData | null | undef
 export function canOpenCanvasNodePromptPanel(node: CanvasNodeData | null | undefined): boolean {
     if (!node || node.metadata?.reusableWorkflow || node.metadata?.workflowSlot) return false;
     if (isCanvasMediaNode(node)) {
-        return canvasMediaNodeRole(node) === "generator" || canvasMediaNodeOrigin(node) === "generated";
+        return canvasMediaNodeRole(node) === "generator"
+            || canvasMediaNodeOrigin(node) === "generated"
+            || node.metadata?.generationResultPlacement === "replace-node";
     }
     // Generation is opt-in; viewers and containers never inherit a composer.
     return node.type === CanvasNodeType.Config || node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Skill || node.type === CanvasNodeType.Upscale;

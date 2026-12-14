@@ -82,9 +82,6 @@ func RequestProviderCancellation(ctx context.Context, repo *repository.Repositor
 	}
 	isUpscaleTask := input.Upscale != nil || task.IsUpscale() || UpscaleMediaType(input.Config.Model) != ""
 	isSubtitleEraseTask := input.SubtitleErase != nil || task.IsSubtitleErase() || IsSmartEraseModel(input.Config.Model)
-	if !SupportsProviderCancellation(input.Config.InterfaceType) && !isUpscaleTask && !isSubtitleEraseTask {
-		return MarkProviderCancellationUncertain(repo, task, providerCancellationUncertainMessage("当前上游协议不支持取消"), logTask)
-	}
 	requestCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	requestTask := *task
@@ -92,6 +89,10 @@ func RequestProviderCancellation(ctx context.Context, repo *repository.Repositor
 	requestTask.InputJSON = string(data)
 	if bindTaskCtx != nil {
 		requestCtx = bindTaskCtx(requestCtx, requestTask)
+	}
+	isOfficialTool := !IsCustomMediaToolInput(input) && (managedConnection(input.Config) || IsBeefTVVideoConfig(requestCtx, input.Config))
+	if !SupportsProviderCancellation(input.Config.InterfaceType) && !(isOfficialTool && (isUpscaleTask || isSubtitleEraseTask)) {
+		return MarkProviderCancellationUncertain(repo, task, providerCancellationUncertainMessage("当前上游协议不支持取消"), logTask)
 	}
 	requestCtx = WithProviderRequestKind(requestCtx, "cancel")
 
@@ -105,7 +106,7 @@ func RequestProviderCancellation(ctx context.Context, repo *repository.Repositor
 			if isUpscaleTask {
 				kind = "upscale"
 			}
-			if projection, qErr := managedMediaClient(requestCtx, input.Config).Query(requestCtx, taskRef, kind); qErr == nil && strings.TrimSpace(projection.TaskID) != "" {
+			if projection, qErr := envelopeMediaClient(requestCtx, input.Config).Query(requestCtx, taskRef, kind); qErr == nil && strings.TrimSpace(projection.TaskID) != "" {
 				cancelTargetID = strings.TrimSpace(projection.TaskID)
 				_ = repo.UpdateTaskImageJobID(task.ID, cancelTargetID)
 			}
@@ -117,9 +118,9 @@ func RequestProviderCancellation(ctx context.Context, repo *repository.Repositor
 
 	var cancelErr error
 	switch {
-	case isSubtitleEraseTask:
+	case isSubtitleEraseTask && isOfficialTool:
 		cancelErr = CancelSubtitleErase(requestCtx, input.Config, cancelTargetID)
-	case isUpscaleTask:
+	case isUpscaleTask && isOfficialTool:
 		cancelErr = CancelUpscale(requestCtx, input.Config, cancelTargetID)
 	default:
 		cancelErr = CancelProviderTask(requestCtx, input.Config, cancelTargetID)
@@ -168,6 +169,7 @@ func ReconcileProviderCancellation(ctx context.Context, repo *repository.Reposit
 	var providerStatus string
 	isSubtitleEraseTask := input.SubtitleErase != nil || task.IsSubtitleErase() || IsSmartEraseModel(input.Config.Model)
 	isUpscaleTask := input.Upscale != nil || task.IsUpscale() || UpscaleMediaType(input.Config.Model) != ""
+	isOfficialTool := !IsCustomMediaToolInput(input) && (managedConnection(input.Config) || IsBeefTVVideoConfig(queryCtx, input.Config))
 	if taskRef, managed := managedEnvelopeTaskRef(repo, task); managed && (isSubtitleEraseTask || isUpscaleTask) {
 		kind := "video"
 		if isUpscaleTask {
@@ -175,20 +177,20 @@ func ReconcileProviderCancellation(ctx context.Context, repo *repository.Reposit
 		}
 		qCtx := WithRequestKind(queryCtx, "poll")
 		var projection beeftv.MediaTask
-		projection, err = managedMediaClient(qCtx, input.Config).Query(qCtx, taskRef, kind)
+		projection, err = envelopeMediaClient(qCtx, input.Config).Query(qCtx, taskRef, kind)
 		if err == nil {
 			providerStatus = projection.Status
 			outcome = classifyManagedStatusCancellation(providerStatus)
 		}
 	} else {
 		switch {
-		case isSubtitleEraseTask:
+		case isSubtitleEraseTask && isOfficialTool:
 			targetID := firstNonEmpty(strings.TrimSpace(task.ProviderRequestID), strings.TrimSpace(task.ImageJobID))
 			providerStatus, err = QuerySubtitleEraseStatus(queryCtx, input.Config, targetID)
 			if err == nil {
 				outcome = classifyManagedStatusCancellation(providerStatus)
 			}
-		case isUpscaleTask:
+		case isUpscaleTask && isOfficialTool:
 			targetID := firstNonEmpty(strings.TrimSpace(task.ProviderRequestID), strings.TrimSpace(task.ImageJobID))
 			providerStatus, err = QueryUpscaleStatus(queryCtx, input.Config, targetID)
 			if err == nil {
@@ -277,11 +279,13 @@ func CancelProviderTask(ctx context.Context, config Config, providerRequestID st
 	if IsLikeAIUpscaleModel(config.Model) {
 		return errors.New("LikeAI 未声明上游取消接口；停止本机等待不代表退款")
 	}
-	if IsSmartEraseModel(config.Model) {
-		return CancelSubtitleErase(ctx, config, providerRequestID)
-	}
-	if UpscaleMediaType(config.Model) != "" {
-		return CancelUpscale(ctx, config, providerRequestID)
+	if managedConnection(config) || IsBeefTVVideoConfig(ctx, config) {
+		if IsSmartEraseModel(config.Model) {
+			return CancelSubtitleErase(ctx, config, providerRequestID)
+		}
+		if UpscaleMediaType(config.Model) != "" {
+			return CancelUpscale(ctx, config, providerRequestID)
+		}
 	}
 	switch {
 	case config.InterfaceType == string(model.ChannelInterfaceGeminiVeo):
@@ -329,19 +333,21 @@ func QueryProviderCancellation(ctx context.Context, config Config, providerReque
 	if IsLikeAIUpscaleModel(config.Model) {
 		return "", "", errors.New("LikeAI 未声明上游取消接口")
 	}
-	if IsSmartEraseModel(config.Model) {
-		status, err := QuerySubtitleEraseStatus(ctx, config, providerRequestID)
-		if err != nil {
-			return "", "", err
+	if managedConnection(config) || IsBeefTVVideoConfig(ctx, config) {
+		if IsSmartEraseModel(config.Model) {
+			status, err := QuerySubtitleEraseStatus(ctx, config, providerRequestID)
+			if err != nil {
+				return "", "", err
+			}
+			return classifyManagedStatusCancellation(status), status, nil
 		}
-		return classifyManagedStatusCancellation(status), status, nil
-	}
-	if UpscaleMediaType(config.Model) != "" {
-		status, err := QueryUpscaleStatus(ctx, config, providerRequestID)
-		if err != nil {
-			return "", "", err
+		if UpscaleMediaType(config.Model) != "" {
+			status, err := QueryUpscaleStatus(ctx, config, providerRequestID)
+			if err != nil {
+				return "", "", err
+			}
+			return classifyManagedStatusCancellation(status), status, nil
 		}
-		return classifyManagedStatusCancellation(status), status, nil
 	}
 	switch {
 	case config.InterfaceType == string(model.ChannelInterfaceGeminiVeo):

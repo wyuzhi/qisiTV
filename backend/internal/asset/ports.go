@@ -45,6 +45,7 @@ type Repository interface {
 	DeleteAssetsAndResources(userID string, assetID string, twinAssetIDs []string, resourceIDs []string, deletionJobs []model.ResourceDeletionJob, expectedStatus ...string) error
 	DeleteDetachedResources(resources []model.Resource, deletionJobs []model.ResourceDeletionJob, verifiedWatermark ...repository.SQLiteSnapshotWatermark) error
 	ResourceCleanupCandidates(incompleteBefore time.Time, readyBefore time.Time, limit int) ([]model.Resource, error)
+	ResourceCleanupCandidatesAfter(incompleteBefore time.Time, readyBefore time.Time, afterID string, limit int) ([]model.Resource, error)
 	ClaimNextResourceDeletionJob(owner string, leaseDuration time.Duration) (*model.ResourceDeletionJob, error)
 	CompleteResourceDeletionJob(id string, owner string) error
 	RetryResourceDeletionJob(id string, owner string, lastError string, nextAttemptAt time.Time) error

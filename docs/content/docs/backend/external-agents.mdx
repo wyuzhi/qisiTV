@@ -13,7 +13,7 @@ description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Antigr
 
 1. 打开 BeefTV 桌面版并保持运行，按 **`⌘,` / `Ctrl+,`**（或点击侧栏底部 **「设置」**）打开统一设置中心，进入 **「外部工具 (MCP)」**。
 
-![BeefTV v2.8.1 统一设置中心：外部工具 (MCP) 接入与付费护栏](/images/v281-settings-mcp.png)
+![BeefTV 统一设置中心：外部工具 (MCP) 接入与付费护栏](/images/settings-mcp.png)
 2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude`、`codex` 或 `agy`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把官方 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
 3. 打开或重新打开对应的 Agent，就能读取和修改当前画布。
 4. 需要停止接入时点 **「管理」→「桌面接入」→「断开」**。BeefTV 会先停止自己对它的访问，再尝试移除对方里的 BeefTV 条目；如果对方条目没能自动移除，页面会说明可以在对方那边手动删除。
@@ -43,7 +43,7 @@ Claude Desktop、Cursor、未装 `agy` 命令行的 Antigravity 和其他 MCP �
 `qisitv mcp serve` 默认采用 **15 个高频核心工具 + 2 个统一分类网关**（共 17 个工具），所有 MCP 工具名统一采用下划线（如 `canvas_get`、`qisitv_discover`），兼容 Antigravity 等要求 `^[a-zA-Z0-9_-]+$` 工具名的客户端；`tools/call` 与 `qisitv_call` 仍向下兼容旧的点号名称，无需额外开关：
 
 - **高频核心工具（15 个）**：
-  - 画布与分镜：`canvas_digest`（轻量画布摘要）、`canvas_get`、`canvas_nodes_get`、`canvas_nodes_create`、`canvas_node_update`、`canvas_nodes_configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas_edge_create`、`canvas_script_prepare`。
+  - 画布与分镜：`canvas_digest`（轻量画布摘要）、`canvas_get`、`canvas_nodes_get`、`canvas_nodes_create`、`canvas_node_update`、`canvas_nodes_configure`（支持视频首尾帧 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId`、图片规格，以及与界面 1:1 对应的全部音频参数 `audioVoice` / `audioEmotion` / `audioSpeed` / `audioPitch` / `audioVolume` / `audioInstructions` / `audioRefText` / `audioLanguage` / `audioFormat` / `audioSampleRate` / `audioOperation`）、`canvas_edge_create`、`canvas_script_prepare`。
   - 生成、任务与审片：`model_catalog`、`canvas_generation_propose`、`canvas_generation_submit`、`task_wait`、`media_overview`、`media_inspect`、`agent_guide`。
 - **统一分类发现与调用网关（2 个）**：
   - `qisitv_discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。

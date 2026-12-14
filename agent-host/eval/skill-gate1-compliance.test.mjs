@@ -15,15 +15,15 @@ describe('Gate-1 single-model prompt skills inventory & contract coverage', () =
       },
       {
         id: 'seedance-clip-writer',
-        tokens: ['Seedance 2.0', 'Seedance 2.5', 'ratio=adaptive', 'duration=-1', '整数秒', '从左到右横排书写', 'seedance-2.0-mini', 'seedance-2.0-fast', '480p', '无背景音乐（无BGM）'],
+        tokens: ['Seedance 2.0', 'Seedance 2.5', 'size="adaptive"', 'videoEditOperation', '整数秒', '从左到右横排书写', 'seedance-2.0-mini', 'seedance-2.0-fast', '480p', '无背景音乐（无BGM）'],
       },
       {
         id: 'qisitv-seed-audio-prompt',
-        tokens: ['seed-audio-1.5-video-dubbing', '6 条', '@音频1', '@视频', '无背景音乐'],
+        tokens: ['seed-audio-1.5-video-dubbing', 'videoTranslationTargetLanguage', '6 条', '@音频1', '@视频', '无背景音乐'],
       },
       {
         id: 'qisitv-seedream-prompt',
-        tokens: ['10 张参考图', '引号', '保持不变', '一轮只改一件事', 'transparentBackground', '99 层'],
+        tokens: ['10 张参考图', '引号', '保持不变', '一轮只改一件事', 'transparentBackground', 'seedreamMode: "layers"'],
       },
       {
         id: 'qisitv-wan3-prompt',
@@ -31,7 +31,7 @@ describe('Gate-1 single-model prompt skills inventory & contract coverage', () =
       },
       {
         id: 'qisitv-kling3-prompt',
-        tokens: ['multi_shot=true', 'shot_type="customize"', 'multi_prompt', '顶层 `prompt`', '15 秒', '仅开放单镜能力'],
+        tokens: ['单镜提示词模式', '严禁把 JSON 数组', '15 秒', '无背景音乐'],
       },
       {
         id: 'qisitv-media-review',
@@ -380,13 +380,12 @@ describe('Gate-1 deterministic compliance probes (zero paid generation)', () => 
       }),
     ).toEqual({ passed: true, violations: [] });
 
-    const klingMultiShots = JSON.parse(extractCodeBlock('qisitv-kling3-prompt', 'json'));
-    expect(
-      checkModelPromptGate1({
-        modelFamily: 'kling-3.0',
-        prompt: '',
-        params: { duration: 10, multi_shot: true, shot_type: 'customize', multi_prompt: klingMultiShots },
-      }),
-    ).toEqual({ passed: true, violations: [] });
+    const klingJsonStuffed = checkModelPromptGate1({
+      modelFamily: 'kling-3.0',
+      prompt: '【multi_shot=true】\n[{"index": 1, "duration": 4, "prompt": "推门"}]',
+      params: { duration: 10 },
+    });
+    expect(klingJsonStuffed.passed).toBe(false);
+    expect(klingJsonStuffed.violations.map((v) => v.code)).toContain('kling3_json_stuffed_in_prompt');
   });
 });

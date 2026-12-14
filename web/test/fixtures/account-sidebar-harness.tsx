@@ -44,7 +44,21 @@ globalsStyle.textContent = inlineLocalCssImports(rawGlobalsCss, (specifier) => {
     .replace(/@apply\b[^;\n]*;/g, "");
 // The raw fixture CSS does not compile Tailwind utilities.
 globalsStyle.textContent += ".sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }";
+globalsStyle.textContent += `
+    .app-workspace-shell, .app-workspace-shell * { box-sizing: border-box; }
+    .app-workspace-shell, .app-workspace-sidebar, .app-workspace-stage { display: flex; flex-direction: column; overflow: hidden; }
+    .app-workspace-shell { height: 100dvh; }
+    .app-workspace-sidebar { flex-shrink: 0; }
+    .app-workspace-stage { flex: 1 1 0; min-width: 0; }
+`;
 document.head.prepend(globalsStyle);
+
+const customBrand = new URLSearchParams(location.search).get("brand");
+const useMacTitlebar = new URLSearchParams(location.search).has("macTitlebar");
+if (useMacTitlebar) document.documentElement.dataset.desktopTitlebar = "mac-inset";
+if (customBrand) {
+    useAppearanceStore.getState().setAppearance(normalizePublicAppearance({ brandName: customBrand }));
+}
 
 const workspaceTheme = getWorkspaceAntThemeConfig();
 
@@ -105,7 +119,11 @@ function Harness() {
                         <MemoryRouter initialEntries={startInProject ? ["/canvas/project-menu-root"] : undefined}>
                             {startInProject ? <TestLocation /> : null}
                             <BeefTVConnectionProvider>
-                                {showWorkspaceShell ? <AppWorkspaceShell><main>工作区</main></AppWorkspaceShell> : <>
+                                {showWorkspaceShell ? (
+                                    <div className={startInProject ? "app-user-workspace" : "app-user-workspace app-product-workspace"}>
+                                        <AppWorkspaceShell><main>工作区</main></AppWorkspaceShell>
+                                    </div>
+                                ) : <>
                                 <main className="app-user-workspace app-product-workspace" style={{ padding: 20, width: "100%", maxWidth: 960, boxSizing: "border-box" }}>
                                     {showMarket && MarketSection ? (
                                         <MarketSection

@@ -13,11 +13,12 @@ import (
 
 // HostHealth is the public probe result. It never includes the instance nonce.
 type HostHealth struct {
-	OK       bool
-	Busy     bool
-	Model    string
-	Reason   string
-	Instance string
+	OK                      bool
+	Busy                    bool
+	Model                   string
+	Reason                  string
+	Instance                string
+	SupportedThinkingLevels []string
 }
 
 func noRedirect(*http.Request, []*http.Request) error {
@@ -63,6 +64,20 @@ func probeOwnedWithTransport(ctx context.Context, baseURL, pipePath, nonce, toke
 		health.Model, _ = payload["model"].(string)
 		health.Reason, _ = payload["reason"].(string)
 		health.Instance, _ = payload["instance"].(string)
+		if rawLevels, ok := payload["supportedThinkingLevels"].([]any); ok && len(rawLevels) > 0 {
+			levels := make([]string, 0, len(rawLevels))
+			for _, item := range rawLevels {
+				if level, ok := item.(string); ok {
+					trimmed := strings.ToLower(strings.TrimSpace(level))
+					if trimmed != "" {
+						levels = append(levels, trimmed)
+					}
+				}
+			}
+			if len(levels) > 0 {
+				health.SupportedThinkingLevels = levels
+			}
+		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return health

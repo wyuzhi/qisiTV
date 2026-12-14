@@ -211,3 +211,240 @@ export async function bindCanvasTaskOutput(input: {
         taskDiagnosticHeaders(input.taskId, input.traceId),
     );
 }
+
+export type CanvasVideoSplitShotsResult = {
+    canvasId: string;
+    sourceNodeId: string;
+    durationMs: number;
+    detectionMode: string;
+    rawCutCount: number;
+    cutsMs: number[];
+    shotCount: number;
+    createdNodeIds: string[];
+    storyboardNodeId?: string;
+    revision: number;
+    local: boolean;
+    charged: boolean;
+};
+
+export async function splitCanvasVideoShots(input: {
+    operationId: string;
+    canvasId: string;
+    nodeId: string;
+    expectedRevision: number;
+    cutsMs?: number[];
+    sceneThreshold?: number;
+    minShotMs?: number;
+    maxShots?: number;
+    createVideoClips?: boolean;
+    createKeyframes?: boolean;
+    createStoryboard?: boolean;
+    storyboardTitle?: string;
+    signal?: AbortSignal;
+}) {
+    return executeWorkspaceOperation<CanvasVideoSplitShotsResult>(
+        "canvas.video.split_shots",
+        {
+            opId: input.operationId,
+            params: {
+                canvasId: input.canvasId,
+                nodeId: input.nodeId,
+                expectedRevision: input.expectedRevision,
+                ...(input.cutsMs?.length ? { cutsMs: input.cutsMs } : {}),
+                ...(input.sceneThreshold !== undefined ? { sceneThreshold: input.sceneThreshold } : {}),
+                ...(input.minShotMs !== undefined ? { minShotMs: input.minShotMs } : {}),
+                ...(input.maxShots !== undefined ? { maxShots: input.maxShots } : {}),
+                ...(input.createVideoClips !== undefined ? { createVideoClips: input.createVideoClips } : {}),
+                ...(input.createKeyframes !== undefined ? { createKeyframes: input.createKeyframes } : {}),
+                ...(input.createStoryboard !== undefined ? { createStoryboard: input.createStoryboard } : {}),
+                ...(input.storyboardTitle ? { storyboardTitle: input.storyboardTitle } : {}),
+            },
+        },
+        input.signal,
+    );
+}
+
+export type FactOutputMode =
+    | "video_prompt"
+    | "storyboard_table"
+    | "frame_and_video"
+    | "style_dna"
+    | "fact_json";
+
+export type MediaFactMeta = {
+    durationSec: number;
+    analyzedSec: number;
+    hasAudio: boolean;
+    ffmpegSceneCutsSec?: number[];
+    truncated?: boolean;
+};
+
+export type MediaFactStyleDNA = {
+    visualStyle: string;
+    colorPalette: string;
+    lighting: string;
+    cameraLanguage: string;
+    pacingProfile: string;
+};
+
+export type MediaFactEntity = {
+    id: string;
+    role: string;
+    apparentGender: string;
+    appearance: string;
+    costumeAndProps: string;
+};
+
+export type MediaFactLocation = {
+    id: string;
+    name: string;
+    details: string;
+};
+
+export type MediaFactAudio = {
+    audioObservable: boolean;
+    hasSpeech: boolean;
+    speechLanguage: string;
+    verbatimOrSummarySpeech: string;
+    voiceProfile: string;
+    sfx: string[];
+    bgm: string;
+};
+
+export type MediaFactShot = {
+    index: number;
+    startSec: number;
+    endSec: number;
+    locationId?: string;
+    shotSize: string;
+    cameraMovement: string;
+    action: string;
+    vfx?: string;
+    audioCue?: string;
+};
+
+export type MediaFactTextOverlay = {
+    hasHardSubtitles: boolean;
+    hasWatermark: boolean;
+    notes?: string;
+};
+
+export type MediaFactIR = {
+    version: number;
+    mediaMeta: MediaFactMeta;
+    styleDNA: MediaFactStyleDNA;
+    entities: MediaFactEntity[];
+    locations: MediaFactLocation[];
+    audioFacts: MediaFactAudio;
+    shots: MediaFactShot[];
+    textOverlays: MediaFactTextOverlay;
+};
+
+export type CompiledPromptPart = {
+    partIndex: number;
+    startSec: number;
+    endSec: number;
+    prompt: string;
+};
+
+export type CompiledStoryboardRow = {
+    shotNumber: number;
+    timeRange: string;
+    durationSec: number;
+    shotSize: string;
+    cameraMovement: string;
+    visualDescription: string;
+    audioNote: string;
+};
+
+export type CompileFactsResult = {
+    outputMode: FactOutputMode;
+    targetFamily: string;
+    maxClipSec: number;
+    partCount: number;
+    parts?: CompiledPromptPart[];
+    text: string;
+    framePrompt?: string;
+    videoPrompt?: string;
+    storyboardRows?: CompiledStoryboardRow[];
+};
+
+export type AnalyzeMediaFactsResult = {
+    source: {
+        resourceId?: string;
+        version?: string;
+        mimeType?: string;
+    };
+    reviewModel: string;
+    chunksAnalyzed: number;
+    factIR: MediaFactIR;
+    compiled: CompileFactsResult;
+};
+
+export async function analyzeMediaFacts(input: {
+    canvasId: string;
+    nodeId?: string;
+    assetId?: string;
+    resourceId?: string;
+    expectedVersion?: string;
+    maxDurationSec?: number;
+    sceneThreshold?: number;
+    outputMode?: FactOutputMode;
+    targetModel?: string;
+    includeNegative?: boolean;
+    includeAudio?: boolean;
+    separateLocks?: boolean;
+    replacementSubject?: string;
+    signal?: AbortSignal;
+}) {
+    return executeWorkspaceOperation<AnalyzeMediaFactsResult>(
+        "media.analyze_facts",
+        {
+            params: {
+                canvasId: input.canvasId,
+                ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+                ...(input.assetId ? { assetId: input.assetId } : {}),
+                ...(input.resourceId ? { resourceId: input.resourceId } : {}),
+                ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
+                ...(input.maxDurationSec !== undefined ? { maxDurationSec: input.maxDurationSec } : {}),
+                ...(input.sceneThreshold !== undefined ? { sceneThreshold: input.sceneThreshold } : {}),
+                ...(input.outputMode ? { outputMode: input.outputMode } : {}),
+                ...(input.targetModel ? { targetModel: input.targetModel } : {}),
+                ...(input.includeNegative !== undefined ? { includeNegative: input.includeNegative } : {}),
+                ...(input.includeAudio !== undefined ? { includeAudio: input.includeAudio } : {}),
+                ...(input.separateLocks !== undefined ? { separateLocks: input.separateLocks } : {}),
+                ...(input.replacementSubject ? { replacementSubject: input.replacementSubject } : {}),
+            },
+        },
+        input.signal,
+    );
+}
+
+export async function compileMediaFacts(input: {
+    canvasId?: string;
+    factIR: MediaFactIR;
+    outputMode?: FactOutputMode;
+    targetModel?: string;
+    includeNegative?: boolean;
+    includeAudio?: boolean;
+    separateLocks?: boolean;
+    replacementSubject?: string;
+    signal?: AbortSignal;
+}) {
+    return executeWorkspaceOperation<CompileFactsResult>(
+        "media.compile_facts",
+        {
+            params: {
+                ...(input.canvasId ? { canvasId: input.canvasId } : {}),
+                factIR: input.factIR,
+                ...(input.outputMode ? { outputMode: input.outputMode } : {}),
+                ...(input.targetModel ? { targetModel: input.targetModel } : {}),
+                ...(input.includeNegative !== undefined ? { includeNegative: input.includeNegative } : {}),
+                ...(input.includeAudio !== undefined ? { includeAudio: input.includeAudio } : {}),
+                ...(input.separateLocks !== undefined ? { separateLocks: input.separateLocks } : {}),
+                ...(input.replacementSubject ? { replacementSubject: input.replacementSubject } : {}),
+            },
+        },
+        input.signal,
+    );
+}

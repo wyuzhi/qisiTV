@@ -25,6 +25,7 @@ type MediaDeriver interface {
 	SeparateVideoAudio(ctx context.Context, userID, resourceID string, idempotencyKey string) (*localasset.SeparateVideoAudioResult, error)
 	AddVideoLabel(ctx context.Context, userID, resourceID string, opts mediatools.VideoLabelOptions, idempotencyKey string) (*localasset.DerivedVideoResult, error)
 	SplitImageGrid(ctx context.Context, userID, resourceID string, opts mediatools.ImageGridSplitOptions, idempotencyKey string) (*localasset.SplitImageGridResult, error)
+	SplitVideoShots(ctx context.Context, userID, resourceID string, opts mediatools.VideoShotSplitOptions, idempotencyKey string) (*localasset.SplitVideoShotsResult, error)
 }
 
 func registerCanvasVideoDeriveOps(r *Registry) {
@@ -81,6 +82,7 @@ func registerCanvasVideoDeriveOps(r *Registry) {
 			`},"required":["canvasId","nodeId","expectedRevision"]}`),
 		Handler: opCanvasVideoAddLabel,
 	})
+	registerCanvasVideoShotOps(r)
 }
 
 func opCanvasVideoExtractFrames(ctx *Context, raw json.RawMessage) (any, error) {

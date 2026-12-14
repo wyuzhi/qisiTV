@@ -7,15 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
+	"io"
+	"net"
+	"net/http"
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/platform"
 	"qisitv/backend/internal/repository"
-	"io"
-	"net"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -73,7 +73,7 @@ func (s *Service) ValidateImageTaskRetry(task *model.Task) error {
 
 func DefiniteImageThrottle(err error) bool {
 	var upstream generation.HTTPError
-	return !IsImageRecoveryError(err) && errors.As(err, &upstream) && upstream.StatusCode == 429 && classifyHTTP(upstream).Category == generation.CategoryThrottled
+	return !IsImageRecoveryError(err) && errors.As(err, &upstream) && generation.DefiniteImageThrottleHTTP(upstream)
 }
 
 func DefiniteMidjourneyCountRejection(err error) bool {
@@ -202,8 +202,9 @@ func (s *Service) ShouldDeferImageRecovery(task model.Task, taskErr error, provi
 	return row.SendCount < MaxSends && IsImageRecoveryError(taskErr) && errors.Is(taskErr, context.DeadlineExceeded)
 }
 
-// ImageTaskEnded 表示没有可继续取回的结果：BeefTV 已给出终态失败、请求在发出前就失败，
-// 或提交被明确拒绝（4xx，超时、冲突和限流除外）。这些任务直接按失败结束，不进入恢复轮询。
+// ImageTaskEnded 表示没有可继续取回的结果：BeefTV 已给出终态失败、请求在发出前就失败、
+// 提交被明确拒绝（4xx，超时、冲突和普通限流除外），或排队等待账号并发上限超时仍被前置拒收。
+// 这些任务直接按失败结束，不进入恢复轮询。
 func ImageTaskEnded(err error) bool {
 	return imageTaskEnded(err)
 }
@@ -215,7 +216,7 @@ func imageTaskEnded(err error) bool {
 	if errors.As(err, &media) {
 		return !media.Pending()
 	}
-	return errors.As(err, &preparation) || errors.As(err, &notSent) || beeftv.IsDefiniteMediaRejection(err)
+	return errors.As(err, &preparation) || errors.As(err, &notSent) || beeftv.IsDefiniteMediaRejection(err) || beeftv.IsPreHandlerMediaLimitError(err)
 }
 
 func (s *Service) DeferImageRecovery(task model.Task) error {
@@ -267,8 +268,8 @@ func PrepareImageSubmission(s *Service, req *http.Request) (*model.ImageSubmissi
 	attemptID, _ := req.Context().Value(AttemptContext{}).(string)
 	call, _ := generation.CallMetaFromContext(req.Context())
 	canvasImage := (taskOK && task.Type == "canvas_image") || strings.HasPrefix(strings.TrimSpace(call.TaskType), "canvas_image")
-	managed := isManagedMediaRequest(req) && taskOK && ManagedTaskConnection(task)
-	if !canvasImage && !managed {
+	unifiedMedia := isManagedMediaRequest(req) && taskOK && s.usesManagedMediaProtocolTask(task)
+	if !canvasImage && !unifiedMedia {
 		return nil, false, nil
 	}
 	if !taskOK || attemptID == "" {
@@ -557,7 +558,7 @@ func RetrySameImageSubmission(err error) bool {
 
 func (s *Service) RecoverImageSubmission(ctx context.Context, task model.Task) (map[string]interface{}, bool, error) {
 	attemptID, _ := ctx.Value(AttemptContext{}).(string)
-	if attemptID == "" || (task.Type != "canvas_image" && !ManagedTaskConnection(task)) {
+	if attemptID == "" || (task.Type != "canvas_image" && !s.usesManagedMediaProtocolTask(task)) {
 		return nil, false, nil
 	}
 	row, err := s.repo.ImageSubmission(attemptID, task.ID, task.UserID)

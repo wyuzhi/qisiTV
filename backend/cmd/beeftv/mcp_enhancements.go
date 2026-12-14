@@ -35,6 +35,7 @@ var rebasableCanvasWrites = map[string]bool{
 	"canvas.video.extract_frames": true,
 	"canvas.video.separate_audio": true,
 	"canvas.video.add_label":      true,
+	"canvas.video.split_shots":    true,
 	"canvas.image.split_grid":     true,
 	"canvas.media.upscale":        true,
 	"canvas.video.smart_erase":    true,

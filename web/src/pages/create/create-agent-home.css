@@ -19,6 +19,7 @@
 }
 
 .canvas-assistant-page-shell {
+    position: relative;
     height: 100%;
     min-height: 0;
     width: 100%;
@@ -26,9 +27,69 @@
     flex-direction: column;
     background: var(--user-page-bg, var(--background));
     color: var(--foreground);
+    overflow: clip;
+}
+
+.app-user-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) {
+    --assistant-sidebar-surface: var(--user-surface-muted);
+}
+
+.dark .app-user-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) {
+    --assistant-sidebar-surface: var(--user-surface);
+}
+
+.app-user-workspace.app-product-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) .app-workspace-sidebar-footer,
+.app-user-workspace.app-product-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) .app-workspace-sidebar-scroll-area.is-collapsed .app-workspace-nav-group + .app-workspace-nav-group {
+    border-block-start: 0;
+}
+
+.app-user-workspace.app-product-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) .app-workspace-nav-section-heading::after {
+    content: none;
+}
+
+@media (min-width: 1024px) {
+    .app-user-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) .app-workspace-sidebar {
+        border-inline-end-color: transparent;
+    }
+
+    .app-user-workspace .app-workspace-shell:has(.canvas-assistant-page-shell) .app-workspace-stage {
+        background: var(--assistant-sidebar-surface);
+    }
+
+    .app-user-workspace .canvas-assistant-page-shell {
+        border-start-start-radius: 12px;
+        border-end-start-radius: 12px;
+    }
+}
+
+.canvas-assistant-project-switch-status {
+    position: absolute;
+    inset: 16px 24px auto auto;
+    z-index: 2;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    font-size: 12px;
+    pointer-events: none;
+    animation: canvas-assistant-project-switch-status 120ms ease-out 240ms both;
+}
+
+.canvas-assistant-page-shell:has(.canvas-assistant-header) .canvas-assistant-project-switch-status {
+    inset-block-start: 54px;
+    z-index: 4;
+}
+
+@keyframes canvas-assistant-project-switch-status {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-assistant-project-switch-status { animation-duration: 0s; }
 }
 
 .canvas-assistant-panel[data-layout="page"] {
+    --assistant-page-surface: var(--user-page-bg, var(--background));
+    --assistant-page-header-height: 52px;
+    --assistant-page-header-fade: 24px;
     --assistant-thread-width: 740px;
     --assistant-page-gutter: 24px;
     --assistant-composer-inset: 18px;
@@ -37,14 +98,15 @@
     flex: 1;
     min-height: 0;
     width: 100%;
-    background: var(--user-page-bg, var(--background));
+    background: var(--assistant-page-surface);
 }
 
 /* Neutral light over the launchpad keeps the title and composer distinct. */
 .dark .canvas-assistant-panel[data-layout="page"][data-launchpad="true"] {
+    --assistant-page-surface: #101010;
     background:
-        radial-gradient(ellipse 62% 58% at 50% 12%, #ffffff16, transparent),
-        #0a0a0a;
+        radial-gradient(ellipse 62% 58% at 50% 12%, #ffffff12, transparent),
+        var(--assistant-page-surface);
 }
 
 .canvas-assistant-launchpad-wave {
@@ -59,13 +121,106 @@
 
 .dark .canvas-assistant-launchpad-wave { display: block; }
 
-/* 对话态克制顶栏（空白启动台完全不渲染顶栏） */
+/* 项目操作停在顶部，对话内容滚入标题栏下缘的渐隐区。 */
 .canvas-assistant-panel[data-layout="page"] .canvas-assistant-header {
-    min-height: 52px;
-    padding: 10px 24px;
+    --assistant-titlebar-font-size: 15px;
+    --assistant-titlebar-control-height: 28px;
+    --assistant-titlebar-icon-size: 16px;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 3;
+    isolation: isolate;
+    min-height: var(--assistant-page-header-height);
+    padding-block: 10px;
+    padding-inline-end: var(--assistant-page-gutter);
+    padding-inline-start: var(--assistant-page-title-start, var(--assistant-page-gutter));
     gap: 8px;
-    background: var(--user-page-bg, var(--background));
-    border-bottom: 1px solid var(--border);
+    border: 0;
+    background: transparent;
+}
+
+.canvas-assistant-panel[data-layout="page"] .canvas-assistant-header::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 calc(-1 * var(--assistant-page-header-fade));
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+        to bottom,
+        var(--assistant-page-surface) 0 58%,
+        color-mix(in srgb, var(--assistant-page-surface) 76%, transparent) 76%,
+        transparent 100%
+    );
+}
+
+.canvas-assistant-panel[data-layout="page"]:has(> .canvas-assistant-header) {
+    --assistant-page-top-inset: var(--assistant-page-header-height);
+}
+
+.canvas-assistant-panel[data-layout="page"] .canvas-assistant-header :is(h2, .canvas-assistant-header-pill, .canvas-assistant-icon-btn) {
+    color: var(--user-ink);
+    font-size: var(--assistant-titlebar-font-size);
+    font-weight: 550;
+    line-height: 22px;
+    letter-spacing: normal;
+}
+
+.canvas-assistant-panel[data-layout="page"] .canvas-assistant-header :is(.canvas-assistant-header-pill, .canvas-assistant-icon-btn) {
+    height: var(--assistant-titlebar-control-height);
+}
+
+.canvas-assistant-panel[data-layout="page"] .canvas-assistant-header :is(.canvas-assistant-header-pill, .canvas-assistant-icon-btn) svg {
+    width: var(--assistant-titlebar-icon-size);
+    height: var(--assistant-titlebar-icon-size);
+}
+
+.canvas-assistant-project-title[data-editing] {
+    flex: 1 1 100%;
+    max-inline-size: 30ch;
+}
+
+.canvas-assistant-project-title :is(.canvas-assistant-project-title-button, .canvas-assistant-project-title-input) {
+    display: block;
+    width: 100%;
+    height: var(--assistant-titlebar-control-height);
+    border: 0;
+    border-radius: var(--r-md);
+    padding-inline: 5px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+}
+
+.canvas-assistant-project-title-button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+    user-select: none;
+}
+
+.canvas-assistant-project-title :is(.canvas-assistant-project-title-button:hover, .canvas-assistant-project-title-input) {
+    background: var(--user-surface-hover);
+}
+
+.canvas-assistant-project-title :is(.canvas-assistant-project-title-button:focus-visible, .canvas-assistant-project-title-input:focus) {
+    outline: 1px solid var(--ring);
+    outline-offset: -1px;
+}
+
+.canvas-assistant-panel[data-layout="page"] .canvas-assistant-header-group {
+    gap: 6px;
+}
+
+@media (min-width: 1024px) {
+    .app-workspace-shell[data-workspace-titlebar] .canvas-assistant-panel[data-layout="page"] .canvas-assistant-header {
+        transition: padding-inline-start var(--workspace-sidebar-motion);
+    }
+
+    .app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar[data-sidebar-compact] + .app-workspace-stage {
+        --assistant-page-title-start: calc(var(--workspace-window-control-inset) - var(--workspace-reference-collapsed) + 8px);
+    }
 }
 
 .canvas-assistant-page-primary-btn {
@@ -73,7 +228,7 @@
     flex: none;
     align-items: center;
     height: 28px;
-    padding-inline: 6px;
+    padding-inline: 10px;
     border: 1px solid transparent;
     border-radius: var(--r-md);
     background: var(--surface-hover);
@@ -97,24 +252,9 @@
 }
 
 .canvas-assistant-open-canvas-label {
-    display: grid;
-    grid-template-columns: minmax(0, 0fr);
-    margin-inline-start: 0;
-    opacity: 0;
-    transition:
-        grid-template-columns var(--motion-instant) ease-out,
-        margin-inline-start var(--motion-instant) ease-out,
-        opacity var(--motion-instant) ease-out;
-}
-
-.canvas-assistant-open-canvas-label > span {
-    overflow: hidden;
-}
-
-.canvas-assistant-page-primary-btn:is(:hover, :focus-visible) > .canvas-assistant-open-canvas-label {
-    grid-template-columns: minmax(0, 1fr);
+    display: inline-flex;
+    align-items: center;
     margin-inline-start: 5px;
-    opacity: 1;
 }
 
 /* 光学居中启动台 */
@@ -126,6 +266,24 @@
     overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
+    padding-block-start: var(--assistant-page-top-inset, 0px);
+}
+
+.canvas-assistant-launchpad-drag-strip {
+    display: none;
+}
+
+[data-desktop-titlebar="mac-inset"] .canvas-assistant-launchpad-drag-strip {
+    position: sticky;
+    top: 0;
+    display: block;
+    width: 100%;
+    height: 36px;
+    margin-bottom: -36px;
+    flex-shrink: 0;
+    z-index: 2;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
 }
 
 .canvas-assistant-page-launchpad-inner {
@@ -432,7 +590,9 @@
 
 /* 活跃对话态（居中内容列 + 底部一体输入停靠区） */
 .canvas-assistant-panel[data-layout="page"] .canvas-assistant-log {
-    padding: 24px var(--assistant-page-gutter) 20px;
+    --assistant-log-top-gap: 24px;
+    padding: calc(var(--assistant-page-top-inset, 0px) + var(--assistant-log-top-gap)) var(--assistant-page-gutter) 20px;
+    scroll-padding-block-start: calc(var(--assistant-page-top-inset, 0px) + var(--assistant-page-header-fade));
 }
 
 @container assistant-panel (min-width: 820px) {
@@ -467,7 +627,8 @@
     }
 
     .canvas-assistant-panel[data-layout="page"] .canvas-assistant-log {
-        padding-block: 18px 16px;
+        --assistant-log-top-gap: 18px;
+        padding-block-end: 16px;
     }
 
     .canvas-assistant-page-composer-dock {
@@ -478,7 +639,6 @@
 @media (prefers-reduced-motion: reduce) {
     .canvas-assistant-page-starter-pill,
     .canvas-assistant-page-primary-btn,
-    .canvas-assistant-open-canvas-label,
     .studio-live-pill,
     .studio-composer-notice-action {
         transition: none;

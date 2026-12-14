@@ -4,7 +4,6 @@ import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { getAutoDownloadGeneratedMedia, setAutoDownloadGeneratedMedia } from "@/lib/auto-download-preference";
 import { persistCanvasMediaPerformanceMode, readCanvasMediaPerformanceMode } from "@/lib/canvas/canvas-performance-mode";
 import { parseCanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
-import { getCustomReversePrompt, resetCustomReversePrompt, setCustomReversePrompt } from "@/lib/reverse-prompt-preference";
 import {
     DEFAULT_TASK_COMPLETION_SOUND_PRESET,
     DEFAULT_TASK_COMPLETION_SOUND_VOLUME,
@@ -19,7 +18,9 @@ import {
 } from "@/lib/task-completion-sound";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import {
+    DEFAULT_TASK_WORKER_CONCURRENCY,
     getWorkspaceSettings,
+    normalizeTaskWorkerConcurrency,
     patchWorkspaceSettings,
     type VideoDefaultAudioPreference,
     type WorkspaceAutoDownloadView,
@@ -29,6 +30,7 @@ import {
 } from "@/services/api/workspace-settings";
 import { hydrateModelConfig, withoutModelConfigAutosave } from "@/services/model-config-repository";
 import { normalizeConfigSnapshot, useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 const AGENT_FOLLOW_STORAGE_KEY = "beeftv_canvas_agent_follow";
@@ -50,6 +52,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         taskCompletionSound: getTaskCompletionSoundEnabled(),
         taskCompletionSoundPreset: getTaskCompletionSoundPreset(),
         taskCompletionSoundVolume: getTaskCompletionSoundVolume(),
+        taskWorkerConcurrency: DEFAULT_TASK_WORKER_CONCURRENCY,
         videoDefaultAudio: readLocalVideoDefaultAudio(),
         autoDownloadEnabled: getAutoDownloadGeneratedMedia(),
         autoDownloadCustomDir: "",
@@ -59,8 +62,6 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         canvasWheelBehavior: parseCanvasWheelBehavior(scopedLocalStorage.getItem("canvas:wheel-behavior")),
         canvasAgentFollow: scopedLocalStorage.getItem(AGENT_FOLLOW_STORAGE_KEY) !== "0",
         canvasMediaPerformance: readCanvasMediaPerformanceMode(),
-        imageReversePrompt: getCustomReversePrompt("image") || "",
-        videoReversePrompt: getCustomReversePrompt("video") || "",
         localWhisperBaseUrl: "",
     };
 }
@@ -102,17 +103,6 @@ function applyPreferencesToLocalCaches(prefs: WorkspacePreferences): void {
     scopedLocalStorage.setItem("canvas:wheel-behavior", prefs.canvasWheelBehavior);
     scopedLocalStorage.setItem(AGENT_FOLLOW_STORAGE_KEY, prefs.canvasAgentFollow ? "1" : "0");
     persistCanvasMediaPerformanceMode(prefs.canvasMediaPerformance);
-
-    const nextImageReverse = (prefs.imageReversePrompt || "").trim();
-    if (nextImageReverse !== (getCustomReversePrompt("image") || "")) {
-        if (nextImageReverse) setCustomReversePrompt("image", nextImageReverse);
-        else resetCustomReversePrompt("image");
-    }
-    const nextVideoReverse = (prefs.videoReversePrompt || "").trim();
-    if (nextVideoReverse !== (getCustomReversePrompt("video") || "")) {
-        if (nextVideoReverse) setCustomReversePrompt("video", nextVideoReverse);
-        else resetCustomReversePrompt("video");
-    }
 }
 
 function syncDefaultModelsToConfigStore(
@@ -148,6 +138,11 @@ function syncDefaultModelsToConfigStore(
             if (cur[key] !== resolved) {
                 cfgStore.updateConfig(key, resolved);
                 applied = true;
+                if (key === "imageModel") {
+                    useCreationPreferencesStore.getState().clearRememberedModel("image");
+                } else if (key === "videoModel") {
+                    useCreationPreferencesStore.getState().clearRememberedModel("video");
+                }
             }
         }
     });
@@ -178,8 +173,6 @@ function buildOneTimeUpgradeMigrationPatch(): WorkspaceSettingsPatch | null {
     if (local.canvasWheelBehavior !== "auto") patch.canvasWheelBehavior = local.canvasWheelBehavior;
     if (!local.canvasAgentFollow) patch.canvasAgentFollow = false;
     if (local.canvasMediaPerformance !== "auto") patch.canvasMediaPerformance = local.canvasMediaPerformance;
-    if (local.imageReversePrompt) patch.imageReversePrompt = local.imageReversePrompt;
-    if (local.videoReversePrompt) patch.videoReversePrompt = local.videoReversePrompt;
     return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -218,6 +211,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...snapshot.preferences,
             taskCompletionSoundPreset: normalizeTaskCompletionSoundPreset(snapshot.preferences.taskCompletionSoundPreset),
             taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(snapshot.preferences.taskCompletionSoundVolume),
+            taskWorkerConcurrency: normalizeTaskWorkerConcurrency(snapshot.preferences.taskWorkerConcurrency),
         };
         const normalizedSnapshot: WorkspaceSettingsSnapshot = {
             ...snapshot,
@@ -280,6 +274,9 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.taskCompletionSoundVolume !== undefined
                 ? { taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(patch.taskCompletionSoundVolume) }
                 : {}),
+            ...(patch.taskWorkerConcurrency !== undefined
+                ? { taskWorkerConcurrency: normalizeTaskWorkerConcurrency(patch.taskWorkerConcurrency) }
+                : {}),
             ...(patch.videoDefaultAudio !== undefined ? { videoDefaultAudio: patch.videoDefaultAudio } : {}),
             ...(patch.autoDownloadEnabled !== undefined ? { autoDownloadEnabled: patch.autoDownloadEnabled } : {}),
             ...(patch.autoDownloadDirectory !== undefined ? { autoDownloadCustomDir: patch.autoDownloadDirectory } : {}),
@@ -289,8 +286,6 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.canvasWheelBehavior !== undefined ? { canvasWheelBehavior: patch.canvasWheelBehavior } : {}),
             ...(patch.canvasAgentFollow !== undefined ? { canvasAgentFollow: patch.canvasAgentFollow } : {}),
             ...(patch.canvasMediaPerformance !== undefined ? { canvasMediaPerformance: patch.canvasMediaPerformance } : {}),
-            ...(patch.imageReversePrompt !== undefined ? { imageReversePrompt: patch.imageReversePrompt } : {}),
-            ...(patch.videoReversePrompt !== undefined ? { videoReversePrompt: patch.videoReversePrompt } : {}),
             ...(patch.localWhisperBaseUrl !== undefined ? { localWhisperBaseUrl: patch.localWhisperBaseUrl } : {}),
         };
         if (isBrowserWorkspace()) {

@@ -12,9 +12,9 @@ function supportsTaskTypeConstraints(target: SeedanceTaskConstraintTarget): bool
 export type SeedanceSettingsConstraints = { ratioLabel?: string; durationLocked?: boolean };
 export function seedanceSettingsConstraints(target: SeedanceTaskConstraintTarget, imageCount: number, videoCount: number, audioCount: number, operation?: string, explicitFrame = false): SeedanceSettingsConstraints {
     if (!supportsTaskTypeConstraints(target)) return {};
-    const firstFrame = operation !== "reference_to_video" && (explicitFrame || (imageCount > 0 && imageCount <= 2 && !videoCount && !audioCount));
     const edit = videoCount > 0 && ["inpaint", "replace_element", "style_transfer"].includes(operation || "");
     const extend = videoCount > 0 && operation === "extend";
+    const firstFrame = !edit && !extend && operation !== "reference_to_video" && (explicitFrame || (imageCount > 0 && imageCount <= 2 && !videoCount && !audioCount));
     return { ratioLabel: firstFrame ? "随首帧" : edit || extend ? "随原视频" : undefined, durationLocked: edit };
 }
 

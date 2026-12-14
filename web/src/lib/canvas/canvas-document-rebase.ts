@@ -95,11 +95,22 @@ function nodeClientOperationId(node: CanvasNodeData | undefined) {
     return typeof id === "string" ? id.trim() : "";
 }
 
-function sameGenerationSubmission(localNode: CanvasNodeData, remoteNode: CanvasNodeData): boolean {
+function sameGenerationSubmission(
+    baseNode: CanvasNodeData | undefined,
+    localNode: CanvasNodeData,
+    remoteNode: CanvasNodeData,
+): boolean {
     const localTaskId = nodeTaskId(localNode);
     const remoteTaskId = nodeTaskId(remoteNode);
     if (localTaskId && remoteTaskId) {
         return localTaskId === remoteTaskId;
+    }
+    if (!localTaskId && remoteTaskId) {
+        // 本地新提交已清掉旧 taskId；远端若仍挂着 base 里的旧 taskId，不能按 clientOperationId 把旧态盖回新提交。
+        const baseTaskId = nodeTaskId(baseNode);
+        if (baseTaskId && remoteTaskId === baseTaskId) {
+            return false;
+        }
     }
     const localOpId = nodeClientOperationId(localNode);
     const remoteOpId = nodeClientOperationId(remoteNode);
@@ -109,6 +120,7 @@ function sameGenerationSubmission(localNode: CanvasNodeData, remoteNode: CanvasN
 function remoteHasTerminalGenerationFailure(node: CanvasNodeData | undefined) {
     const meta = node?.metadata;
     if (!meta) return false;
+    if (meta.generationSubmissionState === "submitting") return false;
     if (meta.status === "error") return true;
     if (meta.taskStatus === "failed" || meta.taskStatus === "cancelled") return true;
     return isPlainObject(meta.taskOutcome) && meta.taskOutcome.phase === "failed";
@@ -167,12 +179,13 @@ export function settleInFlightGenerationOverlay(input: {
     const remoteById = new Map((input.remote.nodes || []).map((node) => [node.id, node]));
     let changed = false;
     const nodes = (input.local.nodes || []).map((localNode) => {
+        const baseNode = baseById.get(localNode.id);
         const remoteNode = remoteById.get(localNode.id);
-        if (!remoteNode || !sameGenerationSubmission(localNode, remoteNode)) return localNode;
+        if (!remoteNode || !sameGenerationSubmission(baseNode, localNode, remoteNode)) return localNode;
         const remoteMeta = remoteNode.metadata || {};
         const remoteTaskId = nodeTaskId(remoteNode);
         if (isInFlightGenerationOverlay(localNode) && remoteHasBoundGenerationResult(remoteNode)) {
-            if (hasTrueGenerationContentConflict(baseById.get(localNode.id), localNode, remoteNode)) return localNode;
+            if (hasTrueGenerationContentConflict(baseNode, localNode, remoteNode)) return localNode;
             const metadata: CanvasNodeData["metadata"] = { ...(localNode.metadata || {}) };
             if (remoteTaskId && !nodeTaskId(localNode)) {
                 metadata.taskId = remoteTaskId;

@@ -76,6 +76,7 @@ let workspacePreferences = {
     taskCompletionSound: false,
     taskCompletionSoundPreset: "chime" as "chime" | "glass" | "marimba" | "chord" | "bubble" | "bell",
     taskCompletionSoundVolume: 80,
+    taskWorkerConcurrency: 24,
     videoDefaultAudio: "model" as "model" | "on" | "off",
     autoDownloadEnabled: false,
     autoDownloadCustomDir: "",
@@ -85,8 +86,6 @@ let workspacePreferences = {
     canvasWheelBehavior: "auto" as "auto" | "zoom" | "pan",
     canvasAgentFollow: true,
     canvasMediaPerformance: "auto" as "auto" | "quality" | "performance",
-    imageReversePrompt: "",
-    videoReversePrompt: "",
 };
 
 beforeEach(() => {
@@ -129,6 +128,7 @@ beforeEach(() => {
         taskCompletionSound: false,
         taskCompletionSoundPreset: "chime",
         taskCompletionSoundVolume: 80,
+        taskWorkerConcurrency: 24,
         videoDefaultAudio: "model",
         autoDownloadEnabled: false,
         autoDownloadCustomDir: "",
@@ -138,8 +138,6 @@ beforeEach(() => {
         canvasWheelBehavior: "auto",
         canvasAgentFollow: true,
         canvasMediaPerformance: "auto",
-        imageReversePrompt: "",
-        videoReversePrompt: "",
     };
 });
 
@@ -385,6 +383,9 @@ beforeAll(async () => {
                     }
                     if (typeof body.taskCompletionSoundVolume === "number" && Number.isFinite(body.taskCompletionSoundVolume)) {
                         workspacePreferences.taskCompletionSoundVolume = Math.min(100, Math.max(0, Math.round(body.taskCompletionSoundVolume)));
+                    }
+                    if (typeof body.taskWorkerConcurrency === "number" && Number.isFinite(body.taskWorkerConcurrency)) {
+                        workspacePreferences.taskWorkerConcurrency = Math.min(100, Math.max(1, Math.round(body.taskWorkerConcurrency)));
                     }
                     if (body.videoDefaultAudio === "model" || body.videoDefaultAudio === "on" || body.videoDefaultAudio === "off") {
                         workspacePreferences.videoDefaultAudio = body.videoDefaultAudio;
@@ -659,26 +660,58 @@ test("sidebar project context menu edits, copies, exports and confirms removal o
         });
         await page.goto(new URL("?utility&projectActions", server.url).toString());
         const row = (name: string) => page.getByRole("button", { name, exact: true });
-        const menu = page.getByRole("menu", { name: "项目操作" });
+        const menu = page.getByRole("menu", { name: "画布操作" });
         const open = async (name: string) => {
+            await menu.waitFor({ state: "hidden" });
             await row(name).click({ button: "right" });
             await menu.waitFor({ timeout: 2000 });
         };
+        const waitForRightPlacement = () => page.waitForFunction(() => {
+            const popup = document.querySelector(".workspace-project-row-dropdown");
+            const list = popup?.querySelector('[role="menu"]');
+            const anchor = document.querySelector('.workspace-active-project-row[data-menu-open="true"]');
+            if (!popup || !list || !anchor) return false;
+            const classes = `${popup.className} ${list.className}`;
+            if (/(?:^|\s)\S+-(?:enter|leave|appear)(?:-active|-prepare)?(?:\s|$)/.test(classes)) return false;
+            const menuRect = list.getBoundingClientRect();
+            const rowRect = anchor.getBoundingClientRect();
+            return menuRect.width > 0 && menuRect.height > 0
+                && !popup.getAnimations({ subtree: true }).some(animation => animation.playState === "running")
+                && menuRect.left >= rowRect.right && menuRect.top >= 0 && menuRect.bottom <= window.innerHeight + 1;
+        }, null, { timeout: 2000 });
 
+        await open("菜单测试项目");
+        await waitForRightPlacement();
+        const rightClickPosition = await menu.boundingBox();
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        await row("菜单测试项目").hover();
+        await page.getByRole("button", { name: "更多选项 菜单测试项目" }).click();
+        await waitForRightPlacement();
+        expect(await menu.boundingBox()).toEqual(rightClickPosition);
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        await page.setViewportSize({ width: 1120, height: 460 });
+        await row("菜单测试项目").press("Shift+F10");
+        await waitForRightPlacement();
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        await page.setViewportSize({ width: 1120, height: 780 });
         await open("菜单测试项目");
         expect(await menu.getByRole("menuitem").allTextContents()).toEqual([
             "在新窗口打开",
             "在画布中打开",
+            "移入项目",
             "重命名",
             "创建副本",
             "下载全部素材",
-            "导出项目",
-            "归档项目",
-            "删除项目",
+            "导出画布",
+            "归档画布",
+            "删除画布",
         ]);
         expect(await row("菜单测试项目").locator("..").getAttribute("data-current")).toBe("false");
         await menu.getByRole("menuitem", { name: "重命名" }).click();
-        const rename = page.getByRole("region", { name: "项目列表" }).getByRole("textbox", { name: "重命名项目 菜单测试项目" });
+        const rename = page.getByRole("region", { name: "项目列表" }).getByRole("textbox", { name: "重命名画布 菜单测试项目" });
         await rename.waitFor({ timeout: 2000 });
         expect(await rename.inputValue()).toBe("菜单测试项目");
         expect(await page.getByRole("dialog").count()).toBe(0);
@@ -708,31 +741,34 @@ test("sidebar project context menu edits, copies, exports and confirms removal o
 
         await open("菜单已改名");
         const downloadEvent = page.waitForEvent("download");
-        await menu.getByRole("menuitem", { name: "导出项目" }).click();
+        await menu.getByRole("menuitem", { name: "导出画布" }).click();
         const download = await downloadEvent;
-        expect(copies).toHaveLength(2);
-        expect(documents.get(copies[1])?.workspaceProjectId).toBe(copies[0]);
+        expect(copies).toHaveLength(1);
+        expect(documents.get(copies[0])?.workspaceProjectId).toBe(copies[0]);
         expect(download.suggestedFilename()).toMatch(/菜单已改名.*\.zip$/);
         const archive = unzipSync(readFileSync((await download.path())!));
         const backup = JSON.parse(new TextDecoder().decode(archive["projects.json"]));
-        expect(backup.projects).toHaveLength(2);
+        expect(backup.projects).toHaveLength(1);
 
+        // Legacy child canvas is surfaced as its own independent project in the sidebar and unaffected by deleting the old root.
+        expect(await row("测试子画布").isVisible()).toBe(true);
         await open("菜单已改名");
-        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        await menu.getByRole("menuitem", { name: "删除画布" }).click();
         const dialog = page.getByRole("dialog");
         await dialog.waitFor();
-        expect(await dialog.textContent()).toContain("2 个本地画布");
+        expect(await dialog.textContent()).toContain("将删除此画布");
         expect(deleted).toEqual([]);
         await dialog.getByRole("button", { name: /取\s*消/ }).click();
         await dialog.waitFor({ state: "hidden" });
         expect(deleted).toEqual([]);
         await open("菜单已改名");
-        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        await menu.getByRole("menuitem", { name: "删除画布" }).click();
         await dialog.waitFor();
         await dialog.getByRole("button", { name: /删\s*除/ }).click();
         await dialog.waitFor({ state: "hidden" });
         await row("菜单已改名").waitFor({ state: "hidden" });
-        expect(deleted).toEqual(originals.map(project => project.id));
+        expect(deleted).toEqual(["project-menu-root"]);
+        expect(await row("测试子画布").isVisible()).toBe(true);
         expect(await row("相邻项目").isVisible()).toBe(true);
         expect(await row("菜单已改名 副本").isVisible()).toBe(true);
     } finally {
@@ -740,51 +776,204 @@ test("sidebar project context menu edits, copies, exports and confirms removal o
     }
 }, 20000);
 
-test("sidebar reports a partial project deletion and leaves only the failed canvas to retry", async () => {
+test("sidebar reports a failed project deletion, keeps the project in place, and succeeds on retry", async () => {
     const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
     page.setDefaultTimeout(3500);
     const requests: string[] = [];
-    let failChild = true;
+    let failRoot = true;
     try {
         await page.route(/\/api\/canvas-projects\/[^/]+$/, async route => {
             const request = route.request();
             if (request.method() !== "DELETE") return route.fallback();
             const id = new URL(request.url()).pathname.split("/").at(-1)!;
             requests.push(id);
-            if (failChild && id === "project-menu-child") {
+            if (failRoot && id === "project-menu-root") {
                 return route.fulfill({ status: 500, json: { code: 500, msg: "Synthetic delete failure" } });
             }
             return route.fulfill({ json: { code: 0, data: {} } });
         });
         await page.goto(new URL("?utility&projectActions&activeProject", server.url).toString());
         const row = (name: string) => page.getByRole("button", { name, exact: true });
-        const remove = async (name: string, count: number) => {
+        const remove = async (name: string) => {
             await row(name).click({ button: "right" });
-            await page.getByRole("menu", { name: "项目操作" }).getByRole("menuitem", { name: "删除项目" }).click();
+            await page.getByRole("menu", { name: "画布操作" }).getByRole("menuitem", { name: "删除画布" }).click();
             const dialog = page.getByRole("dialog");
             await dialog.waitFor();
-            expect(await dialog.textContent()).toContain(`${count} 个本地画布`);
+            expect(await dialog.textContent()).toContain("将删除此画布");
             await dialog.getByRole("button", { name: /删\s*除/ }).click();
         };
-        await remove("菜单测试项目", 2);
-        await row("测试子画布").waitFor();
-        await page.getByRole("alert").filter({ hasText: /已删除 1 张画布，1 张画布仍保留/ }).waitFor();
-        await page.waitForFunction(() => document.querySelector('[data-testid="workspace-location"]')?.textContent === "/");
-        expect(await row("菜单测试项目").count()).toBe(0);
-        expect(requests).toEqual(["project-menu-root", "project-menu-child"]);
+        await remove("菜单测试项目");
+        await page.getByRole("alert").waitFor();
+        expect(await row("菜单测试项目").isVisible()).toBe(true);
+        expect(await row("测试子画布").isVisible()).toBe(true);
+        expect(requests).toEqual(["project-menu-root"]);
 
         await page.getByRole("dialog").getByRole("button", { name: /取\s*消/ }).click();
         await page.getByRole("dialog").waitFor({ state: "hidden" });
 
-        failChild = false;
-        await remove("测试子画布", 1);
+        failRoot = false;
+        await remove("菜单测试项目");
         await page.getByRole("dialog").waitFor({ state: "hidden" });
-        await row("测试子画布").waitFor({ state: "hidden" });
-        expect(requests).toEqual(["project-menu-root", "project-menu-child", "project-menu-child"]);
+        await row("菜单测试项目").waitFor({ state: "hidden" });
+        await page.waitForFunction(() => document.querySelector('[data-testid="workspace-location"]')?.textContent === "/");
+        expect(await row("测试子画布").isVisible()).toBe(true);
+        expect(requests).toEqual(["project-menu-root", "project-menu-root"]);
     } finally {
         await page.close();
     }
 }, 20000);
+
+test("the default sidebar wordmark has room for italic glyphs and long custom names can truncate", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+    try {
+        const url = new URL("?utility", server.url);
+        await page.goto(url.toString());
+        await page.locator(".app-workspace-sidebar-nav").evaluate(element => element.parentElement!.classList.add("app-workspace-sidebar"));
+        const wordmark = page.locator(".app-workspace-brand-wordmark");
+        const style = await wordmark.evaluate((element) => {
+            const { overflowX, fontStyle, paddingInlineEnd } = getComputedStyle(element);
+            const collapse = document.querySelector('[aria-label="收起侧栏"]')!;
+            return { overflowX, fontStyle, padding: parseFloat(paddingInlineEnd), gap: collapse.getBoundingClientRect().left - element.getBoundingClientRect().right };
+        });
+        expect(style.padding).toBeGreaterThanOrEqual(3);
+        expect(style.overflowX).toBe("visible");
+        expect(style.fontStyle).toBe("italic");
+        expect(style.gap).toBeGreaterThan(0);
+
+        const custom = "A custom workspace brand name longer than the available sidebar width";
+        url.searchParams.set("brand", custom);
+        await page.goto(url.toString());
+        const customWordmark = page.getByRole("link", { name: `${custom}首页` }).getByText(custom, { exact: true });
+        expect(await customWordmark.evaluate((element) => {
+            const { overflowX, textOverflow, whiteSpace } = getComputedStyle(element);
+            return { overflowX, textOverflow, whiteSpace };
+        })).toEqual({ overflowX: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
+test("mac titlebar aligns its fixed toggle and sidebar content fades during reversible desktop motion", async () => {
+    const page = await browser.newPage({ viewport: { width: 1350, height: 820 } });
+    try {
+        await page.goto(`${server.url}?shell&macTitlebar`);
+        const toggle = page.locator(".app-workspace-window-sidebar-button");
+        const sidebar = page.locator("#app-workspace-sidebar");
+        await toggle.waitFor();
+
+        const initial = await toggle.boundingBox();
+        const brand = await page.locator(".app-workspace-brand-wordmark").boundingBox();
+        expect(initial).not.toBeNull();
+        const windowBar = await page.locator(".app-workspace-window-bar").boundingBox();
+        expect(initial!.x + initial!.width / 2 - windowBar!.x).toBe(107);
+        expect(initial!.y + initial!.height / 2 - windowBar!.y).toBe(26);
+        expect(brand!.y).toBeGreaterThan(initial!.y + initial!.height);
+        expect(await page.locator(".app-workspace-window-bar").evaluate((bar) => getComputedStyle(bar).getPropertyValue("--wails-draggable").trim())).toBe("drag");
+        expect(await toggle.evaluate((button) => getComputedStyle(button).getPropertyValue("--wails-draggable").trim())).toBe("no-drag");
+
+        const widths = await toggle.evaluate(async (button: HTMLButtonElement) => {
+            const panel = document.getElementById("app-workspace-sidebar")!;
+            const nav = panel.querySelector(".app-workspace-sidebar-nav")!;
+            const width = () => panel.getBoundingClientRect().width;
+            const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            const expanded = width();
+            button.focus();
+            button.click();
+            let inFlight = expanded;
+            let opacity = 1;
+            for (let index = 0; index < 12 && (inFlight === expanded || opacity === 1); index++) {
+                await frame();
+                inFlight = width();
+                opacity = Number(getComputedStyle(nav).opacity);
+            }
+            const stillShowingExpanded = Boolean(nav.querySelector(".app-workspace-brand-wordmark"));
+            button.click();
+            return { expanded, inFlight, opacity, stillShowingExpanded, focused: document.activeElement === button };
+        });
+        expect(widths.expanded).toBe(240);
+        expect(widths.inFlight).toBeLessThan(240);
+        expect(widths.inFlight).toBeGreaterThan(78);
+        expect(widths.opacity).toBeGreaterThan(0);
+        expect(widths.opacity).toBeLessThan(1);
+        expect(widths.stillShowingExpanded).toBe(true);
+        expect(widths.focused).toBe(true);
+        await page.waitForFunction(() => document.getElementById("app-workspace-sidebar")!.getBoundingClientRect().width === 240);
+        expect(await toggle.boundingBox()).toEqual(initial);
+        expect(await sidebar.evaluate((panel) => panel.classList.contains("is-collapsed"))).toBe(false);
+
+        await toggle.press("Enter");
+        await page.waitForFunction(() => {
+            const nav = document.querySelector("#app-workspace-sidebar .app-workspace-sidebar-nav.is-collapsed");
+            return nav && getComputedStyle(nav).opacity === "1";
+        }, null, { timeout: 3000 });
+        expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+        expect(await toggle.boundingBox()).toEqual(initial);
+        const compactBrand = sidebar.getByRole("link", { name: "qisiTV首页" });
+        await compactBrand.waitFor({ timeout: 3000 });
+        const mark = await compactBrand.locator(".brand-logo-frame").boundingBox();
+        const compactSidebar = await sidebar.boundingBox();
+        expect(mark!.y).toBeGreaterThanOrEqual(windowBar!.y + windowBar!.height);
+        expect(Math.abs(mark!.x + mark!.width / 2 - (compactSidebar!.x + compactSidebar!.width / 2))).toBeLessThanOrEqual(1);
+        expect(await compactBrand.getAttribute("href")).toBe("/");
+        expect(await compactBrand.locator(".app-workspace-brand-wordmark").count()).toBe(0);
+
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await toggle.press("Enter");
+        expect(await sidebar.evaluate((panel) => panel.getBoundingClientRect().width)).toBe(240);
+        expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+        expect(await sidebar.getAttribute("data-sidebar-fading")).toBeNull();
+        expect(await toggle.boundingBox()).toEqual(initial);
+    } finally {
+        await page.close();
+    }
+});
+
+test("narrow sidebar slides as an overlay and becomes inert when dismissed", async () => {
+    const page = await browser.newPage({ viewport: { width: 820, height: 700 } });
+    try {
+        await page.goto(`${server.url}?shell&macTitlebar`);
+        const toggle = page.locator(".app-workspace-window-sidebar-button");
+        const sidebar = page.locator("#app-workspace-sidebar");
+        const stage = page.locator(".app-workspace-stage");
+        await toggle.waitFor();
+        const stageBefore = await stage.boundingBox();
+        const closed = await sidebar.boundingBox();
+        expect(closed!.x + closed!.width).toBe(0);
+
+        await toggle.press("Enter");
+        await page.waitForFunction(() => document.getElementById("app-workspace-sidebar")!.getBoundingClientRect().left === 6);
+        expect((await sidebar.boundingBox())!.width).toBe(closed!.width);
+        expect(await sidebar.evaluate((panel: HTMLElement) => panel.inert)).toBe(false);
+        expect(await stage.boundingBox()).toEqual(stageBefore);
+
+        await page.mouse.click(600, 170);
+        await page.waitForFunction(() => document.getElementById("app-workspace-sidebar")!.inert);
+        await page.waitForFunction(() => getComputedStyle(document.getElementById("app-workspace-sidebar")!).visibility === "hidden");
+        expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+        await page.close();
+    }
+});
+
+test("canvas sidebar closes smoothly in place and stays out of the tab order", async () => {
+    const page = await browser.newPage({ viewport: { width: 1350, height: 820 } });
+    try {
+        await page.goto(`${server.url}?shell&activeProject`);
+        const sidebar = page.locator("#app-workspace-sidebar");
+        await sidebar.waitFor({ state: "attached" });
+        const panel = await sidebar.elementHandle();
+        expect(await panel!.evaluate((element: HTMLElement) => element.inert)).toBe(true);
+
+        await page.keyboard.press("Control+Backslash");
+        await page.waitForFunction(() => document.getElementById("app-workspace-sidebar")!.getBoundingClientRect().width === 240);
+        await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+        expect(await panel!.evaluate((element: HTMLElement) => element.inert && element.isConnected)).toBe(true);
+        await page.waitForFunction(() => getComputedStyle(document.getElementById("app-workspace-sidebar")!).visibility === "hidden", null, { timeout: 3000 });
+        expect(await panel!.evaluate((element) => element.getBoundingClientRect().width)).toBe(0);
+    } finally {
+        await page.close();
+    }
+});
 
 test("collapsing sidebar closes help popover without stealing focus from the collapse button", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
@@ -1382,6 +1571,47 @@ test("connected account balance pane supports direct switch-account, logout, and
         expect((await volumePatchDone).ok()).toBe(true);
         expect(workspacePreferences.taskCompletionSoundVolume).toBe(75);
         expect(await modal.locator(".account-sound-volume-value").textContent()).toBe("75%");
+
+        // Task worker concurrency slider and number input persist taskWorkerConcurrency immediately.
+        const concurrencySlider = modal.getByRole("slider", { name: "同时生成任务数滑块" });
+        const concurrencyInput = modal.getByRole("spinbutton", { name: "同时生成任务数" });
+        await concurrencySlider.waitFor();
+        await concurrencyInput.waitFor();
+        expect(await concurrencySlider.getAttribute("aria-valuenow")).toBe("24");
+        expect(await concurrencyInput.inputValue()).toBe("24");
+
+        await concurrencySlider.focus();
+        const sliderPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskWorkerConcurrency === 25);
+        await page.keyboard.press("ArrowRight");
+        expect((await sliderPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskWorkerConcurrency).toBe(25);
+        expect(await concurrencyInput.inputValue()).toBe("25");
+
+        const typedPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskWorkerConcurrency === 48);
+        await concurrencyInput.fill("48");
+        await concurrencyInput.press("Enter");
+        expect((await typedPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskWorkerConcurrency).toBe(48);
+        expect(await concurrencySlider.getAttribute("aria-valuenow")).toBe("48");
+
+        const clampedPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskWorkerConcurrency === 100);
+        await concurrencyInput.fill("200");
+        await concurrencyInput.press("Enter");
+        expect((await clampedPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskWorkerConcurrency).toBe(100);
+        expect(await concurrencyInput.inputValue()).toBe("100");
+
+        const blurPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskWorkerConcurrency === 32);
+        await concurrencyInput.fill("32");
+        await concurrencyInput.blur();
+        expect((await blurPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskWorkerConcurrency).toBe(32);
+        expect(await concurrencySlider.getAttribute("aria-valuenow")).toBe("32");
+
+        await concurrencyInput.fill("");
+        await concurrencyInput.blur();
+        expect(await concurrencyInput.inputValue()).toBe("32");
+        expect(workspacePreferences.taskWorkerConcurrency).toBe(32);
     } finally {
         await page.close();
     }

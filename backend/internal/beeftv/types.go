@@ -85,6 +85,7 @@ type CatalogModel struct {
 	ModelType                string          `json:"modelType,omitempty"`
 	SupportedEndpointTypes   []string        `json:"supportedEndpointTypes,omitempty"`
 	InputModalities          []string        `json:"inputModalities,omitempty"`
+	ReasoningEfforts         []string        `json:"reasoningEfforts,omitempty"`
 	ImageCapabilities        json.RawMessage `json:"imageCapabilities,omitempty"`
 	ImageCapabilitiesVersion string          `json:"imageCapabilitiesVersion,omitempty"`
 	VideoCapabilities        json.RawMessage `json:"videoCapabilities,omitempty"`

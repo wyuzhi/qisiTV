@@ -157,7 +157,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const rawAssetReferences = useMemo(() => {
         if (!includeAssetLibrary) return EMPTY_REFERENCES;
         const activeIds = new Set(activeAssetIdsKey ? activeAssetIdsKey.split("\x00") : []);
-        return [...new Map([...buildAssetMentionReferences(assets), ...selectedAssetReferences].map((item) => [item.assetId, item])).values()]
+        return [...new Map([...selectedAssetReferences, ...buildAssetMentionReferences(assets)].map((item) => [item.assetId, item])).values()]
             .map((item) => ({ ...item, active: Boolean(item.assetId && activeIds.has(item.assetId)) }));
     }, [activeAssetIdsKey, assets, includeAssetLibrary, selectedAssetReferences]);
     const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences);

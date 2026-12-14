@@ -198,6 +198,13 @@ var providerCodeCategories = map[string]FailureCategory{
 	"invalid_upscale_channel":              CategoryModelMissing,
 	"upstream_rejected":                    CategoryUnknown,
 	"upstream_error":                       CategoryUnknown,
+
+	// BeefTV per-account / per-API-key limits: say the ceiling was reached
+	// instead of the generic HTTP 429 "too frequent" fallback.
+	"user_concurrency_limit_reached":         CategoryConcurrency,
+	"external_api_concurrency_limit_reached": CategoryConcurrency,
+	"external_api_ipm_limit_reached":         CategoryThrottled,
+	"external_api_rpm_limit_reached":         CategoryThrottled,
 }
 
 type extractedFields struct {

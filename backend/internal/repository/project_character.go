@@ -11,7 +11,7 @@ import (
 
 func (r *Repository) ProjectCharacterAsset(userID string, projectID string, assetID string) (*model.Asset, error) {
 	var asset model.Asset
-	err := r.db.Table("assets").Select("assets.*").
+	err := r.reader().Table("assets").Select("assets.*").
 		Joins("JOIN project_asset_links ON project_asset_links.asset_id = assets.id").
 		Where("assets.id = ? AND assets.user_id = ? AND assets.category = ? AND project_asset_links.project_id = ?", assetID, userID, model.AssetCategoryCharacter, projectID).
 		First(&asset).Error
@@ -23,7 +23,7 @@ func (r *Repository) ProjectCharacterAsset(userID string, projectID string, asse
 
 func (r *Repository) AssetVersion(id string) (*model.AssetVersion, error) {
 	var version model.AssetVersion
-	if err := r.db.First(&version, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&version, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &version, nil
@@ -31,19 +31,19 @@ func (r *Repository) AssetVersion(id string) (*model.AssetVersion, error) {
 
 func (r *Repository) AssetRepresentations(assetVersionID string) ([]model.AssetRepresentation, error) {
 	var representations []model.AssetRepresentation
-	err := r.db.Where("asset_version_id = ?", assetVersionID).Order("role asc, created_at asc").Find(&representations).Error
+	err := r.reader().Where("asset_version_id = ?", assetVersionID).Order("role asc, created_at asc").Find(&representations).Error
 	return representations, err
 }
 
 func (r *Repository) AssetRepresentationsForTask(taskID string) ([]model.AssetRepresentation, error) {
 	var representations []model.AssetRepresentation
-	err := r.db.Where("task_id = ?", taskID).Order("role asc, created_at asc").Find(&representations).Error
+	err := r.reader().Where("task_id = ?", taskID).Order("role asc, created_at asc").Find(&representations).Error
 	return representations, err
 }
 
 func (r *Repository) UnboundCharacterTurnaroundTasks(userID string, projectID string) ([]model.Task, error) {
 	var tasks []model.Task
-	err := r.db.Where("user_id = ? AND project_id = ? AND status = ? AND type = ?", userID, projectID, model.TaskStatusSucceeded, "canvas_image").
+	err := r.reader().Where("user_id = ? AND project_id = ? AND status = ? AND type = ?", userID, projectID, model.TaskStatusSucceeded, "canvas_image").
 		Where("input_json LIKE ?", "%character_turnaround%").
 		Where("NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id)").
 		Order("created_at asc").Limit(100).Find(&tasks).Error
@@ -52,7 +52,7 @@ func (r *Repository) UnboundCharacterTurnaroundTasks(userID string, projectID st
 
 func (r *Repository) CharacterVoiceBinding(assetVersionID string) (*model.CharacterVoiceBinding, error) {
 	var binding model.CharacterVoiceBinding
-	if err := r.db.First(&binding, "asset_version_id = ?", assetVersionID).Error; err != nil {
+	if err := r.reader().First(&binding, "asset_version_id = ?", assetVersionID).Error; err != nil {
 		return nil, err
 	}
 	return &binding, nil
@@ -60,7 +60,7 @@ func (r *Repository) CharacterVoiceBinding(assetVersionID string) (*model.Charac
 
 func (r *Repository) VoiceProfileForUser(userID string, id string) (*model.VoiceProfile, error) {
 	var profile model.VoiceProfile
-	if err := r.db.First(&profile, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := r.reader().First(&profile, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &profile, nil
@@ -68,7 +68,7 @@ func (r *Repository) VoiceProfileForUser(userID string, id string) (*model.Voice
 
 func (r *Repository) VoiceProfiles(userID string) ([]model.VoiceProfile, error) {
 	var profiles []model.VoiceProfile
-	err := r.db.Where("user_id = ? AND status = ?", userID, "active").Order("created_at asc").Find(&profiles).Error
+	err := r.reader().Where("user_id = ? AND status = ?", userID, "active").Order("created_at asc").Find(&profiles).Error
 	return profiles, err
 }
 

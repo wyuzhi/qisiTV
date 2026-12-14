@@ -54,6 +54,7 @@ export type SubtitleEraseRegion = {
 export type SubtitleEraseParams = {
     resourceId: string;
     channelId: string;
+    model?: string;
     eraseType?: SmartEraseType;
     eraseMethod?: SubtitleEraseMethod;
     subtitleModel?: SubtitleEraseModel;

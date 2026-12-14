@@ -29,6 +29,7 @@ const REBASABLE_WRITES = new Set([
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
   'canvas.video.add_label',
+  'canvas.video.split_shots',
   'canvas.image.split_grid',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
@@ -158,11 +159,15 @@ export function createOperationBridge({
         ? 600000
         : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.') || apiPath.startsWith('/ops/canvas.image.')
           ? 185000
-          : apiPath.startsWith('/ops/media.')
-            ? 95000
-            : apiPath === '/assistant/runtime/tool-precheck'
-              ? 45000
-              : 30000;
+          : apiPath === '/ops/workspace.storage.cleanup'
+            ? 120000
+            : apiPath.startsWith('/ops/media.')
+              ? 95000
+              : apiPath === '/ops/workspace.storage.inspect'
+                ? 60000
+                : apiPath === '/assistant/runtime/tool-precheck'
+                  ? 45000
+                  : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',

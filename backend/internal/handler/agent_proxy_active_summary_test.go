@@ -95,6 +95,17 @@ func TestAssistantActiveSummaryFiltersOwnershipAndMergesApprovals(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// 4. Seed one owned assistant turn + one unowned turn to verify conversationCanvasIds ownership filtering.
+	if err := env.service.Database().Create(&model.AssistantTurn{
+		TurnID: "turn-owned-conv", UserID: owner.ID, CanvasID: env.canvasID, PermissionMode: "canvas",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.Database().Create(&model.AssistantTurn{
+		TurnID: "turn-foreign-conv", UserID: owner.ID, CanvasID: "foreign-canvas", PermissionMode: "canvas",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/assistant/active-summary", nil)
 	req.RemoteAddr = "127.0.0.1:43210"
@@ -119,10 +130,14 @@ func TestAssistantActiveSummaryFiltersOwnershipAndMergesApprovals(t *testing.T) 
 				ProposalID string `json:"proposalId"`
 				CanvasID   string `json:"canvasId"`
 			} `json:"pendingApprovals"`
+			ConversationCanvasIDs []string `json:"conversationCanvasIds"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("decode response: %v", err)
+	}
+	if len(decoded.Data.ConversationCanvasIDs) != 1 || decoded.Data.ConversationCanvasIDs[0] != env.canvasID {
+		t.Fatalf("expected conversationCanvasIds=[%s], got %+v", env.canvasID, decoded.Data.ConversationCanvasIDs)
 	}
 	if !decoded.Data.HostReachable {
 		t.Fatalf("expected hostReachable=true, got false")

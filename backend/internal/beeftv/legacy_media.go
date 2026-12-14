@@ -17,6 +17,7 @@ func (c *MediaClient) LegacyJSON(ctx context.Context, method, path string, body,
 		return err
 	}
 	req.Header.Del(MediaProtocolHeader)
+	req.Header.Del(PublicMediaProtocolHeader)
 	data, _, err := c.send(req, 4<<20)
 	if len(data) > 0 && target != nil {
 		if decodeErr := json.Unmarshal(data, target); decodeErr != nil && err == nil {
@@ -31,6 +32,7 @@ func (c *MediaClient) LegacyBinary(ctx context.Context, method, path string, bod
 		return nil, "", err
 	}
 	req.Header.Del(MediaProtocolHeader)
+	req.Header.Del(PublicMediaProtocolHeader)
 	data, header, err := c.send(req, limit)
 	return data, header.Get("Content-Type"), err
 }
@@ -43,6 +45,7 @@ func (c *MediaClient) LegacyCreate(ctx context.Context, path, key string, body, 
 		return err
 	}
 	req.Header.Del(MediaProtocolHeader)
+	req.Header.Del(PublicMediaProtocolHeader)
 	req.Header.Set("Idempotency-Key", key)
 	data, _, err := c.send(req, 4<<20)
 	if err != nil {

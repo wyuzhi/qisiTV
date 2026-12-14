@@ -11,6 +11,7 @@ import {
 } from "@/lib/timeline/transcription-model-selection";
 import { BeefTVConnectionChangedError } from "@/services/api/beeftv-connection";
 import { getTranscriptionCatalog } from "@/services/api/timeline-tasks";
+import { isNoAudioStreamError } from "@/services/ensure-media-resource";
 import {
     attachLocalExecutorResult,
     beginLocalExecutorSession,
@@ -28,6 +29,8 @@ export function CanvasTranscriptionControls({
     projectId,
     nodeId,
     resourceId,
+    hasMediaSource,
+    ensureResourceId,
     disabled,
     onResult,
     onRunningChange,
@@ -35,6 +38,8 @@ export function CanvasTranscriptionControls({
     projectId: string;
     nodeId: string;
     resourceId: string | null;
+    hasMediaSource?: boolean;
+    ensureResourceId?: (signal: AbortSignal) => Promise<string>;
     disabled: boolean;
     onResult: (entries: SrtEntry[]) => void;
     onRunningChange: (running: boolean) => void;
@@ -60,7 +65,7 @@ export function CanvasTranscriptionControls({
             fetchCatalog: async (signal) => {
                 const catalog = await getTranscriptionCatalog({ signal });
                 return {
-                    models: catalog.models.map((item) => ({ value: item.id, label: item.displayName || item.id })),
+                    models: catalog.models.map((item) => ({ value: item.id, label: item.displayName || item.id, provider: item.provider })),
                     localWhisperConfigured: catalog.localWhisperConfigured,
                 };
             },
@@ -106,28 +111,37 @@ export function CanvasTranscriptionControls({
         setStatus("");
     };
 
+    const hasSource = Boolean(resourceId || hasMediaSource);
+    const localWhisperMissing = !model && localWhisperConfigured === false;
+
     const transcribe = async () => {
-        if (!resourceId || busyRef.current || catalogLoaderRef.current?.isLoading()) return;
+        if (!hasSource || localWhisperMissing || busyRef.current || catalogLoaderRef.current?.isLoading()) return;
         busyRef.current = true;
         setRunning(true);
         onRunningChange(true);
-        setStatus("排队中…");
+        setStatus(resourceId ? "排队中…" : "正在准备素材…");
         const controller = new AbortController();
         controllerRef.current = controller;
         const session = beginLocalExecutorSession(projectId, { controller, getLiveProjectId: () => projectRef.current });
-        const frozenInputKey = localExecutorFrozenInputKey([projectId, nodeId, resourceId, model]);
-        const clientOperationId = nextLocalExecutorClientOperationId(intentRef.current, frozenInputKey);
-        const intent = { clientOperationId, frozenInputKey };
-        intentRef.current = intent;
+        let intent: LocalExecutorIntentState | null = null;
         try {
+            const resolvedResourceId = resourceId || (ensureResourceId ? await ensureResourceId(controller.signal) : "");
+            if (!resolvedResourceId) {
+                throw new Error("素材尚未保存到本地资源库，请稍后重试");
+            }
+            const frozenInputKey = localExecutorFrozenInputKey([projectId, nodeId, resolvedResourceId, model]);
+            const clientOperationId = nextLocalExecutorClientOperationId(intentRef.current, frozenInputKey);
+            intent = { clientOperationId, frozenInputKey };
+            intentRef.current = intent;
+            setStatus("排队中…");
             const { task, result } = await runOwnedTimelineTranscription({
                 session,
-                resourceId,
+                resourceId: resolvedResourceId,
                 projectId,
                 model: model || undefined,
                 clientOperationId,
                 onCreated: (task) => {
-                    intentRef.current = localExecutorIntentAfterSubmit(clientOperationId, task, intent);
+                    intentRef.current = localExecutorIntentAfterSubmit(clientOperationId, task, intent || undefined);
                 },
                 onTaskUpdate: (task) => {
                     if (mountedRef.current) setStatus(task.stage || "正在转写…");
@@ -144,8 +158,10 @@ export function CanvasTranscriptionControls({
                 setStatus(`已识别 ${entries.length} 条字幕，可编辑后保存或导出 SRT`);
             });
         } catch (error) {
-            intentRef.current = localExecutorIntentAfterError(intentRef.current || intent, error);
-            if (mountedRef.current && !isLocalExecutorSessionStop(error)) setStatus(error instanceof Error ? error.message : "转写失败");
+            if (intent) intentRef.current = localExecutorIntentAfterError(intentRef.current || intent, error);
+            if (mountedRef.current && !isLocalExecutorSessionStop(error)) {
+                setStatus(isNoAudioStreamError(error) ? "该视频不含音轨，无法识别语音字幕" : (error instanceof Error ? error.message : "转写失败"));
+            }
         } finally {
             busyRef.current = false;
             if (mountedRef.current) {
@@ -162,13 +178,13 @@ export function CanvasTranscriptionControls({
                 <Button size="small" disabled={disabled} loading={loading} onClick={() => void refresh()}>
                     刷新转写模型
                 </Button>
-                <Button size="small" disabled={disabled || !resourceId || loading} loading={running} onClick={() => void transcribe()}>
+                <Button size="small" disabled={disabled || !hasSource || loading || localWhisperMissing} loading={running} onClick={() => void transcribe()}>
                     自动转写字幕
                 </Button>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--editor-muted)]">
                 <span>
-                    {!resourceId
+                    {!hasSource
                         ? "素材上传完成后即可自动转写。"
                         : describeTranscriptionMode({ model, modelsCount: models.length, localWhisperConfigured, surface: "subtitle-dialog" })}
                 </span>

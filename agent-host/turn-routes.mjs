@@ -14,6 +14,7 @@ import {
   unflushedSessionHistory,
 } from './canvas-turn.mjs';
 import { attachmentContent, mediaCapabilityContext } from './media-content.mjs';
+import { prepareUserMessageBody } from './personalization.mjs';
 import { MAX_TURN_BODY_BYTES, readJsonBody, respond, sendLine } from './http-utils.mjs';
 
 export function createTurnRouteHandlers({
@@ -31,6 +32,7 @@ export function createTurnRouteHandlers({
   modelId,
   inputModalities = [],
   parkedHeartbeatMs,
+  personalizationDataDir = '',
 }) {
   async function admitTurnRequest(req) {
     req._turnAdmissionPending = true;
@@ -68,7 +70,8 @@ export function createTurnRouteHandlers({
     const entry = body.continuationId
       ? await durable.ensureCurrentSession(canvasId, chosen)
       : await durable.ensureSession(canvasId, requestedSessionId, { handoffLegacy: true });
-    const content = await attachmentContent(body, turnId, ops.opsRequest);
+    const contentBody = prepareUserMessageBody(body, personalizationDataDir);
+    const content = await attachmentContent(contentBody, turnId, ops.opsRequest);
     content[0].text = `${turnContextPrefix(body)}\n${mediaCapabilityContext({ api: modelApi, modelId, inputModalities })}\n${toolCallCapabilityContext({ api: modelApi, modelId })}\n${content[0].text}`;
     let result = null;
     const submission = await durable.submit(

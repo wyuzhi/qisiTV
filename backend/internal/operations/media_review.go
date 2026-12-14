@@ -33,7 +33,7 @@ type mediaReviewArgs struct {
 
 func registerMediaReview(r *Registry) {
 	r.Register(Op{ID: "media.review", AssistantCanvas: true, ReadOnly: true, ReplayUnsafe: true, Scope: ScopeCanvas,
-		Summary: "独立多模态审片（可能收费，≤15秒；video 模式已同时审查画面与内嵌音轨，无需对同一视频重复调 audio）",
+		Summary: "独立多模态审片（可能收费，≤15秒；video 模式优先合看画面与内嵌音轨，若模型未读到音轨或需专门听台词/音效/配乐可对同区间补调 mode=audio）",
 		Params:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"},"expectedVersion":{"type":"string"},"startMs":{"type":"integer"},"endMs":{"type":"integer"},"mode":{"type":"string","enum":["video","audio","image"]},"question":{"type":"string"}},"required":["canvasId","expectedVersion","startMs","endMs","question"]}`), Handler: runMediaReview})
 }
 
@@ -98,7 +98,7 @@ func runMediaReview(ctx *Context, raw json.RawMessage) (any, error) {
 	switch args.Mode {
 	case "video":
 		if media.HasAudio {
-			note = "指定视频片段（含画面与内嵌音轨）已交给多模态审片模型一次性审查，无需对同一视频片段重复调用 mode=audio；观察可能有遗漏，需与原始要求及可见画面对照。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"
+			note = "指定视频片段（含画面与内嵌音轨）已交给多模态审片模型审查；若结果已覆盖所需声音结论则无需重复调用 mode=audio，若模型提示未读到音轨或需专门核实对白/音效/配乐可对同区间补调 mode=audio。观察可能有遗漏，需与原始要求及可见画面对照。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"
 		}
 	case "audio":
 		note = "指定音频片段已交给审片模型；观察可能有遗漏，需与原始要求及实际声音对照，不表示主模型亲自听取。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"

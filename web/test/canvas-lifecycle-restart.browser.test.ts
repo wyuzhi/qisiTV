@@ -24,7 +24,8 @@ beforeAll(async () => {
     const script = await build.outputs[0]!.text();
     const json = (data: unknown) => Response.json({ code: 0, data, msg: "ok" });
     server = Bun.serve({ port: 0, async fetch(request) {
-        const path = new URL(request.url).pathname;
+        const url = new URL(request.url);
+        const path = url.pathname;
         if (path === "/harness.js") return new Response(script, { headers: { "Content-Type": "application/javascript" } });
         if (path === "/_manifest") {
             manifests.push(await request.json());
@@ -35,6 +36,19 @@ beforeAll(async () => {
             const body = await request.json();
             taskPosts.push({ body, saved: structuredClone(backend) });
             return json({ id: "synthetic-image-task", type: "canvas_image", status: "failed", error: "Synthetic terminal task; no model called", attempts: 1, createdAt: "2026-10-18", updatedAt: "2026-10-18" });
+        }
+        if (path === "/api/tasks" && request.method === "GET" && url.searchParams.has("ids")) {
+            const ids = (url.searchParams.get("ids") ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+            const rows: unknown[] = [];
+            for (const id of ids) {
+                if (id === "synthetic-image-task") {
+                    rows.push({ id: "synthetic-image-task", type: "canvas_image", status: "failed", error: "Synthetic terminal task; no model called", attempts: 1, createdAt: "2026-10-18", updatedAt: "2026-10-18" });
+                } else if (id === "late-failed") {
+                    taskReads++;
+                    rows.push({ id: "late-failed", type: "canvas_video", status: "failed", error: "测试任务失败", attempts: 1, createdAt: "2026-10-15", updatedAt: "2026-10-15" });
+                }
+            }
+            return json(rows);
         }
         if (path === "/api/tasks/synthetic-image-task") return json({ id: "synthetic-image-task", type: "canvas_image", status: "failed", error: "Synthetic terminal task; no model called", attempts: 1, createdAt: "2026-10-18", updatedAt: "2026-10-18" });
         if (path === "/api/canvas-projects/c1") { await gate; return json({ project: backend }); }

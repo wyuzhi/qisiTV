@@ -17,7 +17,6 @@ import (
 
 	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/model"
-	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/outbound"
 	"qisitv/backend/internal/protocol"
 )
@@ -56,11 +55,11 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		Quality:       input.Config.Quality,
 		GenerateAudio: ParseBool(input.Config.VideoGenerateAudio, false),
 		Watermark:     ParseBool(input.Config.VideoWatermark, false),
-		Operation:     firstNonEmpty(metadataString(input.Metadata, "videoEditOperation"), metadataString(input.Metadata, "videoOperation")),
+		Operation:     firstNonEmpty(metadataString(input.Metadata, "videoEditOperation"), metadataString(input.Metadata, "videoOperation"), metadataString(input.Metadata, "audioOperation")),
 		Extra: map[string]any{
 			"videoSeconds": input.Config.VideoSeconds,
 			"audioVoice":   strings.TrimSpace(input.Config.AudioVoice),
-			"audioFormat":  defaultString(input.Config.AudioFormat, "mp3"),
+			"audioFormat":  defaultString(firstNonEmpty(input.Config.AudioFormat, metadataString(input.Metadata, "audioFormat")), "mp3"),
 			"audioSpeed":   defaultString(input.Config.AudioSpeed, "1"),
 			"count":        input.Config.Count,
 		},
@@ -98,7 +97,8 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 			request.Extra["webSearch"] = true
 			request.Extra["tools"] = []map[string]any{{"type": "web_search"}}
 		}
-		if input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints {
+		taskTypeConstraints := videoTaskTypeConstraintsEnabled(input)
+		if taskTypeConstraints {
 			request.Extra["taskTypeConstraints"] = true
 		}
 		if metadataString(input.Metadata, "videoDraftTaskId") == "" && metadataString(input.Metadata, "videoEditOperation") != "reference_to_video" && len(input.ReferenceImages) > 0 {
@@ -117,7 +117,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 			if hasMiddle {
 				request.Extra["explicitMiddleFrame"] = true
 			}
-			if !hasStart && !hasEnd && !hasMiddle && modelcatalog.IsSeedance25Model(input.Config.Model) && len(input.ReferenceVideos) == 0 && len(input.ReferenceAudios) == 0 && (usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)) {
+			if !hasStart && !hasEnd && !hasMiddle && len(input.ReferenceVideos) == 0 && len(input.ReferenceAudios) == 0 && taskTypeConstraints {
 				request.Extra["inferredFrameRoles"] = true
 			}
 		}
@@ -134,7 +134,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		request.Extra["max_output_tokens"] = input.MaxOutputTokens
 		request.Extra["max_tokens"] = input.MaxOutputTokens
 	}
-	if duration, err := strconv.Atoi(strings.TrimSpace(input.Config.VideoSeconds)); err == nil && (duration > 0 || (duration == -1 && (input.Config.InterfaceType == "likeai-video" || model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)))) {
+	if duration, err := strconv.Atoi(strings.TrimSpace(input.Config.VideoSeconds)); err == nil && (duration > 0 || (duration == -1 && (input.Config.InterfaceType == "likeai-video" || model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) || videoTaskTypeConstraintsEnabled(input)))) {
 		request.Duration = duration
 	}
 	if count, err := strconv.Atoi(strings.TrimSpace(input.Config.Count)); err == nil && count > 0 {
@@ -143,7 +143,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 	request.Output = protocol.OutputOptions{
 		Count: request.ImageCount, Duration: request.Duration, AspectRatio: request.AspectRatio,
 		Resolution: request.Resolution, Quality: request.Quality, GenerateAudio: request.GenerateAudio,
-		Watermark: request.Watermark, Format: input.Config.AudioFormat,
+		Watermark: request.Watermark, Format: firstNonEmpty(input.Config.AudioFormat, metadataString(input.Metadata, "audioFormat")),
 	}
 	if input.Mode == "image" {
 		imageFormat := resolvedImageOutputFormat(input.ImageCapability, input.Config, false)
@@ -173,6 +173,83 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 	if instructions := strings.TrimSpace(input.Config.AudioInstructions); instructions != "" {
 		request.Extra["audioInstructions"] = instructions
 	}
+	if emotion := strings.TrimSpace(input.Config.AudioEmotion); emotion != "" {
+		request.Extra["audioEmotion"] = emotion
+	}
+	if refText := strings.TrimSpace(input.Config.AudioRefText); refText != "" {
+		request.Extra["audioRefText"] = refText
+	}
+	if lang := strings.TrimSpace(input.Config.AudioLanguage); lang != "" {
+		request.Extra["audioLanguage"] = lang
+	}
+	if sampleRate := firstNonEmpty(strings.TrimSpace(input.Config.AudioSampleRate), metadataString(input.Metadata, "audioSampleRate")); sampleRate != "" {
+		request.Extra["audioSampleRate"] = sampleRate
+	}
+	if pitch := strings.TrimSpace(input.Config.AudioPitch); pitch != "" {
+		request.Extra["audioPitch"] = pitch
+	}
+	if volume := strings.TrimSpace(input.Config.AudioVolume); volume != "" {
+		request.Extra["audioVolume"] = volume
+	}
+	if targetLang := metadataString(input.Metadata, "targetLanguage"); targetLang != "" {
+		request.Extra["targetLanguage"] = targetLang
+	}
+	if enhancement := metadataString(input.Metadata, "dialogueEnhancement"); enhancement != "" {
+		request.Extra["dialogueEnhancement"] = enhancement
+	}
+	if glossaries, exists := input.Metadata["glossaries"]; exists && glossaries != nil {
+		request.Extra["glossaries"] = glossaries
+	}
+	if subtitleText := metadataString(input.Metadata, "subtitleText"); subtitleText != "" {
+		request.Extra["subtitleText"] = subtitleText
+	}
+	if input.Upscale != nil {
+		request.Operation = "upscale"
+		request.Extra["upscaleFactor"] = input.Upscale.Factor
+		if input.Upscale.TargetShortEdge > 0 {
+			request.Extra["targetShortEdge"] = input.Upscale.TargetShortEdge
+		}
+		if format := strings.TrimSpace(input.Upscale.OutputFormat); format != "" {
+			request.Extra["outputFormat"] = format
+			request.Output.Format = format
+		}
+	}
+	if input.SubtitleErase != nil {
+		opts := *input.SubtitleErase
+		request.Operation = smartEraseManagedOperation(&opts, input.Config.Model)
+		if opts.EraseType != "" {
+			request.Extra["eraseType"] = opts.EraseType
+		}
+		if opts.EraseMethod != "" {
+			request.Extra["eraseMethod"] = opts.EraseMethod
+		}
+		if opts.SubtitleModel != "" {
+			request.Extra["subtitleModel"] = opts.SubtitleModel
+		}
+		if opts.WatermarkModel != "" {
+			request.Extra["watermarkModel"] = opts.WatermarkModel
+		}
+		if opts.PrivacyModel != "" {
+			request.Extra["privacyModel"] = opts.PrivacyModel
+		}
+		if len(opts.PrivacyTargets) > 0 {
+			request.Extra["privacyTargets"] = opts.PrivacyTargets
+		}
+		if opts.Region != nil {
+			request.Extra["region"] = opts.Region
+		}
+		request.Extra["ocrExtract"] = opts.OCRExtract
+		if opts.SubtitleLang != "" {
+			request.Extra["subtitleLang"] = opts.SubtitleLang
+		}
+		if opts.SubtitleFormat != "" {
+			request.Extra["subtitleFormat"] = opts.SubtitleFormat
+		}
+		request.Extra["translate"] = opts.Translate
+		if opts.TranslateDstLang != "" {
+			request.Extra["translateDstLang"] = opts.TranslateDstLang
+		}
+	}
 	request.ProviderOptions = make(map[string]map[string]any)
 	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok {
 		for namespace, raw := range configured {
@@ -184,7 +261,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 	applyImageResponseFormatOption(&request, input)
 	applyImageProtocolOptions(&request, input)
 	if input.Mode == "video" {
-		if usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints) {
+		if usesSeedanceTaskOptions(input.Config) || videoTaskTypeConstraintsEnabled(input) {
 			request = protocol.NormalizeSeedanceTaskOptions(request)
 		} else if request.Extra["draft"] == true || request.Extra["draft_task_id"] != nil {
 			request = protocol.NormalizeVideoDraftTaskOptions(request)
@@ -300,7 +377,7 @@ func ProtocolVideoImageReferences(input Input) []protocol.MediaReference {
 	for index, value := range input.ReferenceImages {
 		item := ProtocolMediaReference(value, "image", index)
 		item.Role = VideoImageRoleOrDefault(input, value, fallbackRole)
-		if modelcatalog.IsSeedance25Model(input.Config.Model) && item.Role == "" && (usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)) {
+		if item.Role == "" && videoTaskTypeConstraintsEnabled(input) {
 			item.Role = SeedanceTaskImageRole(input, value)
 		}
 		if item.URL != "" || item.DataURL != "" {

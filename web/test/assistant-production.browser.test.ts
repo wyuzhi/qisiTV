@@ -63,7 +63,23 @@ beforeAll(async () => {
                 return ok({ admitted: true, sessionId: currentSession, turnId: "live-turn", requestId: body.requestId, status: "running" });
             }
             const turnId = `t${chats.length + 1}`;
-            const settledRecord = { type: "turn_end", ...turn, turnId, requestId: body.requestId, sessionId: currentSession, reply: "首帧检查完成", proposals: [], plan: clearNextPlan ? null : { ...plan, goal: "首帧已检查", items: plan.items.map(item => ({ ...item, status: "done" })) } };
+            const settledRecord = {
+                type: "turn_end",
+                ...turn,
+                turnId,
+                requestId: body.requestId,
+                sessionId: currentSession,
+                reply: "首帧检查完成",
+                proposals: [],
+                plan: clearNextPlan ? null : {
+                    ...plan,
+                    goal: "首帧已检查",
+                    items: [
+                        { id: "s1", title: "分镜与首帧", status: "done" },
+                        { id: "s2", title: "首帧已检查，准备合成视频", status: "doing" },
+                    ],
+                },
+            };
             return ok({ admitted: true, sessionId: currentSession, turnId, requestId: body.requestId, status: "settled", record: settledRecord });
         }
         if (pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
@@ -81,19 +97,26 @@ test("实时显示制作进度，刷新恢复任务并在完成后显示正文�
     const page = await browser.newPage({ viewport: { width: 700, height: 900 } });
     try {
         await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-        await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
+        await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor();
         await page.locator('.canvas-assistant-composer [contenteditable="true"]').fill("开始实时制作");
         await page.getByRole("button", { name: "发送", exact: true }).click();
         await page.getByRole("button", { name: "停止", exact: true }).waitFor();
         await chatStarted;
         const before = chats.length;
         liveText = "开头、中段和尾部都完整。";
-        livePlan = { ...plan, goal: "现在正在执行的计划" };
+        livePlan = {
+            ...plan,
+            goal: "现在正在执行的计划",
+            items: [
+                { id: "s1", title: "分镜与首帧", status: "done" },
+                { id: "s2", title: "正在执行实时视频生成", status: "doing" },
+            ],
+        };
         const line = (payload: unknown) => new TextEncoder().encode(JSON.stringify(payload) + "\n");
         liveStream!.enqueue(line({ type: "text_snapshot", text: "开头、中段" }));
         liveStream!.enqueue(line({ type: "plan", plan: livePlan }));
         liveStream!.enqueue(line({ type: "text_snapshot", text: liveText }));
-        await page.getByText("现在正在执行的计划", { exact: true }).waitFor();
+        await page.getByText("当前步骤 · 正在执行实时视频生成", { exact: false }).waitFor();
         await page.getByText(liveText, { exact: true }).waitFor();
         liveStream!.enqueue(line({ type: "lifecycle", phase: "tool", toolName: "canvas_node_configure" }));
         await page.getByText("正在配置生成参数。", { exact: true }).waitFor();
@@ -108,7 +131,7 @@ test("实时显示制作进度，刷新恢复任务并在完成后显示正文�
         await page.getByText("视频已可用，正在导出可编辑工程。", { exact: true }).waitFor();
         expect(chats.length).toBe(before);
         await page.reload();
-        await page.getByText("现在正在执行的计划", { exact: true }).waitFor();
+        await page.getByText("当前步骤 · 正在执行实时视频生成", { exact: false }).waitFor();
         await page.getByText("视频已可用，正在导出可编辑工程。", { exact: true }).waitFor();
         await page.getByText(liveText, { exact: true }).waitFor();
         streamActive = false;
@@ -161,7 +184,7 @@ test("媒体检查事实经真实历史 hook 显示并在刷新后保留，不�
             expect(await facts.textContent()).toContain("视频片段读取：5–12 秒 · 全长 18 秒");
             expect(await facts.textContent()).toContain("该检测区间全段静音");
             expect(await facts.textContent()).not.toContain("合格");
-            expect(await page.getByLabel("当前制作计划").textContent()).toContain("步骤进度 · 1/2");
+            expect(await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).count()).toBe(1);
             await page.locator(".canvas-assistant-sidebar").evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
             expect(chats).toHaveLength(0);
@@ -179,7 +202,7 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor();
     const check = page.getByRole("button", { name: "检查结果", exact: true });
     expect(await check.isDisabled()).toBe(true);
     await page.evaluate(() => (window as any).productionFixture.finish());
@@ -204,7 +227,7 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     expect(await input.innerText()).toContain("检查这次生成");
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("另一条对话", { exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor({ state: "hidden" });
     await page.getByText("已选 1 个节点", { exact: true }).waitFor();
     expect(await page.getByText("已选 2 个节点", { exact: true }).count()).toBe(0);
     expect(await page.getByText("已选 1 个节点", { exact: true }).count()).toBe(1);
@@ -213,34 +236,34 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     await page.getByText("已选 2 个节点", { exact: true }).waitFor();
     expect(chats).toHaveLength(0);
     await page.getByRole("button", { name: "发送", exact: true }).click();
-    await page.getByText("首帧已检查", { exact: true }).waitFor();
+    await page.getByText("当前步骤 · 首帧已检查，准备合成视频", { exact: false }).waitFor();
     expect(chats).toHaveLength(1);
     expect(chats[0].selectedNodeIds).toEqual(["original", "result"]);
     expect(chats[0].message).toContain("保留我写好的结尾");
     await page.evaluate(() => (window as any).productionFixture.refresh());
-    expect(await page.getByText("首帧已检查", { exact: true }).count()).toBe(1);
+    expect(await page.getByText("当前步骤 · 首帧已检查，准备合成视频", { exact: false }).count()).toBe(1);
     expect(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth)).toBe(true);
     clearNextPlan = true;
     await input.fill("开始一个独立任务");
     await page.getByRole("button", { name: "发送", exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("当前步骤 · 首帧已检查，准备合成视频", { exact: false }).waitFor({ state: "hidden" });
     await page.evaluate(() => (window as any).productionFixture.refresh());
-    expect(await page.locator('[aria-label="当前制作计划"]').count()).toBe(0);
+    expect(await page.getByText("当前步骤 · 首帧已检查，准备合成视频", { exact: false }).count()).toBe(0);
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("另一条对话", { exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("雨夜创作", { exact: true }).click();
-    await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor();
     clearPlan = true;
     await page.evaluate(() => (window as any).productionFixture.refresh());
-    await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor({ state: "hidden" });
     clearPlan = false;
     await page.evaluate(() => (window as any).productionFixture.refresh());
-    await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor();
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByRole("menuitem", { name: "新对话", exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("待确认 · 检查首帧后制作视频", { exact: false }).waitFor({ state: "hidden" });
     expect(errors).toEqual([]);
     await page.close();
 }, 60000);

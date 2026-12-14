@@ -24,10 +24,13 @@ export type CanvasVersionPreviewState = {
     error?: string;
 };
 
-export function useCanvasVersionHistory(projectId: string, onRestore: (snapshotId: string, revision: number) => Promise<void>, projectFromEditor?: CanvasProject) {
+export const CANVAS_VERSION_SIDEBAR_WIDTH = 380;
+
+export function useCanvasVersionHistory(projectId: string, onRestore: (snapshotId: string, revision: number) => Promise<void>, projectFromEditor?: CanvasProject, dockable?: boolean) {
     const { message, modal } = App.useApp();
     const browser = isBrowserWorkspace();
-    const desktop = Boolean(Grid.useBreakpoint().lg);
+    const wideViewport = Boolean(Grid.useBreakpoint().lg);
+    const desktop = dockable ?? wideViewport;
     const contextRef = useRef({ projectId });
     if (contextRef.current.projectId !== projectId) contextRef.current = { projectId };
     const context = contextRef.current;
@@ -361,7 +364,7 @@ export function CanvasVersionHistory({ history }: { history: CanvasVersionHistor
     );
 
     return history.desktop ? (
-        <aside className="canvas-version-sidebar" aria-label="版本记录">
+        <aside className="canvas-version-sidebar" aria-label="版本记录" style={{ width: CANVAS_VERSION_SIDEBAR_WIDTH, flexBasis: CANVAS_VERSION_SIDEBAR_WIDTH }}>
             {content}
         </aside>
     ) : (
@@ -375,7 +378,7 @@ export function CanvasVersionHistory({ history }: { history: CanvasVersionHistor
             onClose={history.hideList}
             maskClosable={!restoring}
             keyboard={!restoring}
-            size="min(380px, 92vw)"
+            size={`min(${CANVAS_VERSION_SIDEBAR_WIDTH}px, 92vw)`}
             aria-label="版本记录"
         >
             {content}

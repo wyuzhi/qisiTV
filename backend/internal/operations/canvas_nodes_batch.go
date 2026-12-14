@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"qisitv/backend/internal/canvas"
+	"qisitv/backend/internal/modelcatalog"
 )
 
 func registerCanvasNodesBatchOps(r *Registry) {
@@ -111,9 +112,18 @@ func opCanvasNodesConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 		revision := canvasRevision(doc)
 		nodes := make([]map[string]any, 0, len(args.Nodes))
 		refs := make([]configuredNodeRef, 0, len(args.Nodes))
+		var catalog *modelcatalog.CatalogResponse
+		if reader, ok := ctx.Domain.(ModelCatalogReader); ok && reader != nil {
+			catalog, _ = reader.AgentModelCatalog()
+		}
 		for _, node := range args.Nodes {
-			nodes = append(nodes, map[string]any{"canvasId": args.CanvasID, "nodeId": node.NodeID,
-				"node": findDocNode(doc, node.NodeID), "draftConfigured": true, "revision": revision})
+			updatedNode := findDocNode(doc, node.NodeID)
+			item := map[string]any{"canvasId": args.CanvasID, "nodeId": node.NodeID,
+				"node": updatedNode, "draftConfigured": true, "revision": revision}
+			if skillID := recommendedSkillForCatalogModel(catalog, nodeSelectedModel(updatedNode)); skillID != "" {
+				item["recommendedSkillId"] = skillID
+			}
+			nodes = append(nodes, item)
 			refs = append(refs, configuredNodeRef{NodeID: node.NodeID, Kind: node.Kind})
 		}
 		out := map[string]any{"canvasId": args.CanvasID, "nodes": nodes}

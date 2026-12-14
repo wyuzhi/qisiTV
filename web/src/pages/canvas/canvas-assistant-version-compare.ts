@@ -1,4 +1,5 @@
 import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
+import { buildLibTVVideoSourceUrl } from "@/lib/canvas/libtv-import";
 import { authoritativeNodeOutcome } from "@/lib/canvas/canvas-node-failure-state";
 import { ownedResourceStorageKey } from "@/services/api/resources";
 import type { AssistantTurn } from "@/services/api/agent-assistant";
@@ -17,6 +18,8 @@ export type AssistantCompareCandidate = {
     isPrimary: boolean;
     previewUrl?: string;
     storageKey?: string;
+    videoUrl?: string;
+    videoStorageKey?: string;
 };
 
 export type AssistantTurnComparisonGroup = {
@@ -75,6 +78,11 @@ function buildCandidate(node: CanvasNodeData, index: number, batchRoot?: CanvasN
     const storageKey = isVideo
         ? canvasNodeVideoPreviewStorageKey(node)
         : ownedResourceStorageKey(node.metadata?.storageKey, previewUrl);
+    const rawVideoContent = isVideo ? (node.metadata?.content || "").trim() : "";
+    const videoUrl = isVideo && rawVideoContent
+        ? (node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(rawVideoContent) : rawVideoContent)
+        : undefined;
+    const videoStorageKey = isVideo ? ownedResourceStorageKey(node.metadata?.storageKey, videoUrl) || undefined : undefined;
     const isPrimary = Boolean(
         node.metadata?.versionPrimary
         || (batchRoot?.metadata?.primaryImageId && batchRoot.metadata.primaryImageId === node.id),
@@ -93,6 +101,8 @@ function buildCandidate(node: CanvasNodeData, index: number, batchRoot?: CanvasN
         isPrimary,
         previewUrl,
         storageKey: storageKey || undefined,
+        videoUrl,
+        videoStorageKey,
     };
 }
 

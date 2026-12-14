@@ -623,7 +623,8 @@ test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修�
         await trigger.click();
         const panel = page.locator("[data-canvas-settings-popover]");
         const voices = panel.getByRole("group", { name: "音色" });
-        await voices.getByRole("button", { name: "试听当前音色" }).waitFor({ timeout: 3000 });
+        // Undeclared custom voice without a real preview URL must not render a fake preview button.
+        expect(await voices.getByRole("button", { name: "试听当前音色" }).count()).toBe(0);
         expect(await panel.getByText("音频设置", { exact: true }).count()).toBe(0);
         const currentVoice = voices.getByText("studio_custom_mandarin_voice_candidate", { exact: true });
         const echo = voices.getByRole("button", { name: "Echo", exact: true });
@@ -643,6 +644,8 @@ test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修�
         await echo.click();
         expect(await echo.getAttribute("aria-pressed")).toBe("true");
         expect(await currentVoice.count()).toBe(0);
+        // Switching to a preset voice with a declared real preview URL reveals the preview button.
+        await voices.getByRole("button", { name: "试听当前音色" }).waitFor({ timeout: 3000 });
         await panel.getByRole("button", { name: "1.5x", exact: true }).click();
         expect(await trigger.getAttribute("aria-label")).toContain("1.5x");
         const customSpeed = panel.getByRole("spinbutton", { name: "自定义语速" });
@@ -652,6 +655,7 @@ test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修�
         await pitch.press("ArrowRight");
         expect(await pitch.inputValue()).toBe("1");
         await panel.getByRole("textbox", { name: "声音指令" }).fill("自然旁白");
+        await panel.getByRole("button", { name: /^高级输出/ }).click();
         await panel.getByRole("button", { name: "WAV", exact: true }).click();
         expect(await trigger.getAttribute("aria-label")).toMatch(/Echo · WAV.*1\.35x/);
         await panel.getByRole("button", { name: "OGG Opus", exact: true }).click();
@@ -689,6 +693,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 480 
             const slider = await measure(video.getByRole("slider", { name: "视频时长（秒）" }));
             expect(await measure(video.getByRole("button", { name: /^720p$/i }))).toEqual(preset);
             const audio = await open("audio");
+            await audio.getByRole("button", { name: /^高级输出/ }).click();
             expect(await measure(audio.getByText("音频格式", { exact: true }))).toEqual(title);
             expect(await measure(audio.getByRole("button", { name: "MP3", exact: true }))).toEqual(format);
             expect(await measure(audio.getByRole("button", { name: "1x", exact: true }))).toEqual(preset);

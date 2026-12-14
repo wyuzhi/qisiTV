@@ -38,8 +38,8 @@ func TestSeedance2FamilyIdentifiesRouteByProtocolAndModel(t *testing.T) {
 			if got := isNativeDreaminaSeedance(tc.protocol, tc.model); got != tc.native {
 				t.Errorf("isNativeDreaminaSeedance = %v, want %v", got, tc.native)
 			}
-			if got := IsSeedance25Model(tc.model); got != tc.is25 {
-				t.Errorf("IsSeedance25Model = %v, want %v", got, tc.is25)
+			if got := resolveSeedanceBYOKPreset(tc.model).taskTypeConstraints; got != tc.is25 {
+				t.Errorf("resolveSeedanceBYOKPreset.taskTypeConstraints = %v, want %v", got, tc.is25)
 			}
 		})
 	}
@@ -577,13 +577,40 @@ func TestSeedance25VendorNeutralBYOKProtocolsExposeBusinessActions(t *testing.T)
 			if !video.Draft.Supported || !video.ReturnLastFrame.Supported {
 				t.Fatalf("%s draft=%+v returnLastFrame=%+v", proto, video.Draft, video.ReturnLastFrame)
 			}
-			for _, op := range []string{"reference_to_video", "audio_to_video", "draft_to_final", "inpaint", "extend"} {
+			for _, op := range []string{"reference_to_video", "audio_to_video", "draft_to_final", "inpaint", "replace_element", "style_transfer", "extend"} {
 				if !slices.Contains(video.Operations, op) {
 					t.Fatalf("%s missing operation %q in %v", proto, op, video.Operations)
 				}
 			}
 			if !slices.Contains(video.Ratios, "adaptive") {
 				t.Fatalf("%s missing adaptive ratio in %v", proto, video.Ratios)
+			}
+		})
+	}
+}
+
+func TestSeedance20FastMiniExposeEditExtendWithoutTaskTypeConstraints(t *testing.T) {
+	for _, tc := range []struct{ protocol, model string }{
+		{"newapi", "seedance-2.0-fast"},
+		{"openai-videos", "seedance-2.0-mini"},
+		{"volcengine-ark-video", "doubao-seedance-2-0-fast-260128"},
+		{"volcengine-ark-video", "dreamina-seedance-2-0-mini-260615"},
+	} {
+		t.Run(tc.protocol+"/"+tc.model, func(t *testing.T) {
+			video := DefaultModelCapabilityConfigForModel(tc.protocol, tc.model).Video
+			if video.TaskTypeConstraints {
+				t.Fatalf("expected taskTypeConstraints=false for %s, got true", tc.model)
+			}
+			if !slices.Equal(video.Resolutions, []string{"480p", "720p"}) {
+				t.Fatalf("resolutions = %v, want [480p 720p]", video.Resolutions)
+			}
+			for _, op := range []string{"reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"} {
+				if !slices.Contains(video.Operations, op) {
+					t.Fatalf("missing operation %q in %v", op, video.Operations)
+				}
+			}
+			if slices.Contains(video.Operations, "audio_to_video") {
+				t.Fatalf("2.0 fast/mini must not expose audio_to_video: %v", video.Operations)
 			}
 		})
 	}

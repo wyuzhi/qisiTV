@@ -339,7 +339,11 @@
 .account-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; }
 .account-settings-rows > .account-setting-row:first-child { padding-top: 2px; }
 .account-setting-row > div { min-width: 0; }
-.account-setting-row > :is(.ant-btn, .ant-switch, .ant-segmented, .account-sound-controls, .account-sound-stack) { flex-shrink: 0; }
+.account-setting-row > :is(.ant-btn, .ant-switch, .ant-segmented, .account-sound-controls, .account-sound-stack, .account-concurrency-controls) { flex-shrink: 0; }
+.account-concurrency-controls { display: flex; align-items: center; gap: 10px; width: 248px; }
+.account-concurrency-slider.ant-slider { flex: 1 1 auto; min-width: 112px; margin: 4px 2px; }
+.account-concurrency-input.ant-input-number { width: 68px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.account-concurrency-unit { flex-shrink: 0; font-size: 12px; line-height: 18px; color: var(--user-ink-muted, var(--muted-foreground)); }
 .account-sound-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .account-sound-controls { display: flex; align-items: center; gap: 10px; }
 .account-sound-select { width: 124px; }
@@ -435,6 +439,9 @@
     }
     .account-sound-controls {
         flex-wrap: wrap;
+    }
+    .account-concurrency-controls {
+        width: 100%;
     }
     .account-balance-overview { padding: 18px; gap: 12px; }
     .account-recharge-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }

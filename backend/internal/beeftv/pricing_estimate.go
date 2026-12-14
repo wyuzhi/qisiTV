@@ -14,17 +14,19 @@ import (
 const pricingEstimateTimeout = 3 * time.Second
 
 type PricingEstimateTarget struct {
-	Model           string  `json:"model"`
-	Kind            string  `json:"kind"`
-	Size            string  `json:"size"`
-	Quality         string  `json:"quality"`
-	Layers          bool    `json:"layers"`
-	Count           int     `json:"count"`
-	ReferenceImages int     `json:"referenceImages"`
-	ReferenceVideos int     `json:"referenceVideos"`
-	Resolution      string  `json:"resolution"`
-	Seconds         float64 `json:"seconds"`
-	Characters      int     `json:"characters"`
+	Model              string  `json:"model"`
+	Kind               string  `json:"kind"`
+	Size               string  `json:"size"`
+	Quality            string  `json:"quality"`
+	OutputFormat       string  `json:"outputFormat,omitempty"`
+	Layers             bool    `json:"layers"`
+	Count              int     `json:"count"`
+	ReferenceImages    int     `json:"referenceImages"`
+	ReferenceVideos    int     `json:"referenceVideos"`
+	Resolution         string  `json:"resolution"`
+	Seconds            float64 `json:"seconds"`
+	Characters         int     `json:"characters"`
+	WeightedCharacters int     `json:"weightedCharacters,omitempty"`
 }
 
 type PricingEstimateRequest struct {

@@ -3,11 +3,13 @@ package operations
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
+	"qisitv/backend/internal/assets"
 	"qisitv/backend/internal/canvas"
 	"qisitv/backend/internal/conversation"
 	"qisitv/backend/internal/model"
@@ -78,6 +80,32 @@ func OwnedAsset(repo *repository.Repository, userID, assetID string) (*model.Ass
 	return nil, &taskbinding.Error{Status: 412, Reason: "output_not_ready", Message: "任务素材尚未就绪"}
 }
 
+func populateTaskBindMetadata(patch *canvas.TaskOutputBind, task *model.Task) {
+	if patch == nil || task == nil {
+		return
+	}
+	patch.TaskType = task.Type
+	patch.TaskPrompt = strings.TrimSpace(task.Prompt)
+	patch.TaskModel = strings.TrimSpace(task.Model)
+	if task.CompletedAt != nil && !task.CompletedAt.IsZero() {
+		patch.TaskCompletedAt = task.CompletedAt.UTC().Format(time.RFC3339)
+	} else if !task.CreatedAt.IsZero() {
+		patch.TaskCompletedAt = task.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(task.InputJSON) != "" {
+		var input struct {
+			Config struct {
+				Size    string `json:"size"`
+				Quality string `json:"quality"`
+			} `json:"config"`
+		}
+		if json.Unmarshal([]byte(task.InputJSON), &input) == nil {
+			patch.TaskSize = strings.TrimSpace(input.Config.Size)
+			patch.TaskQuality = strings.TrimSpace(input.Config.Quality)
+		}
+	}
+}
+
 func PrepareCanvasNodeBind(repo *repository.Repository, userID string, patch canvas.TaskOutputBind) (canvas.TaskOutputBind, *model.Task, error) {
 	patch.AllowEmptyVideo = false
 	patch.PendingClientOperationID = ""
@@ -93,28 +121,9 @@ func PrepareCanvasNodeBind(repo *repository.Repository, userID string, patch can
 		return canvas.TaskOutputBind{}, nil, err
 	}
 	if task != nil {
-		patch.TaskType = task.Type
-		patch.TaskPrompt = strings.TrimSpace(task.Prompt)
-		patch.TaskModel = strings.TrimSpace(task.Model)
+		populateTaskBindMetadata(&patch, task)
 		if task.ProjectID == patch.CanvasID && task.Type == "canvas_video" && task.Status == model.TaskStatusSucceeded {
 			patch.TaskProviderRequestID = strings.TrimSpace(task.ProviderRequestID)
-		}
-		if task.CompletedAt != nil && !task.CompletedAt.IsZero() {
-			patch.TaskCompletedAt = task.CompletedAt.UTC().Format(time.RFC3339)
-		} else if !task.CreatedAt.IsZero() {
-			patch.TaskCompletedAt = task.CreatedAt.UTC().Format(time.RFC3339)
-		}
-		if strings.TrimSpace(task.InputJSON) != "" {
-			var input struct {
-				Config struct {
-					Size    string `json:"size"`
-					Quality string `json:"quality"`
-				} `json:"config"`
-			}
-			if json.Unmarshal([]byte(task.InputJSON), &input) == nil {
-				patch.TaskSize = strings.TrimSpace(input.Config.Size)
-				patch.TaskQuality = strings.TrimSpace(input.Config.Quality)
-			}
 		}
 	}
 	if task != nil && task.UserID == userID && task.ProjectID == patch.CanvasID && task.Type == model.TaskTypeTimelineRender && task.Provider == "local" && task.Model == "ffmpeg" && task.Status == model.TaskStatusSucceeded {
@@ -127,6 +136,80 @@ func PrepareCanvasNodeBind(repo *repository.Repository, userID string, patch can
 		}
 	}
 	return patch, task, nil
+}
+
+// PrepareVariableImageOutputNodes expands a single-root image task that
+// produced 2+ ready image outputs into task-scoped sibling canvas nodes.
+func PrepareVariableImageOutputNodes(repo *repository.Repository, canvasSvc *canvas.Service, task model.Task, outputs []localtask.CanonicalOutput) (canvas.TaskOutputBindResult, bool, error) {
+	root := localtask.SeedreamOutputRoot(task)
+	if root == "" || task.ProjectID == "" || repo == nil || canvasSvc == nil || len(outputs) < 2 {
+		return canvas.TaskOutputBindResult{}, false, nil
+	}
+	var result struct {
+		Layers []map[string]any `json:"imageLayers"`
+	}
+	_ = json.Unmarshal([]byte(task.ResultJSON), &result)
+	layers := map[int]map[string]any{}
+	for _, layer := range result.Layers {
+		if index, ok := layer["imageIndex"].(float64); ok {
+			layers[int(index)] = layer
+		}
+	}
+	patches := make([]canvas.TaskOutputBind, 0, len(outputs))
+	for _, output := range outputs {
+		nodeID := localtask.SeedreamOutputNodeID(task, output.OutputIndex)
+		if nodeID == "" || output.MediaType != "image" || output.MaterializedAssetID == "" || output.ResourceID == "" {
+			continue
+		}
+		resource, err := repo.ResourceForUser(task.UserID, output.ResourceID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			return canvas.TaskOutputBindResult{}, false, err
+		}
+		asset, err := repo.AssetForUser(task.UserID, output.MaterializedAssetID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			return canvas.TaskOutputBindResult{}, false, err
+		}
+		if resource.Status != model.ResourceStatusReady || asset.UserID != task.UserID || resource.UserID != task.UserID {
+			continue
+		}
+		var payload struct {
+			Data struct {
+				StorageKey string `json:"storageKey"`
+				URL        string `json:"url"`
+				DataURL    string `json:"dataUrl"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(asset.PayloadJSON), &payload) != nil {
+			continue
+		}
+		owned := false
+		for _, value := range []string{payload.Data.StorageKey, payload.Data.URL, payload.Data.DataURL} {
+			owned = owned || assets.ResourceID(value) == resource.ID
+		}
+		if !owned || !strings.HasPrefix(resource.MimeType, "image/") {
+			continue
+		}
+		patch := canvas.TaskOutputBind{
+			CanvasID: task.ProjectID, NodeID: nodeID, TaskID: task.ID,
+			OutputIndex: output.OutputIndex, EffectKey: localtask.AttachNodeEffectKey(task.ID, nodeID, output.OutputIndex),
+			MediaType: "image", AssetID: asset.ID, ResourceID: resource.ID,
+			StorageKey: "resource:" + resource.ID, Content: assets.FileURL(resource.ID),
+			MimeType: resource.MimeType, Bytes: resource.Size, Width: resource.Width, Height: resource.Height,
+		}
+		populateTaskBindMetadata(&patch, &task)
+		patches = append(patches, patch)
+	}
+	if len(patches) < 2 {
+		return canvas.TaskOutputBindResult{}, false, nil
+	}
+	sort.Slice(patches, func(i, j int) bool { return patches[i].OutputIndex < patches[j].OutputIndex })
+	return canvasSvc.PrepareSeedreamOutputs(task.UserID, task.ProjectID, root, task.ID, patches, layers)
 }
 
 func UserConversation(repo *repository.Repository, tx *gorm.DB, userID, conversationID string) (taskbinding.ConversationView, error) {

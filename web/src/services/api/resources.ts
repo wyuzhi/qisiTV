@@ -612,6 +612,16 @@ export async function getResourcePlaybackBlob(storageKey: string, config?: HttpR
     return (await getResourcePlayback(storageKey, config))?.blob ?? null;
 }
 
+export async function getResourceVideoPoster(resourceId: string, config?: HttpRequestConfig) {
+    const response = await http.raw<Blob>({
+        ...config,
+        method: "get",
+        url: `/resources/${encodeURIComponent(resourceId)}/asset/poster.jpg?variant=poster`,
+        responseType: "blob",
+    });
+    return response.data;
+}
+
 export async function getResourceBlob(storageKey: string, config?: HttpRequestConfig) {
     const id = resourceIdFromStorageKey(storageKey);
     if (!id) return null;

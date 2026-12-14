@@ -188,14 +188,14 @@ export function NodeExternalHeader({ node, scale, dimensionLabel, active, editab
                             }
                         } : onEdit}
                         onDoubleClick={isImage ? onEdit : undefined}
-                        title={isImage ? undefined : node.title}
+                        title={node.title || undefined}
                         aria-label={`编辑节点名称：${node.title}`}
                     >
                         <span className="canvas-node-title-text min-w-0 truncate">{node.title}</span>
                         <Pencil className="canvas-node-title-edit-icon size-2.5 shrink-0 opacity-55 transition-opacity group-hover:opacity-100" />
                     </button>
                 ) : (
-                    <span className="canvas-node-title-text min-w-0 flex-1 truncate text-xs font-medium" title={isImage ? undefined : node.title} style={{ opacity: active ? 1 : 0.78 }}>{node.title}</span>
+                    <span className="canvas-node-title-text min-w-0 flex-1 truncate text-xs font-medium" title={node.title || undefined} style={{ opacity: active ? 1 : 0.78 }}>{node.title}</span>
                 )}
             </div>
             {dimensionLabel ? <span className="ml-auto shrink-0 whitespace-nowrap text-[var(--fs-micro)] font-medium leading-none tabular-nums" style={{ color: theme.node.muted }}>{dimensionLabel}</span> : null}

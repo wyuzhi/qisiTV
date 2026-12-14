@@ -1,5 +1,6 @@
 import { buildGenerationConfig } from "@/lib/canvas/canvas-generation-config";
 import { storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
+import { effectiveEstimateOutputFormat } from "@/lib/generation-cost-estimate";
 import type { CostEstimateTarget } from "@/services/api/cost-estimate";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type StoryboardRow } from "@/types/canvas";
@@ -41,7 +42,7 @@ export function storyboardCostTargets(
             : storyboardRowReferenceNodeIds(scriptNode, row, nodes, connections, flow === "image_to_video", existing?.id, kind === "image" ? CanvasNodeType.Image : CanvasNodeType.Video);
         const types = references.map((id) => byId.get(id)?.type);
         const parameters = kind === "image"
-            ? { size: generation.size, quality: generation.quality, count: generation.count, seedreamMode: generation.seedreamMode, seedreamMaxImages: generation.seedreamMaxImages }
+            ? { size: generation.size, quality: generation.quality, outputFormat: effectiveEstimateOutputFormat(generation), count: generation.count, seedreamMode: generation.seedreamMode, seedreamMaxImages: generation.seedreamMaxImages }
             : { vquality: generation.vquality, seconds: generation.videoSeconds, count: "1" };
         return {
             modelKey: generation.model,

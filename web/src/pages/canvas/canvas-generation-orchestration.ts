@@ -314,9 +314,19 @@ export async function runOwnedCanvasHistoryInsert(input: {
     }
 }
 
-export function resolveVideoEditNodeDraft(effectiveConfig: AiConfig, node: CanvasNodeData, operation: "extend" | "inpaint") {
+export type VideoEditNodeOperation = "extend" | "inpaint" | "replace_element" | "style_transfer";
+
+export function resolveVideoEditNodeDraft(effectiveConfig: AiConfig, node: CanvasNodeData, operation: VideoEditNodeOperation) {
     const editQuality = node.metadata?.vquality || "720p";
-    const candidateModels = [node.metadata?.model, effectiveConfig.videoModel, ...selectableModelsByCapability(effectiveConfig, "video")].filter((item): item is string => Boolean(item));
+    const sourceDurationSeconds = typeof node.metadata?.durationMs === "number" && node.metadata.durationMs > 0
+        ? node.metadata.durationMs / 1000
+        : 0;
+    const selectableVideoModels = selectableModelsByCapability(effectiveConfig, "video");
+    const selectableVideoSet = new Set(selectableVideoModels);
+    const preferredEnabledModels = [node.metadata?.model, effectiveConfig.videoModel].filter(
+        (item): item is string => typeof item === "string" && item.length > 0 && (selectableVideoSet.size === 0 || selectableVideoSet.has(item)),
+    );
+    const candidateModels = Array.from(new Set([...preferredEnabledModels, ...selectableVideoModels]));
     const editRequirementsFor = (modelKey: string) => {
         const constraints = seedanceSettingsConstraints(modelCapabilityConfigFor(effectiveConfig, modelKey), 0, 1, 0, operation);
         return {
@@ -327,8 +337,17 @@ export function resolveVideoEditNodeDraft(effectiveConfig: AiConfig, node: Canva
             input: { textCount: 1, imageCount: 0, videoCount: 1, audioCount: 0, characterCount: 0 },
         };
     };
+    const supportsDuration = (modelKey: string) => {
+        if (!sourceDurationSeconds) return true;
+        const maxSec = modelCapabilityConfigFor(effectiveConfig, modelKey).video?.references?.maxVideoDurationSeconds || 0;
+        return maxSec <= 0 || sourceDurationSeconds <= maxSec;
+    };
+    const supportsOperationForModel = (modelKey: string) =>
+        Boolean(modelCapabilityConfigFor(effectiveConfig, modelKey).video?.operations?.includes(operation)) &&
+        !modelCompatibilityError(effectiveConfig, modelKey, editRequirementsFor(modelKey));
     const targetModel =
-        candidateModels.find((item) => modelCapabilityConfigFor(effectiveConfig, item).video?.operations?.includes(operation) && !modelCompatibilityError(effectiveConfig, item, editRequirementsFor(item))) ||
+        candidateModels.find((item) => supportsOperationForModel(item) && supportsDuration(item)) ||
+        candidateModels.find((item) => supportsOperationForModel(item)) ||
         candidateModels.find((item) => !modelCompatibilityError(effectiveConfig, item, editRequirementsFor(item))) ||
         node.metadata?.model;
     const constraints = targetModel ? seedanceSettingsConstraints(modelCapabilityConfigFor(effectiveConfig, targetModel), 0, 1, 0, operation) : {};
@@ -337,5 +356,6 @@ export function resolveVideoEditNodeDraft(effectiveConfig: AiConfig, node: Canva
         size: "adaptive",
         seconds: constraints.durationLocked ? "-1" : node.metadata?.seconds,
         vquality: editQuality,
+        supportsOperation: Boolean(targetModel && supportsOperationForModel(targetModel)),
     };
 }

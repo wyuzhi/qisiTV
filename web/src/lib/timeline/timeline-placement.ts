@@ -84,27 +84,33 @@ export type PlanClipMoveArgs = {
     clips: TimelineClip[];
 };
 
+export type ClipMovePlan = {
+    positions: Map<string, number>;
+    /** 非空时表示本次拖动正在跨片段插位/重排，指向建议渲染垂直插入线的时间位置（毫秒）。 */
+    insertLineMs: number | null;
+    reordered: boolean;
+};
+
 /**
- * 拖动片段时的同轨落位方案：被压到的片段沿拖动方向依次推开，返回需要改动的片段起点。
- *
- * 为什么不能像 canPlaceAt 那样直接拒绝：轨道上首尾紧贴的两个片段中，前一个片段的
- * 右侧完全没有空隙，任何向右的位移都会判定为重叠并静默丢弃，用户看到的就是
- * 「第一个素材拖不动」。这里改为让位（吸附式时间线行为），同时保持同轨不重叠这一
- * 前提，导出与预览的顺序假设不被破坏。
+ * 拖动片段时的同轨落位方案：
+ * - 向右拖动：越过后续片段中心点时交换顺序并顺次让位；
+ * - 向左拖动：左边缘越过前方片段中心点时直接插入到该片段之前，并将被越过的片段及后续碰撞片段平滑右移；
+ *   未越过任何前方片段中心点时仍按原让位规则微调（越过 0 则返回 null，避免误触抖动）。
  *
  * 调用约定：结果只针对「以 clips 为基准」的这一次拖动，调用方必须按快照重建整条轨道
- * （未出现在返回值里的同轨片段回到快照位置），不能只更新返回值涉及的片段——否则上一帧
- * 被推开的片段会残留在当时的位置，连续拖动就会造成重叠。
- *
- * 向左让位会越过 0 时返回 null：此时空间不足，由调用方丢弃本次位移。
+ * （未出现在返回值里的同轨片段回到快照位置），确保连续拖动不会残留中间态重叠。
  */
-export function planClipMove(args: PlanClipMoveArgs): Map<string, number> | null {
+export function computeClipMovePlan(args: PlanClipMoveArgs): ClipMovePlan | null {
     const { clipId, trackId, startMs, durationMs, clips } = args;
     const moved = new Map<string, number>();
     moved.set(clipId, startMs);
     const dragged = clips.find((clip) => clip.id === clipId);
-    if (!dragged || startMs === dragged.startMs) return moved;
-    const others = clips.filter((clip) => clip.trackId === trackId && clip.id !== clipId).sort((a, b) => a.startMs - b.startMs);
+    if (!dragged || startMs === dragged.startMs) {
+        return { positions: moved, insertLineMs: null, reordered: false };
+    }
+    const others = clips
+        .filter((clip) => clip.trackId === trackId && clip.id !== clipId)
+        .sort((a, b) => a.startMs - b.startMs);
 
     if (startMs > dragged.startMs) {
         // 向右拖动：中心点已被被拖片段越过的后方片段左移让出前位（实现跨片段交换顺序），
@@ -120,6 +126,7 @@ export function planClipMove(args: PlanClipMoveArgs): Map<string, number> | null
                 rightGroup.push(other);
             }
         }
+        const reordered = leftGroup.some((other) => other.startMs > dragged.startMs);
 
         let effectiveStartMs = startMs;
         const tempLeft = new Map<string, number>();
@@ -169,10 +176,52 @@ export function planClipMove(args: PlanClipMoveArgs): Map<string, number> | null
             moved.set(other.id, cursor);
             cursor += other.durationMs;
         }
-        return moved;
+        return {
+            positions: moved,
+            insertLineMs: reordered ? effectiveStartMs : null,
+            reordered,
+        };
     }
 
-    // 向左：从右往左让位，越界即整体不可行。
+    // 向左拖动：左边缘越过任意前方片段中心点时，直接插入到第一个被越过的片段之前，
+    // 并将被越过片段及后续碰撞片段平滑向后平移，彻底解决紧贴片段无法向左插位的问题。
+    const beforeClips = others.filter((other) => other.startMs < dragged.startMs);
+    const afterClips = others.filter((other) => other.startMs >= dragged.startMs);
+    const crossedRight = beforeClips.filter((other) => startMs <= other.startMs + other.durationMs / 2);
+
+    if (crossedRight.length > 0) {
+        const leftGroup = beforeClips.filter((other) => startMs > other.startMs + other.durationMs / 2);
+        const leftEdge = leftGroup.length > 0
+            ? leftGroup[leftGroup.length - 1].startMs + leftGroup[leftGroup.length - 1].durationMs
+            : 0;
+        const insertStartMs = Math.max(leftEdge, Math.min(startMs, crossedRight[0].startMs));
+        moved.set(clipId, insertStartMs);
+
+        let cursor = insertStartMs + durationMs;
+        for (const other of crossedRight) {
+            if (other.startMs < cursor) {
+                moved.set(other.id, cursor);
+                cursor += other.durationMs;
+            } else {
+                cursor = other.startMs + other.durationMs;
+            }
+        }
+        for (const other of afterClips) {
+            if (other.startMs < cursor) {
+                moved.set(other.id, cursor);
+                cursor += other.durationMs;
+            } else {
+                cursor = other.startMs + other.durationMs;
+            }
+        }
+        return {
+            positions: moved,
+            insertLineMs: insertStartMs,
+            reordered: true,
+        };
+    }
+
+    // 未越过前方片段中心点：从右往左温和让位，越界即返回 null（交由左贴靠兜底）。
     let cursor = startMs;
     for (let index = others.length - 1; index >= 0; index--) {
         const other = others[index];
@@ -187,7 +236,11 @@ export function planClipMove(args: PlanClipMoveArgs): Map<string, number> | null
         moved.set(other.id, nextStartMs);
         cursor = nextStartMs;
     }
-    return moved;
+    return { positions: moved, insertLineMs: null, reordered: false };
+}
+
+export function planClipMove(args: PlanClipMoveArgs): Map<string, number> | null {
+    return computeClipMovePlan(args)?.positions ?? null;
 }
 
 /**

@@ -158,6 +158,21 @@ func IsManagedTaskInput(inputJSON string) bool {
 		IsManagedChannel(input.Config.ChannelID, input.Config.CredentialRef, "")
 }
 
+func UsesManagedMediaProtocolInput(inputJSON string) bool {
+	var input struct {
+		Config struct {
+			CredentialRef        string `json:"credentialRef"`
+			ChannelID            string `json:"channelId"`
+			MediaProtocolVersion string `json:"mediaProtocolVersion"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &input) != nil {
+		return false
+	}
+	return IsManagedChannel(input.Config.ChannelID, input.Config.CredentialRef, "") ||
+		strings.TrimSpace(input.Config.MediaProtocolVersion) == MediaProtocolVersion
+}
+
 func ManagedTaskAccountID(inputJSON string) string {
 	var input struct {
 		Config struct {

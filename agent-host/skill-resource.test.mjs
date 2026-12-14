@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSkillCatalogSection, expandSkillContent, formatSkillBlock, formatSkillCatalog, loadPinnedSkills, normalizeSkillCatalog,
+import { createSkillCatalogSection, expandSkillContent, filterPromptCatalogSkills, formatSkillBlock, formatSkillCatalog, loadPinnedSkills, normalizeSkillCatalog,
   normalizeSkillPins, paginateSkillText, readPinnedSkillFile, renderSkillPage, skillsToLoad, stripSkillFrontmatter, activeSkillProjection,
-  SKILL_PAGE_MAX_BYTES, SKILL_PAGE_MAX_LINES } from './skill-resource.mjs';
+  ON_DEMAND_MODEL_SKILL_IDS, SKILL_PAGE_MAX_BYTES, SKILL_PAGE_MAX_LINES } from './skill-resource.mjs';
 
 const pin = { skillId: 'user-skill', versionId: 'v1', contentHash: 'a'.repeat(64) };
 const resource = { pin, name: '采访切片', version: '1', description: '保留原话', instruction: '先读取 references/interview.md，再按原话整理三个镜头。', files: [{ path: 'references/interview.md' }], unsupportedCapabilities: [] };
@@ -189,4 +189,47 @@ test('catalog mirrors available_skills, is bounded, and stays byte-stable across
   assert.equal(await emptySection.render({}, {}), undefined);
   assert.equal(await emptySection.render({}, {}), undefined);
   assert.equal(emptyCache.items.length, 1);
+});
+
+test('on-demand model skills and unconnected MCP skills are omitted from available_skills while remaining loadable', async () => {
+  const mk = (id, name = id) => ({ pin: { skillId: id, versionId: 'v1', contentHash: 'd'.repeat(64) }, name, description: `${name} 说明` });
+  const installed = [
+    mk('14811816970252', '剧本资产视频一条龙创作'),
+    mk('qisitv-timeline-deliver', '时间线剪辑与一键交付'),
+    mk('qisitv-wan3-prompt', '万相 Wan 3.0 音视频分镜'),
+    mk('qisitv-seedream-prompt', 'Seedream 5 出图改图与图层'),
+    mk('qisitv-feishu-review', '飞书审片意见联动改稿'),
+    mk('qisitv-dcc-handoff', 'Blender 与达芬奇后期交接'),
+    mk('qisitv-computer-use', '电脑软件后台协同'),
+  ];
+
+  // Without MCP tools: model skills + all 3 MCP skills are hidden from prompt wall.
+  const withoutMcp = filterPromptCatalogSkills(installed, { toolNames: ['canvas_get', 'model_catalog'] });
+  assert.deepEqual(withoutMcp.visible.map((i) => i.pin.skillId), ['14811816970252', 'qisitv-timeline-deliver']);
+  assert.equal(withoutMcp.hiddenModelSkills, 2);
+  const promptNoMcp = formatSkillCatalog(installed, { total: installed.length, toolNames: ['canvas_get'] });
+  assert.match(promptNoMcp, /另有 2 个模型与参考图专项写作技能已内置/);
+  assert.match(promptNoMcp, /directorGuidance\.recommendedSkillId/);
+  assert.doesNotMatch(promptNoMcp, /<id>qisitv-wan3-prompt<\/id>/);
+  assert.doesNotMatch(promptNoMcp, /<id>qisitv-feishu-review<\/id>/);
+
+  // When Feishu + Cua MCP tools are connected, only matching MCP companion skills enter the prompt wall.
+  const withMcp = filterPromptCatalogSkills(installed, { toolNames: ['mcp__feishu_doc_read', 'mcp__cua_driver_list_apps'] });
+  assert.deepEqual(
+    withMcp.visible.map((i) => i.pin.skillId),
+    ['14811816970252', 'qisitv-timeline-deliver', 'qisitv-feishu-review', 'qisitv-computer-use'],
+  );
+
+  // Full cache.items retains every installed skill so skill_load(id) resolves hidden model skills directly.
+  const cache = {};
+  const sec = createSkillCatalogSection({
+    cache,
+    readCatalog: async () => ({ skills: installed }),
+    getToolNames: () => ['canvas_get'],
+  });
+  const rendered = await sec.render({}, {});
+  assert.equal(cache.items.length, installed.length);
+  assert.ok(cache.items.some((i) => i.pin.skillId === 'qisitv-wan3-prompt'));
+  assert.doesNotMatch(rendered, /<id>qisitv-wan3-prompt<\/id>/);
+  assert.ok(ON_DEMAND_MODEL_SKILL_IDS.has('qisitv-wan3-prompt'));
 });

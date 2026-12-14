@@ -1,0 +1,62 @@
+{
+  "apiVersion": "beeftv.plugin/v3",
+  "id": "custom-vendor-sync-image",
+  "name": "Vendor Sync Image API",
+  "version": "1.0.0",
+  "description": "第三方同步生图声明式协议模板",
+  "permissions": ["generation.run"],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "custom-vendor-sync-image",
+        "label": "Vendor Sync Image",
+        "capabilities": ["image"],
+        "scopes": ["user.custom-channel", "canvas", "creation", "agent"],
+        "baseUrl": "https://api.vendor.example/v1",
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "create": {
+          "method": "POST",
+          "path": "/images/generations",
+          "body": {
+            "model": { "$ref": "request.model" },
+            "prompt": { "$ref": "request.prompt" },
+            "aspect_ratio": { "$omitEmpty": { "$ref": "request.aspectRatio" } },
+            "n": { "$coalesce": [{ "$ref": "request.imageCount" }, 1] }
+          }
+        },
+        "response": {
+          "images": {
+            "$coalesce": [
+              { "$ref": "response.data" },
+              { "$ref": "response.images" },
+              { "$ref": "response.url" }
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              { "$ref": "response.error.message" },
+              { "$ref": "response.message" },
+              { "$ref": "response.msg" }
+            ]
+          },
+          "errorPaths": ["error.code", "error.message", "code"],
+          "successCodes": [0, 200],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  }
+}

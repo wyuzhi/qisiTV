@@ -62,6 +62,25 @@ describe("本轮画布变更", () => {
         });
     });
 
+    test("视频自动拆镜把子视频、关键帧与分镜表节点计入 createdNodeIds", () => {
+        const turn = resetTurnAccumulator(newTurnAccumulator(), 5);
+        collectTurnEffects(turn, "canvas.video.split_shots", {
+            canvasId: "c1",
+            revision: 6,
+            storyboardNodeId: "node-script-1",
+            createdNodeIds: ["node-shot-1", "node-kf-1", "node-script-1"],
+            shots: [{ shotNumber: 1, videoNodeId: "node-shot-1", keyframeNodeId: "node-kf-1" }],
+        }, "split-shots-op");
+        expect(turnChange(turn)).toEqual({
+            revisionBefore: 5,
+            revisionAfter: 6,
+            createdNodeIds: ["node-shot-1", "node-kf-1", "node-script-1"],
+            updatedNodeIds: [],
+            createdEdgeIds: [],
+            operationIds: ["split-shots-op"],
+        });
+    });
+
     test("从成功的工具结果累计新建节点、改动节点与新建连线", () => {
         const turn = resetTurnAccumulator(newTurnAccumulator(), 7);
 
@@ -387,9 +406,9 @@ describe("供应商定义", () => {
             expect(payloads[0].reasoning_effort).toBeUndefined();
             expect(payloads[1].enable_thinking).toBe(true);
             expect(payloads[1].reasoning_effort).toBeUndefined();
-            // qwen3.8-max: off -> enable_thinking=false, low -> enable_thinking=true + reasoning_effort=low
-            expect(payloads[2].enable_thinking).toBe(false);
-            expect(payloads[2].reasoning_effort).toBeUndefined();
+            // qwen3.8-max: catalog 声明 thinkingLevelMap.off=null，Durable 按模型能力夹紧 off -> low
+            expect(payloads[2].enable_thinking).toBe(true);
+            expect(payloads[2].reasoning_effort).toBe("low");
             expect(payloads[3].enable_thinking).toBe(true);
             expect(payloads[3].reasoning_effort).toBe("low");
             // qwen3.5-plus: off -> enable_thinking=false, low -> enable_thinking=true

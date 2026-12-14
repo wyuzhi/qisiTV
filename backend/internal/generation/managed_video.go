@@ -91,6 +91,9 @@ func runManagedLegacyVideo(ctx context.Context, input Input, policy VideoPollPol
 			if errors.Is(err, beeftv.ErrReferencesNotUploaded) || errors.Is(err, beeftv.ErrInvalidVideoReferences) {
 				return nil, RequestPreparationError{Cause: err}
 			}
+			if beeftv.IsDefiniteMediaRejection(err) || beeftv.IsPreHandlerMediaLimitError(err) {
+				return nil, legacyMediaError(err)
+			}
 			return nil, SubmissionUnknownError{Cause: legacyMediaError(err)}
 		}
 	}

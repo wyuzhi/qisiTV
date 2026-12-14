@@ -166,6 +166,31 @@ func TestFromVideoQuoteReadsModelListQuote(t *testing.T) {
 	if got.Amount != nil || !strings.Contains(got.Basis, "¥46/百万 Token") {
 		t.Fatalf("token quote without conversion must stay unknown: %+v", got)
 	}
+
+	var klingV4, klingV4Flash map[string]any
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":1.0,"reference_video":0.6},"1080p":{"output":1.5,"reference_video":0.9,"hdr":0.3},"4k":{"output":3.5,"reference_video":2.1,"hdr":0.5}}}`), &klingV4)
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":0.6,"reference_video":0.4}}}`), &klingV4Flash)
+	got = Quote(FromVideoQuote(klingV4), Target{Kind: "video", Resolution: "1080p", Seconds: 5})
+	if got.Amount == nil || *got.Amount != 7.5 || !strings.Contains(got.Basis, "1080p ¥1.5/秒 × 5 秒") {
+		t.Fatalf("kling-4.0 quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4), Target{Kind: "video", Resolution: "4k", Seconds: 5, ReferenceVideos: 1})
+	if got.Amount != nil || !got.Variable || got.Basis != "含参考视频，按生成（4k ¥3.5/秒）和参考视频（¥2.1/秒）的实际秒数结算" {
+		t.Fatalf("kling-4.0 reference video quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4Flash), Target{Kind: "video", Resolution: "720p", Seconds: 5})
+	if got.Amount == nil || *got.Amount != 3.0 || !strings.Contains(got.Basis, "720p ¥0.6/秒 × 5 秒") {
+		t.Fatalf("kling-4.0-flash quote: %+v", got)
+	}
+	got = Quote(FromVideoQuote(klingV4Flash), Target{Kind: "video", Resolution: "720p", Seconds: 5, ReferenceVideos: 1})
+	if got.Amount != nil || !got.Variable || got.Basis != "含参考视频，按生成（720p ¥0.6/秒）和参考视频（¥0.4/秒）的实际秒数结算" {
+		t.Fatalf("kling-4.0-flash reference video quote: %+v", got)
+	}
+	var negativeRef map[string]any
+	_ = json.Unmarshal([]byte(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":1.0,"reference_video":-0.5}}}`), &negativeRef)
+	if table := FromVideoQuote(negativeRef); table != nil {
+		t.Fatalf("negative reference_video must be rejected, got %+v", table)
+	}
 }
 
 func TestNormalizeRejectsMalformedRows(t *testing.T) {
@@ -327,5 +352,119 @@ func TestQuotePerMinuteAudioAndVideoModes(t *testing.T) {
 		if bad.Amount != nil {
 			t.Fatalf("non-finite or negative seconds (%v) must not produce numeric amount, got %+v", badSeconds, bad)
 		}
+	}
+}
+
+func TestQuoteMultiTier8KStandardImageAndReferences(t *testing.T) {
+	table, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "image",
+		"display_kind": "image",
+		"image_price_table": {
+			"currency": "CNY",
+			"tier_mode": "resolution",
+			"default_quality": "standard",
+			"default_size": "1K",
+			"reference": 0.0114,
+			"free_reference_images": 0,
+			"output": {
+				"standard": {
+					"1K": 0.2279,
+					"2K": 0.3418,
+					"4K": 0.7690,
+					"8K": 2.3070
+				}
+			}
+		}
+	}`))
+	if !ok {
+		t.Fatal("8K standard image table did not normalize")
+	}
+	cases := []struct {
+		name   string
+		target Target
+		amount float64
+		basis  string
+	}{
+		{"default 1K", Target{Kind: "image"}, 0.2279, "1K ¥0.2279/张 × 1 张"},
+		{"2K extreme 1:8 ratio", Target{Kind: "image", Size: "704x5632", ReferenceImages: 2}, 0.3646, "2K ¥0.3418/张 × 1 张 + 参考图 2 张 × ¥0.0114"},
+		{"4K boundary above 4.3M", Target{Kind: "image", Size: "3000x1500"}, 0.769, "4K ¥0.769/张 × 1 张"},
+		{"4K 16:9", Target{Kind: "image", Size: "5440x3060"}, 0.769, "4K ¥0.769/张 × 1 张"},
+		{"8K boundary above 16.777M", Target{Kind: "image", Size: "6000x3000"}, 2.307, "8K ¥2.307/张 × 1 张"},
+		{"8K 1:1 with ref", Target{Kind: "image", Size: "8192x8192", ReferenceImages: 1}, 2.3184, "8K ¥2.307/张 × 1 张 + 参考图 1 张 × ¥0.0114"},
+		{"8K extreme 8:1", Target{Kind: "image", Size: "22528x2816"}, 2.307, "8K ¥2.307/张 × 1 张"},
+		{"8K token directly", Target{Kind: "image", Size: "8K"}, 2.307, "8K ¥2.307/张 × 1 张"},
+		{"ratio plus 8K quality token", Target{Kind: "image", Size: "16:9", Quality: "8K"}, 2.307, "8K ¥2.307/张 × 1 张"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Quote(table, tc.target)
+			if got.Amount == nil {
+				t.Fatalf("expected known amount, got unknown: %s", got.Basis)
+			}
+			if *got.Amount != tc.amount || got.Basis != tc.basis {
+				t.Fatalf("got %v %q, want %v %q", *got.Amount, got.Basis, tc.amount, tc.basis)
+			}
+		})
+	}
+	if over := Quote(table, Target{Kind: "image", Size: "9000x9000"}); over.Amount != nil {
+		t.Fatalf("expected >72Mi size to remain unknown, got %+v", over)
+	}
+
+	// Non-Seedream 1K/2K resolution table must NOT silently grant a free first reference.
+	twoTierNonSeedream, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "image",
+		"display_kind": "image",
+		"image_price_table": {
+			"currency": "CNY",
+			"tier_mode": "resolution",
+			"default_quality": "standard",
+			"default_size": "1K",
+			"reference": 0.10,
+			"output": {"standard": {"1K": 0.50, "2K": 1.00}}
+		}
+	}`))
+	if !ok {
+		t.Fatal("two-tier non-seedream table did not normalize")
+	}
+	gotRef := Quote(twoTierNonSeedream, Target{Kind: "image", Size: "2K", ReferenceImages: 1})
+	if gotRef.Amount == nil || *gotRef.Amount != 1.1 {
+		t.Fatalf("expected first reference charged on non-seedream resolution table, got %+v", gotRef)
+	}
+
+	// 8K declared on high quality must resolve 8192x8192 to 8K under high.
+	high8K, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "image",
+		"display_kind": "image",
+		"image_price_table": {
+			"currency": "CNY",
+			"tier_mode": "resolution",
+			"default_quality": "high",
+			"default_size": "1K",
+			"output": {"high": {"1K": 0.50, "2K": 1.00, "4K": 2.00, "8K": 4.00}}
+		}
+	}`))
+	if !ok {
+		t.Fatal("high-quality 8K table did not normalize")
+	}
+	gotHigh := Quote(high8K, Target{Kind: "image", Quality: "high", Size: "8192x8192"})
+	if gotHigh.Amount == nil || *gotHigh.Amount != 4.0 {
+		t.Fatalf("expected 8K under high quality = 4.0, got %+v", gotHigh)
+	}
+
+	// Nano Banana 3 layered SVG emits 2 outputs (.svg + .png preview) and settles at 2x tier price.
+	svg1K := Quote(table, Target{Model: "nano-banana-3", Kind: "image", Size: "1024x1024", OutputFormat: "svg"})
+	if svg1K.Amount == nil || *svg1K.Amount != 0.4558 || !strings.Contains(svg1K.Basis, "× 2 张（分层 SVG 含预览图）") {
+		t.Fatalf("expected nano-banana-3 1K SVG = 0.4558 (2x), got %+v", svg1K)
+	}
+	svg2KRefs := Quote(table, Target{Model: "nano-banana-3", Kind: "image", Size: "2048x2048", OutputFormat: "SVG", ReferenceImages: 2})
+	if svg2KRefs.Amount == nil || *svg2KRefs.Amount != 0.7064 || !strings.Contains(svg2KRefs.Basis, "参考图 2 张") {
+		t.Fatalf("expected nano-banana-3 2K SVG + 2 refs = 0.7064, got %+v", svg2KRefs)
+	}
+	otherSVG := Quote(table, Target{Model: "gpt-image-2.6", Kind: "image", Size: "1024x1024", OutputFormat: "svg"})
+	if otherSVG.Amount == nil || *otherSVG.Amount != 0.2279 || strings.Contains(otherSVG.Basis, "分层 SVG") {
+		t.Fatalf("non-nano-banana-3 SVG must remain 1x, got %+v", otherSVG)
 	}
 }

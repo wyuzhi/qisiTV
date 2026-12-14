@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"qisitv/backend/internal/app"
@@ -179,12 +180,38 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc taskRouteService, hostedProfile 
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
+		var taskIDs []string
+		if rawIDs, hasIDs := c.GetQueryArray("ids"); hasIDs {
+			seen := make(map[string]struct{})
+			for _, item := range rawIDs {
+				for _, part := range strings.Split(item, ",") {
+					id := strings.TrimSpace(part)
+					if id == "" {
+						continue
+					}
+					if _, ok := seen[id]; ok {
+						continue
+					}
+					seen[id] = struct{}{}
+					taskIDs = append(taskIDs, id)
+				}
+			}
+			if len(taskIDs) == 0 {
+				ok(c, []localtask.Summary{})
+				return
+			}
+			if len(taskIDs) > localtask.MaxBatchTaskIDs {
+				fail(c, http.StatusBadRequest, errors.New("单次最多查询 100 个任务"))
+				return
+			}
+		}
 		projectID := c.Query("projectId")
 		tasks, err := requestTaskPort(c, svc).TasksWithOptions(user.ID, localtask.ListOptions{
 			Limit:      pageSize,
 			ProjectID:  projectID,
 			AllActive:  projectID != "" && c.Query("allActive") == "true",
 			ActiveOnly: c.Query("activeOnly") == "true",
+			IDs:        taskIDs,
 		})
 		if err != nil {
 			failService(c, err)

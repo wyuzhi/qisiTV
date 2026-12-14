@@ -7,13 +7,19 @@ import { CanvasNodePromptPanel } from "../../src/components/canvas/canvas-node-p
 import { appQueryClient } from "../../src/lib/query-client";
 import type { CanvasResourceReference } from "../../src/lib/canvas/canvas-resource-references";
 import { useConfigStore } from "../../src/stores/use-config-store";
+import { useCreationPreferencesStore } from "../../src/stores/use-creation-preferences-store";
 import { useCanvasThemeStore } from "../../src/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "../../src/types/canvas";
-import { h3AspectConfig, h3Models, h3StyleModels } from "./h3-aspect-config";
+import { h3AspectConfig, h3Models, h3StyleModels, lastFrameOnlyFixtureModel } from "./h3-aspect-config";
 import { buildReferenceGraph } from "./canvas-reference-graph";
 
-const dark = new URLSearchParams(location.search).get("theme") === "dark";
+const params = new URLSearchParams(location.search);
+const dark = params.get("theme") === "dark";
+const refMode = params.get("refMode");
 useCanvasThemeStore.setState({ active: true, theme: dark ? "dark" : "light" });
+if (refMode === "frames" || refMode === "all") {
+    useCreationPreferencesStore.getState().rememberVideoReferenceMode(refMode);
+}
 useConfigStore.getState().replaceConfig(h3AspectConfig());
 const image: CanvasResourceReference = { id: "fixture-image", nodeId: "frame", kind: "image", label: "图片1", title: "横屏首帧", active: true, previewUrl: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#87928f"/></svg>') };
 
@@ -24,6 +30,7 @@ function Harness() {
     return <main style={{ padding: 16, maxWidth: 430, margin: "48px auto" }}>
         <nav aria-label="验证场景" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
             {h3Models.map((model) => <button key={model} onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, model: `beeftv::${model}` } }))}>{model}</button>)}
+            <button onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, model: `beeftv::${lastFrameOnlyFixtureModel}` } }))}>{lastFrameOnlyFixtureModel}</button>
             <button onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, model: `beeftv::${h3StyleModels[0]}` } }))}>H3 手绘</button>
             <button onClick={() => { setReferences(references.length ? [] : [image]); setNode((current) => ({ ...current, metadata: { ...current.metadata, videoStartFrameNodeId: undefined, videoEndFrameNodeId: undefined, videoEditOperation: undefined } })); }}>{references.length ? "断开图片" : "接入图片"}</button>
             <button onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, videoStartFrameNodeId: "frame", videoEndFrameNodeId: undefined } }))}>指定首帧</button>

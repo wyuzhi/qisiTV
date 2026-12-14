@@ -1,0 +1,51 @@
+.canvas-bottom-tools {
+    position: absolute;
+    inset-inline: var(--canvas-inset-x, 16px);
+    inset-block-end: var(--canvas-inset-y, 16px);
+    display: grid;
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) minmax(0, 1fr);
+    align-items: end;
+    gap: 8px 12px;
+    pointer-events: none;
+}
+
+.canvas-bottom-tools .canvas-libtv-overlay-toolbar {
+    grid-column: 1;
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-self: start;
+    max-inline-size: 100%;
+    pointer-events: auto;
+}
+
+.canvas-bottom-tools .canvas-main-toolbar {
+    grid-column: 2;
+    position: relative;
+    display: flex;
+    min-inline-size: 0;
+    justify-content: center;
+}
+
+.canvas-bottom-tools .canvas-asset-tray-panel {
+    max-inline-size: calc(100cqi - 2 * var(--canvas-inset-x, 16px));
+}
+
+@container canvas-work-area (max-width: 920px) {
+    .canvas-bottom-tools {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .canvas-bottom-tools .canvas-main-toolbar {
+        grid-column: 1;
+    }
+
+    .canvas-outline-dock {
+        bottom: calc(var(--canvas-inset-y, 16px) + 108px);
+    }
+
+    .canvas-minimap {
+        bottom: calc(var(--canvas-inset-y, 16px) + 104px);
+    }
+}

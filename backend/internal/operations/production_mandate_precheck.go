@@ -277,8 +277,8 @@ func EvaluatePaidToolPrecheckInTx(
 			summary = "画布素材生成"
 		}
 
-	case "media.review":
-		// 审片子模型按 token 计费，与主对话模型同等对待，免审批且不占用制作预算包。
+	case "media.review", "media.analyze_facts", "media.compile_facts":
+		// 审片与结构化拉片子模型按 token 计费（compile_facts 为本地免费编译），免审批且不占用制作预算包。
 		return ToolPrecheckResult{Decision: "allow", Reason: "no_approval_required"}, nil
 
 	case "media.transcribe":

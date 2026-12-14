@@ -24,7 +24,7 @@ description: 给改 BeefTV 代码的人：插件怎么安装、怎么加载，�
 - 某一版不再附带的接口，如果已保存的模型或未完成的任务还在用，会保留下来照常执行，但不再出现在接口格式的选择里；没人用了就在下次启动时删除。
 - 文本任务只按选定的接口格式发一次请求。认不出的接口直接报「接口类型未安装」，不会改用别的格式重试。
 - 启动时会清掉数据目录 `plugin-packages/` 里没有任何插件登记引用的旧包文件，以及已经导入数据库的旧版 `plugin_registry.json`。
-- 字段说明见 `plugin-packages/interface-manifest.schema.json`；`beeftv plugin validate` 和 `beeftv plugin try` 用 BeefTV 自己的校验器离线检查，见[接入生成服务](./plugin-generation.mdx#校验和试跑)。
+- 字段说明见 `plugin-packages/interface-manifest.schema.json`；`beeftv plugin validate` 和 `beeftv plugin try` 用 BeefTV 自己的校验器离线检查，见[接入生成服务](./plugin-generation.mdx#3-分钟跑通第一个-json-协议插件)。
 
 一个应用插件就是一个 npm 包，一个 pi 包加上 `package.json` 的 `beeftv` 字段。下面这些内容都只有一份：
 
@@ -77,6 +77,8 @@ BeefTV 不使用 JS 沙箱隔离第三方脚本（`pi.extensions` 与本机进�
 | 插件 | 位置 | 说明 |
 | --- | --- | --- |
 | `beeftv-plugin-market`、`beeftv-plugin-ysdui` | `plugin-packages/`，列在 `bundled-plugin-dirs.txt` | 随安装包预装并默认启用；后续合作渠道统一经 `beeftv-plugins` 在线热更新分发 |
+| `beeftv-plugin-director-3d` | 客户端内置可选插件 | 3D 导演台（布景、机位、骨骼摆姿与白模出图），默认关闭以保持新建菜单轻量，可在插件中心或旧导演台节点原地一键开启 |
+| `beeftv-plugin-drama-delivery`、`beeftv-plugin-timeline-subtitle-tools` | `plugin-packages/` | 官方开源插件：微短剧合规体检与发行交付（0 元本地冻帧/响度/黑场体检与微信 AI 制作证明视频合成）、时间线字幕工具参考示例 |
 | `beeftv-plugin-character-replacement`、`beeftv-plugin-comfyui`、`beeftv-plugin-runninghub`、`beeftv-plugin-prompt-optimizer`、`beeftv-plugin-eagle-asset-connector`、`beeftv-plugin-ai-art-critique`、`beeftv-plugin-media-conversion` | `Sunnyender-org/beeftv-plugins` | 在线安装，不随安装包附带 |
 | `beeftv-plugin-sticky-note`、`beeftv-plugin-ecommerce-hero` | `Sunnyender-org/beeftv-plugins` | 开发样板 |
 | `beeftv-plugin-slot-test` | `plugin-packages/` | 每个挂点各挂一项的开发自检，不进精选列表，也不随安装包附带 |

@@ -68,7 +68,8 @@ export function CanvasAssistantExecutionMenu({
     const hasAutoBudget = !isReadOnlyMode && (mandateActive || hasPendingMandate);
     const canConfigureBudget = Boolean(onCreateMandate || onSetPendingMandate);
     const canSwitchFromReadOnly = !permissionLocked && Boolean(onPermissionChange);
-    const execMutationDisabled = disabled || mandateBusy || Boolean(permissionLocked);
+    const budgetActionDisabled = disabled || mandateBusy;
+    const execMutationDisabled = budgetActionDisabled || Boolean(permissionLocked);
 
     const execModeLabel = isReadOnlyMode
         ? "仅查看"
@@ -148,7 +149,7 @@ export function CanvasAssistantExecutionMenu({
                 const willOpen = next && !disabled;
                 onOpenChange(willOpen);
                 if (willOpen) {
-                    setBudgetSectionOpen(hasAutoBudget);
+                    setBudgetSectionOpen(mandateActive || hasPendingMandate);
                     setCustomBudgetError("");
                 }
             }}
@@ -189,14 +190,17 @@ export function CanvasAssistantExecutionMenu({
                                 className="canvas-assistant-autoconfirm-option"
                                 aria-pressed={hasAutoBudget}
                                 aria-expanded={budgetSectionOpen}
-                                disabled={execMutationDisabled || (isReadOnlyMode && !canSwitchFromReadOnly)}
+                                disabled={budgetActionDisabled || (!mandateActive && (permissionLocked || (isReadOnlyMode && !canSwitchFromReadOnly)))}
                                 onClick={() => setBudgetSectionOpen((current) => !current)}
                             >
                                 <span className="canvas-assistant-mode-copy">
                                     <span className="canvas-assistant-mode-title">预算内自动执行</span>
                                     <span className="canvas-assistant-autoconfirm-option-desc">额度内连续出片，超额自动暂停</span>
                                     {mandateActive && activeMandate ? (
-                                        <span className="canvas-assistant-autoconfirm-option-desc">上限 {formatMandateCny(activeMandate.maxAmountCny)} · 已用 {formatMandateCny(activeMandate.spentAmountCny)} · 预留 {formatMandateCny(activeMandate.reservedAmountCny)}</span>
+                                        <span className="canvas-assistant-autoconfirm-option-desc">
+                                            上限 {formatMandateCny(activeMandate.maxAmountCny)} · 已用 {formatMandateCny(activeMandate.spentAmountCny)} · 预留 {formatMandateCny(activeMandate.reservedAmountCny)}
+                                            {activeMandate.maxUnquotedCount > 0 ? ` · 无报价余 ${activeMandate.remainingUnquoted}/${activeMandate.maxUnquotedCount} 次` : null}
+                                        </span>
                                     ) : hasPendingMandate && pendingMandateDraft ? (
                                         <span className="canvas-assistant-autoconfirm-option-desc">首条发送后自动按 {formatMandateCny(pendingMandateDraft.maxAmountCny)} 启用预算包</span>
                                     ) : null}
@@ -257,6 +261,13 @@ export function CanvasAssistantExecutionMenu({
                                         </button>
                                     </div>
                                     {customBudgetError ? <p className="canvas-assistant-budget-error" role="alert">{customBudgetError}</p> : null}
+                                    {mandateActive && onRevokeMandate ? (
+                                        <button type="button" className="canvas-assistant-budget-apply" disabled={budgetActionDisabled}
+                                            onClick={() => {
+                                                clearBudgetAuthorizations();
+                                                onOpenChange(false);
+                                            }}>撤销预算包</button>
+                                    ) : null}
                                 </div>
                             ) : null}
                         </div>

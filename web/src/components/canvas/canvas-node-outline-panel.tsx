@@ -15,9 +15,11 @@ import {
 } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
 import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { CANVAS_OUTLINE_NODE_DND_TYPE, encodeCanvasNodeDragPayload } from "@/lib/canvas/canvas-node-dnd";
 import { buildCanvasNodeOutlineGroups, type CanvasOutlineGroupMode, type CanvasOutlineItem } from "@/lib/canvas/canvas-node-outline";
+import { canvasNodeIsTransparentLayer, canvasNodeSupportsTransparency } from "@/lib/media-transparency";
 import { ownedResourceStorageKey } from "@/services/api/resources";
 import { resolveServerVideoPosterUrl } from "@/services/canvas-video-preview";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -55,6 +57,8 @@ function OutlineThumb({ node }: { node: CanvasNodeData }) {
                     : node.type === CanvasNodeType.Drawing ? Pencil
                         : FileText;
     const fallback = <Icon size={13} />;
+    const supportsAlpha = Boolean(isDirectImage && (mediaSource || storageKey) && canvasNodeSupportsTransparency(node));
+    const containLayer = Boolean(isDirectImage && canvasNodeIsTransparentLayer(node));
     const preview = mediaSource || storageKey ? (
         <CachedResourceImage
             storageKey={storageKey || undefined}
@@ -70,7 +74,7 @@ function OutlineThumb({ node }: { node: CanvasNodeData }) {
     const poster = isVideo ? resolveServerVideoPosterUrl(node) : "";
 
     return (
-        <span className="canvas-outline-thumb" aria-hidden="true">
+        <span className={`canvas-outline-thumb${supportsAlpha ? " media-alpha-checker media-alpha-checker-sm" : ""}${containLayer ? " is-contain" : ""}`} aria-hidden="true">
             {poster ? (
                 <CachedResourceImage key={poster} src={poster} alt="" loading="lazy" decoding="async" draggable={false} fallback={preview} />
             ) : preview}
@@ -88,6 +92,7 @@ export function CanvasNodeOutlinePanel({
     canReference = false,
 }: Props) {
     const panelId = useId();
+    const { bringToFront, zIndex } = useCanvasOverlayLayer("outline-panel", "var(--z-panel)");
     const [mode, setMode] = useState<CanvasOutlineGroupMode>("group");
     const [query, setQuery] = useState("");
     const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -112,7 +117,7 @@ export function CanvasNodeOutlinePanel({
     };
 
     return (
-        <div className="canvas-outline-dock" data-open={open}>
+        <div className="canvas-outline-dock" data-open={open} style={open ? { zIndex } : undefined} onPointerDownCapture={open ? bringToFront : undefined}>
             <button
                 type="button"
                 className="canvas-outline-trigger"
@@ -120,7 +125,10 @@ export function CanvasNodeOutlinePanel({
                 aria-label="画布总览"
                 aria-expanded={open}
                 aria-controls={open ? panelId : undefined}
-                onClick={() => onOpenChange(!open)}
+                onClick={() => {
+                    if (!open) bringToFront();
+                    onOpenChange(!open);
+                }}
             >
                 <LayoutDashboard size={15} aria-hidden="true" />
                 <span>画布总览</span>

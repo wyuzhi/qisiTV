@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { App } from "antd";
 import { Link, useLocation, useNavigate } from "react-router";
 import { PanelLeftOpen, Plus } from "lucide-react";
@@ -7,6 +7,7 @@ import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceSettingsModalHost } from "@/components/account-settings/account-settings-modal";
 import { WorkspaceArchiveToastHost } from "@/components/layout/workspace-archive-toast";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
+import { WorkspaceSidebarToggle } from "@/components/layout/workspace-sidebar-toggle";
 import {
     canShowCanvasSidebar,
     getCanvasFocusMode,
@@ -19,6 +20,7 @@ import {
 } from "@/components/layout/workspace-sidebar-state";
 import { useDesktopUpdateBootstrap } from "@/hooks/use-desktop-update";
 import { hasCanvasKeyboardHost } from "@/lib/canvas/canvas-keyboard-scope";
+import { isMacDesktopInsetTitlebarActive, subscribeDesktopTitlebar } from "@/lib/desktop-shell";
 import { cn } from "@/lib/utils";
 import { isCanvasEditorPath, isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
@@ -27,18 +29,22 @@ import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 
 const WorkspaceCommandPalette = lazy(() => import("@/components/layout/workspace-command-palette").then((module) => ({ default: module.WorkspaceCommandPalette })));
+const mobileSidebarQuery = "(width < 1024px)";
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { message } = App.useApp();
     const { pathname, search } = useLocation();
     const navigate = useNavigate();
+    const [mobileViewport, setMobileViewport] = useState(() => window.matchMedia(mobileSidebarQuery).matches);
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
+    const [visibleDesktopSidebarCollapsed, setVisibleDesktopSidebarCollapsed] = useState(desktopSidebarCollapsed);
     const [canvasSidebarOpen, setCanvasSidebarOpen] = useState(readCanvasSidebarOpen);
     const [canvasFocusMode, setCanvasFocusMode] = useState(getCanvasFocusMode);
     const [paletteOpen, setPaletteOpen] = useState(false);
     const canvasSidebarOpenRef = useRef(canvasSidebarOpen);
     const paletteOpenRef = useRef(paletteOpen);
+    const sidebarRef = useRef<HTMLElement>(null);
     canvasSidebarOpenRef.current = canvasSidebarOpen;
     paletteOpenRef.current = paletteOpen;
     const appearance = useAppearanceStore((state) => state.appearance);
@@ -47,6 +53,13 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
     useEffect(() => subscribeCanvasSidebarOpen(setCanvasSidebarOpen), []);
     useEffect(() => subscribeCanvasFocusMode(setCanvasFocusMode), []);
+    useEffect(() => {
+        const query = window.matchMedia(mobileSidebarQuery);
+        const update = () => setMobileViewport(query.matches);
+        query.addEventListener("change", update);
+        update();
+        return () => query.removeEventListener("change", update);
+    }, []);
 
     useEffect(() => {
         if (settingsOpen) setPaletteOpen(false);
@@ -57,6 +70,32 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const canvasSidebarAllowed = canShowCanvasSidebar(pathname, search) && !canvasFocusMode;
     const showCanvasSidebar = canvasSidebarAllowed && canvasSidebarOpen;
+    const desktopSidebarCompact = !isCanvasRoute && !mobileViewport && desktopSidebarCollapsed;
+    const macTitlebar = useSyncExternalStore(subscribeDesktopTitlebar, isMacDesktopInsetTitlebarActive, () => false);
+    const animateSidebarContent = !isCanvasRoute && !mobileViewport && macTitlebar;
+    const sidebarContentCollapsed = animateSidebarContent ? visibleDesktopSidebarCollapsed : desktopSidebarCompact;
+    const sidebarContentFading = animateSidebarContent && sidebarContentCollapsed !== desktopSidebarCompact;
+
+    useLayoutEffect(() => {
+        if (visibleDesktopSidebarCollapsed === desktopSidebarCollapsed) return;
+        const content = sidebarRef.current?.firstElementChild;
+        if (sidebarContentFading && content?.getAnimations && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            // Resolve the opacity transition for this frame, including a mid-flight reversal.
+            void getComputedStyle(content).opacity;
+            const fade = content.getAnimations().find((animation) =>
+                "transitionProperty" in animation && animation.transitionProperty === "opacity",
+            );
+            if (fade) {
+                let current = true;
+                const updateContent = () => {
+                    if (current) setVisibleDesktopSidebarCollapsed(desktopSidebarCollapsed);
+                };
+                void fade.finished.then(updateContent, updateContent);
+                return () => { current = false; };
+            }
+        }
+        setVisibleDesktopSidebarCollapsed(desktopSidebarCollapsed);
+    }, [desktopSidebarCollapsed, sidebarContentFading, visibleDesktopSidebarCollapsed]);
 
     useEffect(() => {
         if (!showCanvasSidebar) return;
@@ -64,10 +103,8 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         void useWorkspaceMultiProjectStore.getState().refreshSummary({ activeCanvasId });
     }, [pathname, search, showCanvasSidebar]);
 
-    const isMobileViewport = () => window.innerWidth < 1024;
-
     const toggleSidebar = () => {
-        if (isMobileViewport()) {
+        if (mobileViewport) {
             setMobileSidebarExpanded((current) => !current);
             return;
         }
@@ -84,7 +121,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     };
 
     const collapseDesktopSidebar = () => {
-        if (isMobileViewport()) {
+        if (mobileViewport) {
             setMobileSidebarExpanded(false);
             return;
         }
@@ -93,7 +130,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     };
 
     const handleNavClick = () => {
-        if (isMobileViewport()) {
+        if (mobileViewport) {
             setMobileSidebarExpanded(false);
             if (isCanvasRoute) publishCanvasSidebarOpen(false);
         }
@@ -147,7 +184,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                     return;
                 }
                 event.preventDefault();
-                if (isMobileViewport()) {
+                if (mobileViewport) {
                     setMobileSidebarExpanded((current) => !current);
                 } else {
                     setDesktopSidebarCollapsed((current) => {
@@ -160,7 +197,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         };
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [canvasSidebarAllowed, isCanvasRoute, message]);
+    }, [canvasSidebarAllowed, isCanvasRoute, message, mobileViewport]);
 
     useEffect(() => {
         const unsubscribe = window.runtime?.EventsOn?.("desktop:open-settings", () => {
@@ -181,44 +218,70 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         return () => window.removeEventListener("workspace:navigate", handleWorkspaceNavigation);
     }, [navigate]);
 
-    const showSidebar = !hideChrome || showCanvasSidebar;
-    const showMobileScrim = (!hideChrome && mobileSidebarExpanded) || showCanvasSidebar;
+    const showSidebar = !hideChrome || canvasSidebarAllowed;
+    const showWindowToggle = macTitlebar && showSidebar;
+    const sidebarOverlayOpen = isCanvasRoute ? showCanvasSidebar : mobileSidebarExpanded;
+    const sidebarExpanded = isCanvasRoute ? showCanvasSidebar : mobileViewport ? mobileSidebarExpanded : !desktopSidebarCollapsed;
+    const sidebarLabel = sidebarExpanded ? "收起侧栏" : "展开侧栏";
 
     return (
         <>
-            <div className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial")}>
-                {showMobileScrim ? (
+            <div
+                className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial")}
+                data-workspace-titlebar={showWindowToggle || undefined}
+            >
+                {showWindowToggle ? (
+                    <div className="app-workspace-window-bar">
+                        <WorkspaceSidebarToggle
+                            className="app-workspace-window-sidebar-button icon-button"
+                            label={sidebarLabel}
+                            expanded={sidebarExpanded}
+                            project={isCanvasRoute}
+                            onToggle={isCanvasRoute
+                                ? () => publishCanvasSidebarOpen(!canvasSidebarOpenRef.current)
+                                : toggleSidebar}
+                        />
+                    </div>
+                ) : null}
+
+                <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <button
                         type="button"
-                        className="app-workspace-sidebar-scrim lg:hidden"
-                        aria-label="收起侧栏"
+                        className="app-workspace-sidebar-scrim"
+                        data-open={sidebarOverlayOpen}
+                        inert={!sidebarOverlayOpen}
+                        tabIndex={-1}
+                        aria-label="关闭侧栏遮罩"
                         onClick={() => {
                             setMobileSidebarExpanded(false);
                             if (isCanvasRoute) publishCanvasSidebarOpen(false);
                         }}
                     />
-                ) : null}
-
-                <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     {showSidebar ? (
                         <aside
+                            ref={sidebarRef}
+                            id="app-workspace-sidebar"
                             data-canvas-sidebar={showCanvasSidebar ? "open" : undefined}
+                            data-sidebar-hidden={isCanvasRoute && !showCanvasSidebar ? "true" : undefined}
+                            data-sidebar-compact={desktopSidebarCompact || undefined}
+                            data-sidebar-fading={sidebarContentFading || undefined}
+                            inert={isCanvasRoute ? !showCanvasSidebar : mobileViewport && !mobileSidebarExpanded}
                             className={cn(
                                 "app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden",
-                                showCanvasSidebar && "app-workspace-sidebar--canvas is-mobile-expanded",
-                                !showCanvasSidebar && mobileSidebarExpanded && "is-mobile-expanded",
-                                !showCanvasSidebar && desktopSidebarCollapsed && "is-collapsed",
+                                isCanvasRoute && "app-workspace-sidebar--canvas",
+                                sidebarOverlayOpen && "is-mobile-expanded",
+                                sidebarContentCollapsed && "is-collapsed",
                             )}
                         >
                             <WorkspaceSidebarNav
-                                collapsed={!showCanvasSidebar && desktopSidebarCollapsed && !mobileSidebarExpanded}
+                                collapsed={sidebarContentCollapsed}
                                 onNavigate={handleNavClick}
                                 onOpenSearch={() => {
                                     useSettingsModalStore.getState().closeSettings();
                                     setPaletteOpen(true);
                                 }}
                                 onExpand={expandDesktopSidebar}
-                                onCollapse={showCanvasSidebar ? () => publishCanvasSidebarOpen(false) : collapseDesktopSidebar}
+                                onCollapse={isCanvasRoute ? () => publishCanvasSidebarOpen(false) : collapseDesktopSidebar}
                             />
                         </aside>
                     ) : null}
@@ -229,7 +292,9 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                                 <button
                                     type="button"
                                     className="app-workspace-mobile-menu app-workspace-mobile-bar-btn"
-                                    aria-label="展开侧栏"
+                                    aria-label={sidebarLabel}
+                                    aria-expanded={sidebarExpanded}
+                                    aria-controls="app-workspace-sidebar"
                                     onClick={toggleSidebar}
                                 >
                                     <PanelLeftOpen className="size-4" strokeWidth={1.7} />

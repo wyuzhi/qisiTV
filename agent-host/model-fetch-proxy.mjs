@@ -66,7 +66,7 @@ export function createModelFetchProxy({
               actual = (await ops.opsRequest('POST', '/ops/media.overview', {
                 params: {
                   canvasId: source.canvasId,
-                  ...(source.nodeId ? { nodeId: source.nodeId } : { assetId: source.assetId }),
+                  ...(source.nodeId ? { nodeId: source.nodeId } : source.assetId ? { assetId: source.assetId } : {}),
                   resourceId: source.resourceId,
                 },
               }, undefined, budget.turnId)).result;

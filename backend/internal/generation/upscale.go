@@ -105,8 +105,8 @@ func hydrateOwnedUpscaleInput(ctx context.Context, input Input) (Input, *Media, 
 	if err := ValidateUpscaleInput(input); err != nil {
 		return input, nil, 0, err
 	}
-	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return input, nil, 0, PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号", Action: "请先在设置中连接官方算力账号后重试"}
+	if !customMediaToolConfigAllowed(ctx, input.Config, input.Mode, "upscale") {
+		return input, nil, 0, PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号或配置支持超分的自定义渠道", Action: "请先在设置中连接官方算力账号，或配置支持 upscale 的自定义渠道后重试"}
 	}
 	runtime, _ := RuntimeFromContext(ctx)
 	if err := HydrateMedia(ctx, runtime.Call.UserID, &input, MediaHydrationPolicy{KeepLocal: true}); err != nil {
@@ -294,8 +294,26 @@ func RunUpscaleTask(ctx context.Context, input Input) (map[string]any, error) {
 	if err := ValidateUpscaleInput(input); err != nil {
 		return nil, RequestPreparationError{Cause: err}
 	}
-	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号", Action: "请先在设置中连接官方算力账号后重试"}}
+	official := !IsCustomMediaToolInput(input) && (managedConnection(input.Config) || IsBeefTVVideoConfig(ctx, input.Config))
+	if !official {
+		if supportsManagedMediaEnvelope(input.Config) {
+			client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "upscale")
+			if err != nil {
+				return nil, err
+			}
+			if unified {
+				return runManagedUpscaleTask(ctx, client, input)
+			}
+			return nil, RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   "当前自定义媒体服务未声明 upscale 统一媒体协议支持",
+				Action:   "请检查自定义渠道的 /v1/models 能力声明或切换其他超分模型后重试",
+			}}
+		}
+		if hasProtocolPluginOperation(ctx, input.Config.InterfaceType, input.Mode, "upscale") {
+			return runProtocolPluginUpscaleTask(ctx, input)
+		}
+		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号或配置支持超分的自定义渠道", Action: "请先在设置中连接官方算力账号，或配置支持 upscale 的自定义渠道后重试"}}
 	}
 	client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "upscale")
 	if err != nil {

@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CanvasPresetPicker } from "@/components/canvas/canvas-preset-picker";
-import { defaultConfig } from "@/stores/use-config-store";
+import { buildGenerationConfig, preferredMediaGeneratorMetadata } from "@/lib/canvas/canvas-generation-config";
+import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
 import { savedVideoSettings, normalizeCreationComposerPreferences, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
+import { CanvasNodeType } from "@/types/canvas";
 
 describe("useCreationPreferencesStore (#091)", () => {
     const initialPreferences = useCreationPreferencesStore.getState().preferences;
@@ -96,6 +98,66 @@ describe("useCreationPreferencesStore (#091)", () => {
         expect(normalizeCreationComposerPreferences({ video: { providerId: "legacy" } }).providers).toEqual({ video: "legacy" });
         store.confirmVideoSettings({ ...a, videoSeconds: "7" });
         expect(useCreationPreferencesStore.getState().preferences.videoByModel?.[a.model]?.seconds).toBe("7");
+    });
+
+    test("clearRememberedModel lets new Settings default image/video models take effect in canvas while preserving per-model video settings", () => {
+        const config: AiConfig = {
+            ...defaultConfig,
+            imageModel: "beeftv::seedream-5.5",
+            videoModel: "beeftv::happy-wan",
+            channels: [
+                {
+                    id: "beeftv",
+                    name: "BeefTV",
+                    baseUrl: "https://beeftv.cn/v1",
+                    apiKey: "k",
+                    apiFormat: "openai",
+                    models: ["seedream-5.0", "seedream-5.5", "seedance-2.0", "happy-wan"],
+                    modelProfiles: [
+                        { model: "seedream-5.0", capability: "image" },
+                        { model: "seedream-5.5", capability: "image" },
+                        { model: "seedance-2.0", capability: "video" },
+                        { model: "happy-wan", capability: "video" },
+                    ],
+                    enabled: true,
+                },
+            ],
+            models: ["beeftv::seedream-5.0", "beeftv::seedream-5.5", "beeftv::seedance-2.0", "beeftv::happy-wan"],
+        };
+        const store = useCreationPreferencesStore.getState();
+        store.rememberImageSettings({ model: "beeftv::seedream-5.0", ratio: "16:9", count: "2" });
+        store.confirmVideoSettings({ ...config, model: "beeftv::seedance-2.0", videoSeconds: "8", vquality: "720p" });
+
+        // Before clearing, sticky remembered models shadow Settings defaults.
+        expect(preferredMediaGeneratorMetadata(config, "image").model).toBe("beeftv::seedream-5.0");
+        expect(preferredMediaGeneratorMetadata(config, "video").model).toBe("beeftv::seedance-2.0");
+
+        // Clearing remembered model lets Settings default image/video model take effect immediately.
+        store.clearRememberedModel("image");
+        store.clearRememberedModel("video");
+
+        const imageMeta = preferredMediaGeneratorMetadata(config, "image");
+        expect(imageMeta.model).toBeUndefined();
+        expect(imageMeta.count).toBe(2);
+        expect(
+            buildGenerationConfig(
+                config,
+                { id: "img-1", type: CanvasNodeType.Image, title: "图", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: imageMeta },
+                "image",
+            ).model,
+        ).toBe("beeftv::seedream-5.5");
+
+        const videoMeta = preferredMediaGeneratorMetadata(config, "video");
+        expect(videoMeta.model).toBeUndefined();
+        expect(
+            buildGenerationConfig(
+                config,
+                { id: "vid-1", type: CanvasNodeType.Video, title: "视频", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: videoMeta },
+                "video",
+            ).model,
+        ).toBe("beeftv::happy-wan");
+        // Per-model cache remains intact if the user later picks seedance-2.0 again.
+        expect(useCreationPreferencesStore.getState().preferences.videoByModel?.["beeftv::seedance-2.0"]?.seconds).toBe("8");
     });
 
     test("CanvasPresetPicker renders trigger button cleanly", () => {

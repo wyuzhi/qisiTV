@@ -30,6 +30,7 @@ func IsEcosystemApprovalOp(opName string) bool {
 	case "workspace.channel.upsert",
 		"workspace.web_search.configure",
 		"workspace.settings.update",
+		"workspace.storage.cleanup",
 		"plugin.protocol.install",
 		"plugin.install",
 		"skill.market.install",
@@ -352,6 +353,9 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 
 	case "workspace.settings.update":
 		return buildWorkspaceSettingsApprovalDigest(canvasID, rawParams)
+
+	case "workspace.storage.cleanup":
+		return buildStorageCleanupApprovalDigest(canvasID, rawParams)
 
 	case "plugin.protocol.install":
 		var args pluginProtocolInstallArgs

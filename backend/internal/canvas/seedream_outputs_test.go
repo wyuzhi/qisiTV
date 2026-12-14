@@ -151,3 +151,51 @@ func TestSeedream55ExpandsUpToDefault30AndMax100LayerOutputs(t *testing.T) {
 		t.Fatal("expected layer 29 bound and overflow 100 rejected")
 	}
 }
+
+func TestSeedreamLayerGridRowClearanceAndDefaultBackgroundTitle(t *testing.T) {
+	source := map[string]any{"id": "source", "type": "image", "width": 340.0, "height": 520.0, "position": map[string]any{"x": 0.0, "y": 0.0}}
+	root := map[string]any{
+		"id": "root", "title": "图层拆分", "type": "image",
+		"width": 340.0, "height": 520.0, "position": map[string]any{"x": 440.0, "y": 0.0},
+		"metadata": map[string]any{"taskId": "split-ux", "seedreamMode": "layers"},
+	}
+	doc := map[string]any{
+		"nodes":       []any{source, root},
+		"connections": []any{map[string]any{"id": "src-link", "fromNodeId": "source", "toNodeId": "root"}},
+	}
+	outputs := []TaskOutputBind{
+		{NodeID: "root", TaskID: "split-ux", OutputIndex: 0, Content: "bg", Width: 1600, Height: 2400},
+		{NodeID: "layer-1", TaskID: "split-ux", OutputIndex: 1, Content: "l1", Width: 2000, Height: 600},
+		{NodeID: "layer-2", TaskID: "split-ux", OutputIndex: 2, Content: "l2", Width: 2000, Height: 600},
+		{NodeID: "layer-3", TaskID: "split-ux", OutputIndex: 3, Content: "l3", Width: 2000, Height: 600},
+		{NodeID: "layer-4", TaskID: "split-ux", OutputIndex: 4, Content: "l4", Width: 2000, Height: 600},
+		{NodeID: "layer-5", TaskID: "split-ux", OutputIndex: 5, Content: "l5", Width: 2000, Height: 600},
+		{NodeID: "layer-6", TaskID: "split-ux", OutputIndex: 6, Content: "l6", Width: 2000, Height: 600},
+	}
+	layers := map[int]map[string]any{
+		0: {"imageIndex": 0, "z_index": 0, "background": "opaque"},
+		1: {"imageIndex": 1, "z_index": 1, "background": "transparent", "name": "顶部徽章"},
+	}
+	if !prepareSeedreamOutputs(doc, "root", "split-ux", outputs, layers) {
+		t.Fatal("expected layer delivery to update document")
+	}
+	if got := findCanvasNode(doc, "root")["title"]; got != "背景图层" {
+		t.Fatalf("expected default opaque layer 0 title 背景图层, got %v", got)
+	}
+	if got := findCanvasNode(doc, "layer-1")["title"]; got != "顶部徽章" {
+		t.Fatalf("expected layer 1 title 顶部徽章, got %v", got)
+	}
+	// Row 0 has a 300px tall card; Row 1 must start with generous clearance for inverse-scaled headers.
+	_, y0 := seedreamNodePosition(findCanvasNode(doc, "root"))
+	h0 := seedreamNumber(findCanvasNode(doc, "root"), "height", 0)
+	_, y3 := seedreamNodePosition(findCanvasNode(doc, "layer-3"))
+	h3 := seedreamNumber(findCanvasNode(doc, "layer-3"), "height", 0)
+	_, y6 := seedreamNodePosition(findCanvasNode(doc, "layer-6"))
+	if gap01 := y3 - (y0 + h0); gap01 < 80 {
+		t.Fatalf("expected row 0->1 gap >= 80 for external headers, got %v", gap01)
+	}
+	// Row 1 consists only of wide short banners, so row 2 uses row 1's actual height instead of row 0's 300px height.
+	if gap12 := y6 - (y3 + h3); gap12 < 80 || gap12 > 90 {
+		t.Fatalf("expected per-row gap around 84 for short banner row, got %v (h3=%v)", gap12, h3)
+	}
+}

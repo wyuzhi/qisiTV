@@ -291,18 +291,65 @@ export function normalizeSkillCatalog(value) {
   return result.sort((a, b) => a.pin.skillId.localeCompare(b.pin.skillId));
 }
 
+// Model-specific prompt skills stay installed and directly loadable via skill_load(id),
+// but are omitted from the always-on <available_skills> wall and routed on demand via
+// model_catalog's directorGuidance.recommendedSkillId (and canvas_node_configure receipts).
+export const ON_DEMAND_MODEL_SKILL_IDS = new Set([
+  'qisitv-h3-prompt',
+  'qisitv-wan3-prompt',
+  'qisitv-kling3-prompt',
+  'qisitv-seedream-prompt',
+  'qisitv-seed-audio-prompt',
+  'seedance-clip-writer',
+  'ai-drama-reference-art',
+]);
+
+// External MCP companion skills only enter <available_skills> when a matching MCP server
+// tool prefix is actually connected in this session.
+export const MCP_CONDITIONAL_SKILL_PATTERNS = new Map([
+  ['qisitv-feishu-review', /^mcp__.*(?:feishu|lark)/i],
+  ['qisitv-dcc-handoff', /^mcp__.*(?:blender|davinci)/i],
+  ['qisitv-computer-use', /^mcp__.*cua/i],
+]);
+
+export function filterPromptCatalogSkills(items = [], { toolNames = [] } = {}) {
+  const activeTools = Array.isArray(toolNames) ? toolNames : [];
+  let hiddenModelSkills = 0;
+  const visible = [];
+  for (const item of items || []) {
+    const id = item?.pin?.skillId || '';
+    if (ON_DEMAND_MODEL_SKILL_IDS.has(id)) {
+      hiddenModelSkills += 1;
+      continue;
+    }
+    const mcpPattern = MCP_CONDITIONAL_SKILL_PATTERNS.get(id);
+    if (mcpPattern && !activeTools.some((name) => mcpPattern.test(String(name || '')))) {
+      continue;
+    }
+    visible.push(item);
+  }
+  return { visible, hiddenModelSkills };
+}
+
 // Mirrors official formatSkillsForPrompt's <available_skills> layout. Only
 // id, name and description appear, so the text changes only when the
 // installed set changes (prompt-cache friendly).
-export function formatSkillCatalog(items,{total=items?.length || 0}={}) {
+export function formatSkillCatalog(items, { total = items?.length || 0, toolNames = [] } = {}) {
   if (!items?.length) return undefined;
+  const { visible, hiddenModelSkills } = filterPromptCatalogSkills(items, { toolNames });
+  if (!visible.length && hiddenModelSkills === 0) return undefined;
   const lines = [
     '用户已安装下列技能，每个技能提供特定任务的步骤。用户明确选用技能，或要求完成该技能描述的整体任务时，先调用 skill_load 并传入它的 id 读取完整步骤，再按步骤执行。只出现相同题材、角色或「首帧」等词不代表要执行整套流程；用户只要单张图片或单个视频时，直接完成该请求，不添加整集剧本、角色确认等前置步骤。对话里已有的技能不用重复读取；用户明确缩小范围或改要求时按最新要求执行。',
     '',
     '<available_skills>',
   ];
-  if(total>items.length)lines.splice(1,0,`当前共安装 ${total} 个技能，此处显示前 ${items.length} 个；可调用 skill_catalog，传 q 搜索名称和说明，或用 offset、limit 翻页。找到 id 后调用 skill_load 读取。`);
-  for (const item of items) {
+  if (hiddenModelSkills > 0) {
+    lines.splice(1, 0, `另有 ${hiddenModelSkills} 个模型与参考图专项写作技能已内置（未展开占列）：查 model_catalog 选定模型后，若返回的 directorGuidance.recommendedSkillId 非空（或 canvas_node_configure 返回 recommendedSkillId），必须先调用 skill_load(id) 读取该模型写作规则再配参写词。`);
+  }
+  if (total > items.length) {
+    lines.splice(1, 0, `当前共安装 ${total} 个技能，此处显示前 ${items.length} 个；可调用 skill_catalog，传 q 搜索名称和说明，或用 offset、limit 翻页。找到 id 后调用 skill_load 读取。`);
+  }
+  for (const item of visible) {
     lines.push('  <skill>', `    <id>${escapeXml(item.pin.skillId)}</id>`, `    <name>${escapeXml(item.name)}</name>`,
       `    <description>${escapeXml(item.description)}</description>`, '  </skill>');
   }
@@ -314,14 +361,15 @@ export function formatSkillCatalog(items,{total=items?.length || 0}={}) {
 // settles cache.settled, cache.text stays frozen (including undefined when the
 // initial catalog was empty) so mid-session skill installs/removals never mutate
 // the leading system header, while cache.items still refreshes for skill_load.
-export function createSkillCatalogSection({ readCatalog, cache = {} }) {
+export function createSkillCatalogSection({ readCatalog, cache = {}, getToolNames = null }) {
   if (typeof readCatalog !== 'function') throw fail('skill_service_unavailable');
   return section('beeftv_skill_catalog', async (_input, context) => {
     try {
-      const catalog=await readCatalog(context?.signal);
+      const catalog = await readCatalog(context?.signal);
       cache.items = normalizeSkillCatalog(catalog);
       if (!cache.settled) {
-        cache.text = formatSkillCatalog(cache.items,{total:Number(catalog?.total) || cache.items.length});
+        const toolNames = typeof getToolNames === 'function' ? getToolNames() : [];
+        cache.text = formatSkillCatalog(cache.items, { total: Number(catalog?.total) || cache.items.length, toolNames });
         cache.settled = true;
       }
     } catch (error) {

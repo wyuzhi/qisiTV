@@ -65,7 +65,7 @@ func TestModelCatalogAttachesDirectorGuidanceAndStripsRawPricing(t *testing.T) {
 	if strings.Contains(body, `"pricing"`) {
 		t.Fatalf("model.catalog should strip raw pricing rows, got: %s", body)
 	}
-	for _, want := range []string{`"directorGuidance"`, `"sampleResolution":"480p"`, `"recommendedSkillId":"beeftv-h3-prompt"`, `"recommendedSkillId":"ai-drama-reference-art"`, `"costTier":"medium"`} {
+	for _, want := range []string{`"directorGuidance"`, `"sampleResolution":"480p"`, `"recommendedSkillId":"qisitv-h3-prompt"`, `"recommendedSkillId":"qisitv-seedream-prompt"`, `"costTier":"medium"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %s in model.catalog output, got: %s", want, body)
 		}

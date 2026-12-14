@@ -28,50 +28,50 @@ type DesktopRuntimeConfig struct {
 }
 
 type DesktopApp struct {
-	mu                      sync.RWMutex
-	migrationMu             sync.Mutex
-	workspaceLockMu         sync.Mutex
-	batchSaveMu             sync.Mutex
-	localMountMu            sync.Mutex
-	autoDownloadMu          sync.Mutex
-	modelImportMu           sync.Mutex
-	mediaClipboardMu        sync.Mutex
-	mediaClipboardPath      string
-	writeMediaClipboard     func(context.Context, string) error
-	batchDirToken           string
-	batchDirPath            string
-	batchDirExpiresAt       time.Time
-	localMountDirTokens     map[string]localMountDirGrant
-	migrating               bool
-	migrationCancel         context.CancelFunc
-	migrationProgress       desktopstorage.Progress
-	referenceUploadProgress model.TaskReferenceProgress
-	closing                 bool
-	storageRoot             string
-	dataDir                 string
-	tempDir                 string
-	downloadsDir            string
-	usePlatformDownloads    bool
-	lastDiagnosticPath      string
-	uncleanPreviousSession  bool
-	lastCrashDiagnosticPath string
-	wailsCtx                context.Context
-	pendingSkillLink        string
-	boot                    desktopBootAttempt
-	openRuntime             func(ctx context.Context, dataDir string, onPhase func(phase, detail string)) (*bootstrap.Runtime, error)
-	chooseSavePath          func(ctx context.Context, fileName string) (string, error)
-	chooseSaveDir           func(ctx context.Context) (string, error)
-	chooseLocalMountDir     func(ctx context.Context) (string, error)
-	chooseAutoDownloadDir   func(ctx context.Context) (string, error)
-	chooseOpenModelPath     func(ctx context.Context) (string, error)
-	importLocalModelFn      func(sourcePath string) (bootstrap.ImportedLocalModel, error)
-	resolveDownloadsDir     func() string
-	revealFile              func(path string) error
-	openDirectory           func(path string) error
-	copyOwnedMedia          func(resourceID, destPath string) error
-	copyEagleMedia          func(baseURL, itemID, destPath string) error
-	emitReloadEvent         func(ctx context.Context, payload map[string]any)
-	subscribeReloadAck      func(ctx context.Context, onAck func()) func()
+	mu                         sync.RWMutex
+	migrationMu                sync.Mutex
+	workspaceLockMu            sync.Mutex
+	batchSaveMu                sync.Mutex
+	localMountMu               sync.Mutex
+	autoDownloadMu             sync.Mutex
+	modelImportMu              sync.Mutex
+	mediaClipboardMu           sync.Mutex
+	mediaClipboardPath         string
+	writeMediaClipboard        func(context.Context, string) error
+	batchDirToken              string
+	batchDirPath               string
+	batchDirExpiresAt          time.Time
+	localMountDirTokens        map[string]localMountDirGrant
+	migrating                  bool
+	migrationCancel            context.CancelFunc
+	migrationProgress          desktopstorage.Progress
+	referenceUploadProgress    model.TaskReferenceProgress
+	closing                    bool
+	storageRoot                string
+	dataDir                    string
+	tempDir                    string
+	downloadsDir               string
+	usePlatformDownloads       bool
+	lastDiagnosticPath         string
+	uncleanPreviousSession     bool
+	lastCrashDiagnosticPath    string
+	wailsCtx                   context.Context
+	pendingSkillLink           string
+	boot                       desktopBootAttempt
+	openRuntime                func(ctx context.Context, dataDir string, onPhase func(phase, detail string)) (*bootstrap.Runtime, error)
+	chooseSavePath             func(ctx context.Context, fileName string) (string, error)
+	chooseSaveDir              func(ctx context.Context) (string, error)
+	chooseLocalMountDir        func(ctx context.Context) (string, error)
+	chooseAutoDownloadDir      func(ctx context.Context) (string, error)
+	chooseOpenModelPath        func(ctx context.Context) (string, error)
+	importLocalModelFn         func(sourcePath string) (bootstrap.ImportedLocalModel, error)
+	resolveDownloadsDir        func() string
+	revealFile                 func(path string) error
+	openDirectory              func(path string) error
+	copyOwnedMedia             func(resourceID, destPath string) error
+	copyEagleMedia             func(baseURL, itemID, destPath string) error
+	emitReloadEvent            func(ctx context.Context, payload map[string]any)
+	subscribeReloadAck         func(ctx context.Context, onAck func()) func()
 	nativeReloadFn             func(ctx context.Context)
 	gracefulReloadWait         time.Duration
 	crashExportBootstrapWait   time.Duration
@@ -232,9 +232,11 @@ func (a *DesktopApp) OpenPartnerKeysURL(partnerID string) error {
 	return nil
 }
 
+const mediaSaveProgressEventName = "desktop:media-save-progress"
+
 func (a *DesktopApp) SaveOwnedMedia(fileName string, resourceID string) (bool, error) {
 	return a.saveToChosenPath(fileName, func(path string) error {
-		return a.copyMedia(resourceID, path)
+		return a.copyMediaWithProgress(resourceID, path)
 	})
 }
 
@@ -323,9 +325,18 @@ func mediaSaveDialogOptions(fileName, platform string) wailsruntime.SaveDialogOp
 	return options
 }
 
+func (a *DesktopApp) copyMediaWithProgress(resourceID, destPath string) error {
+	return a.copyMediaInternal(resourceID, destPath, true)
+}
+
 func (a *DesktopApp) copyMedia(resourceID, destPath string) error {
+	return a.copyMediaInternal(resourceID, destPath, false)
+}
+
+func (a *DesktopApp) copyMediaInternal(resourceID, destPath string, emitProgress bool) error {
 	a.mu.RLock()
 	copyFn := a.copyOwnedMedia
+	ctx := a.wailsCtx
 	a.mu.RUnlock()
 	if copyFn != nil {
 		return copyFn(resourceID, destPath)
@@ -334,7 +345,20 @@ func (a *DesktopApp) copyMedia(resourceID, destPath string) error {
 	if runtime == nil {
 		return errors.New("本地后端尚未就绪")
 	}
-	return runtime.CopyOwnedResourceTo(resourceID, destPath)
+	if !emitProgress {
+		return runtime.CopyOwnedResourceTo(resourceID, destPath)
+	}
+	var onProgress func(loaded, total int64)
+	if ctx != nil && ctx.Value("events") != nil {
+		onProgress = func(loaded, total int64) {
+			wailsruntime.EventsEmit(ctx, mediaSaveProgressEventName, map[string]any{
+				"resourceId":  resourceID,
+				"loadedBytes": loaded,
+				"totalBytes":  total,
+			})
+		}
+	}
+	return runtime.CopyOwnedResourceToWithProgress(resourceID, destPath, onProgress)
 }
 
 func (a *DesktopApp) copyMediaExclusive(resourceID, destPath string) error {

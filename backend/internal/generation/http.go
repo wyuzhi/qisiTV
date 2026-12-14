@@ -487,6 +487,7 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 			Body:                string(data),
 			RetryAfter:          ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
 			IdempotencyReplayed: strings.EqualFold(resp.Header.Get("Idempotency-Replayed"), "true"),
+			LimitScope:          strings.TrimSpace(resp.Header.Get("X-BeefAPI-Limit-Scope")),
 		}
 		observation.StatusCode = resp.StatusCode
 		if gatewayReferenceNotSubmitted(req, resp, data) {

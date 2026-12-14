@@ -121,6 +121,7 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | 生成 | `generation.beforeSubmit` | `id`、`label`、`transform` | 提交生成前改写提示词。BeefTV 会告诉用户是哪个插件改的，模型参数保持用户的设置 |
 | 时间线 | `timeline.toolbar` | `id`、`label`、`title`、`disabled`、`onClick` 或 `render` | 多轨时间线顶部工具栏按钮或控件；通过 `ctx.commitTimeline(next)` 写入改动并自动接入撤销重做 |
 | 时间线 | `timeline.export` | `id`、`label`、`description`、`disabled`、`onExport` | 挂载到多轨时间线底部「导出剪辑工程」菜单，适合扩展剪映草稿、WebVTT、EDL 等导出格式 |
+| 素材 | `assets.source` | `id`、`label`、`icon`、`render` | 资产页右侧来源栏、画布素材托盘、资产选择窗与 `@` 菜单中的外部素材库来源（如 Eagle、云端资产库） |
 | 素材 | `assets.itemActions` | `id`、`label`、`applicable`、`onSelect` | 素材卡片菜单项，回调直接收到当前 `asset` 对象 |
 | 全局 | `app.page` | `id`、`path`、`title`、`render` | 独立页面，地址是 `/p/<插件 ID>/...` |
 | 全局 | `app.sidebar` | `id`、`label`、`path`、`icon` | 工作区左侧导航 |
@@ -129,7 +130,7 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | 全局 | `pluginCenter.section` | `id`、`label`、`render` | 插件中心左侧栏目，插件市场就挂在这里 |
 | 助手 | `assistant.toolCard` | `toolName`、`label`、`render` | 助手对话里对应工具结果的卡片（含 `toolName`、`args`、`result`、`status`、`isError`、`error`） |
 
-> 兼容说明：`assets.source` 与 `project.view` 目前作为兼容保留挂点存在于类型定义中，尚未在界面渲染，新插件请勿依赖这两项。
+> 兼容说明：`project.view` 目前作为兼容保留挂点存在于类型定义中，尚未在界面渲染，新插件请勿依赖该项。
 
 字段的完整类型见 `@beeftv/plugin-sdk` 的 `BeefTVSlotMap`。
 

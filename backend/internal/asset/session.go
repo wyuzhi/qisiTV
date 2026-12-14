@@ -800,10 +800,16 @@ func (s *Service) reconcileSessionDirsLocked() error {
 		dir := filepath.Join(root, entry.Name())
 		payload, readErr := os.ReadFile(filepath.Join(dir, chunkSessionMetaName))
 		if readErr != nil {
+			if info, statErr := entry.Info(); statErr == nil && time.Since(info.ModTime()) >= incompleteResourceRetention {
+				_ = os.RemoveAll(dir)
+			}
 			continue
 		}
 		var meta chunkSessionMeta
 		if json.Unmarshal(payload, &meta) != nil || strings.TrimSpace(meta.UserID) == "" || strings.TrimSpace(meta.Identity) == "" {
+			if info, statErr := entry.Info(); statErr == nil && time.Since(info.ModTime()) >= incompleteResourceRetention {
+				_ = os.RemoveAll(dir)
+			}
 			continue
 		}
 		existing, lookupErr := s.resourceForUploadKey(meta.UserID, &meta.Identity)

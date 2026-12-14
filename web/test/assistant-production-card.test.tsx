@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CanvasAssistantTurnView } from "@/pages/canvas/canvas-assistant-turn";
+import { CanvasAssistantTurnView, CanvasAssistantUserMessage } from "@/pages/canvas/canvas-assistant-turn";
 import { assistantProposalProgress, assistantProposalText } from "@/pages/canvas/canvas-assistant-copy";
+import { resolveProposalReproposeAction } from "@/pages/canvas/canvas-assistant-director-actions";
+import { ASSISTANT_PROPOSAL_BLOCKED_TEXT } from "@/pages/canvas/canvas-assistant-proposal-snapshot";
 import { productionConfirmationErrorMessage } from "@/pages/canvas/use-canvas-assistant-proposal";
 import { ApiError } from "@/services/api/request";
 import { normalizeAssistantProposal, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn } from "@/services/api/agent-assistant";
@@ -659,4 +661,243 @@ test("proposal card displays external asset source and title before spend confir
     );
     expect(html).toContain("参考：外部素材：合作方素材库 · 雨夜街景（图片）");
     expect(html).toContain("确认并生成");
+});
+
+test("blocked stale proposal card shows a one-click 重新提出方案 primary action while non-stale blocks do not", async () => {
+    const staleProposal: AssistantGenerationProposal = {
+        ...proposal,
+        proposalId: "gp-stale-repropose",
+        regenerate: true,
+    };
+    const turn: AssistantTurn = {
+        turnId: "turn-stale",
+        userText: "原地重做首帧",
+        selectedNodeIds: ["frame"],
+        reply: "请确认原地重做方案。",
+        toolCalls: [],
+        change: null,
+        error: null,
+        cancelled: false,
+        createdAt: "2026-12-07",
+        proposals: [staleProposal],
+    };
+
+    const action = resolveProposalReproposeAction(staleProposal, ASSISTANT_PROPOSAL_BLOCKED_TEXT.settings_changed, [
+        { id: "frame", type: "image", title: "首帧", position: { x: 0, y: 0 }, width: 320, height: 180, metadata: {} },
+    ]);
+    expect(action).not.toBeNull();
+    expect(action?.label).toBe("重新提出方案");
+    expect(action?.nodeIds).toEqual(["frame"]);
+    expect(action?.prompt).toContain("@[node:frame]");
+    expect(action?.prompt).toContain("原地重做");
+
+    expect(resolveProposalReproposeAction(staleProposal, ASSISTANT_PROPOSAL_BLOCKED_TEXT.canvas_saving)).toBeNull();
+    expect(resolveProposalReproposeAction(staleProposal, ASSISTANT_PROPOSAL_BLOCKED_TEXT.settings_unsaved)).toBeNull();
+    expect(resolveProposalReproposeAction(staleProposal, ASSISTANT_PROPOSAL_BLOCKED_TEXT.editor_required)).toBeNull();
+
+    const blockedHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={turn}
+            handledProposals={new Set()}
+            proposalFeedback={{ [staleProposal.proposalId]: ASSISTANT_PROPOSAL_BLOCKED_TEXT.settings_changed }}
+            nodes={[]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onReproposeProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(blockedHtml).toContain(ASSISTANT_PROPOSAL_BLOCKED_TEXT.settings_changed);
+    expect(blockedHtml).toContain("重新提出方案");
+
+    const savingHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={turn}
+            handledProposals={new Set()}
+            proposalFeedback={{ [staleProposal.proposalId]: ASSISTANT_PROPOSAL_BLOCKED_TEXT.canvas_saving }}
+            nodes={[]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onReproposeProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(savingHtml).not.toContain("重新提出方案");
+
+    const userMsgHtml = renderToStaticMarkup(
+        <CanvasAssistantUserMessage
+            text="用 @[asset:entity-dudu] 做 480p 试样"
+            selectedCount={0}
+            references={[{ id: "asset:entity-dudu", nodeId: "", assetId: "entity-dudu", kind: "character", title: "嘟嘟", label: "嘟嘟", active: false }]}
+        />,
+    );
+    expect(userMsgHtml).toContain("@嘟嘟");
+    expect(userMsgHtml).not.toContain("@[asset:entity-dudu]");
+
+    const { useAssetStore } = await import("@/stores/use-asset-store");
+    const prevAssets = useAssetStore.getState().assets;
+    try {
+        useAssetStore.setState({
+            assets: [
+                {
+                    id: "entity-linxiaoman",
+                    kind: "entity",
+                    title: "林小满",
+                    category: "character",
+                    coverUrl: "",
+                    tags: [],
+                    createdAt: "2026-12-07T00:00:00Z",
+                    updatedAt: "2026-12-07T00:00:00Z",
+                    data: { version: 1, definition: {}, representations: [] },
+                },
+            ],
+        });
+        const fromStoreHtml = renderToStaticMarkup(
+            <CanvasAssistantUserMessage text="让 @[asset:entity-linxiaoman] 出场" selectedCount={0} references={[]} />,
+        );
+        expect(fromStoreHtml).toContain("@林小满");
+        expect(fromStoreHtml).not.toContain("@[asset:entity-linxiaoman]");
+    } finally {
+        useAssetStore.setState({ assets: prevAssets });
+    }
+});
+
+test("completed proposal card transitions off active status, video sample card exposes inline preview/play, and recovered media_overview retry does not warn", async () => {
+    const { CanvasAssistantTurnView } = await import("@/pages/canvas/canvas-assistant-turn");
+    const { assistantUnresolvedFailures } = await import("@/pages/canvas/canvas-assistant-copy");
+    const proposal: AssistantGenerationProposal = {
+        proposalId: "gp-done",
+        kind: "video",
+        nodeIds: ["vid-sample-1"],
+        model: "beeftv::minimax-h3-beeftv",
+        production: {
+            kind: "video",
+            targets: [{ nodeId: "vid-sample-1", kind: "video", title: "镜1 480p试样", modelKey: "beeftv::minimax-h3-beeftv" }],
+        },
+    };
+    const readyVideoNode = {
+        id: "vid-sample-1",
+        type: "video" as const,
+        title: "镜1 480p试样",
+        position: { x: 0, y: 0 },
+        width: 320,
+        height: 180,
+        metadata: {
+            status: "success" as const,
+            taskStatus: "succeeded" as const,
+            vquality: "480p",
+            durationMs: 5000,
+            content: "/api/resources/res-sample-1/file",
+            storageKey: "resource:res-sample-1",
+            taskClientOperationId: "proposal:gp-done:vid-sample-1",
+            taskOutcome: { phase: "ready", regenerate: "allowed", reason: "result_ready" },
+        },
+    };
+    const turn: AssistantTurn = {
+        id: "turn-done",
+        userText: "生成试样",
+        reply: "试样已就绪",
+        proposals: [proposal],
+        change: { createdNodeIds: ["vid-sample-1"], updatedNodeIds: [], deletedNodeIds: [], connectionDelta: 0 },
+        toolCalls: [
+            { tool: "media_overview", isError: true, error: "scope_denied", args: { resourceId: "res-raw" } },
+            { tool: "media_overview", isError: false, args: { nodeId: "node-raw" } },
+        ],
+    };
+
+    const doneHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={turn}
+            handledProposals={new Set([proposal.proposalId])}
+            nodes={[readyVideoNode]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(doneHtml).toContain("已完成");
+    expect(doneHtml).not.toContain("生成进行中");
+    expect(doneHtml).toContain('data-tone="done"');
+    expect(doneHtml).toContain("播放预览 镜1 480p试样");
+    expect(doneHtml).toContain("播放");
+    const rawVideoNode = {
+        id: "node-raw",
+        type: "video" as const,
+        title: "参考原片",
+        position: { x: 0, y: 0 },
+        width: 320,
+        height: 180,
+        metadata: { storageKey: "resource:res-raw" },
+    };
+    const otherVideoNode = {
+        id: "node-other",
+        type: "video" as const,
+        title: "另一条视频",
+        position: { x: 0, y: 0 },
+        width: 320,
+        height: 180,
+        metadata: { storageKey: "resource:res-other" },
+    };
+    // Only suppresses when later call demonstrably resolves the same resourceId & non-locator args.
+    expect(assistantUnresolvedFailures(turn.toolCalls, { nodes: [rawVideoNode] })).toEqual([]);
+    expect(assistantUnresolvedFailures(turn.toolCalls, { nodes: [otherVideoNode] })).toEqual(["浏览素材没有成功"]);
+    expect(assistantUnresolvedFailures([
+        { tool: "media_overview", isError: true, error: "scope_denied", args: { canvasId: "c1", resourceId: "res-raw" } },
+        { tool: "media_overview", isError: false, args: { canvasId: "c1", nodeId: "node-other" } },
+    ], { nodes: [rawVideoNode, otherVideoNode] })).toEqual(["浏览素材没有成功"]);
+    expect(assistantUnresolvedFailures([
+        { tool: "media_overview", isError: true, error: "scope_denied", args: { canvasId: "c1", resourceId: "res-raw", evidence: { startMs: 0, endMs: 5000, modes: ["frames"] } } },
+        { tool: "media_overview", isError: false, args: { canvasId: "c1", nodeId: "node-raw" } },
+    ], { nodes: [rawVideoNode] })).toEqual(["浏览素材没有成功"]);
+
+    const failedNode = {
+        ...readyVideoNode,
+        metadata: {
+            status: "error" as const,
+            taskStatus: "failed" as const,
+            taskClientOperationId: "proposal:gp-done:vid-sample-1",
+            taskOutcome: { phase: "failed", regenerate: "confirm", reason: "no_result" },
+        },
+    };
+    const failedHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={{ ...turn, proposals: [{ ...proposal, regenerate: true }] }}
+            handledProposals={new Set([proposal.proposalId])}
+            nodes={[failedNode]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(failedHtml).toContain("原地重做失败");
+    expect(failedHtml).toContain('data-tone="error"');
+
+    // Unverified batch root (missing expected generationOutputNodeIds) must show 待确认 rather than 生成进行中.
+    const unverifiedRootNode = {
+        ...readyVideoNode,
+        metadata: {
+            status: "success" as const,
+            taskStatus: "succeeded" as const,
+            isBatchRoot: true,
+            batchChildIds: ["vid-sample-child-1"],
+            taskClientOperationId: "proposal:gp-done:vid-sample-1",
+        },
+    };
+    const unverifiedHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={turn}
+            handledProposals={new Set([proposal.proposalId])}
+            nodes={[unverifiedRootNode]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(unverifiedHtml).toContain("待确认");
+    expect(unverifiedHtml).not.toContain("生成进行中");
 });

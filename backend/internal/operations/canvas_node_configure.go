@@ -57,6 +57,43 @@ func canvasNodeConfigurePatchProperties() map[string]any {
 				property["minimum"] = 0
 				property["maximum"] = 600
 				property["description"] = "中间帧时间秒数（null 清除）"
+			case "videoTranslationTargetLanguage":
+				property["type"] = []string{"string", "null"}
+				property["description"] = "视频翻译目标语种代码（如 en、zh、ja、ko、es-ES；null 清除）"
+			case "videoTranslationDialogueEnhancement":
+				property["type"] = []string{"string", "null"}
+				property["enum"] = []any{"off", "low", "medium", "high", nil}
+				property["description"] = "视频翻译人声对白增强档位（off 关闭 / low 低 / medium 中 / high 高；null 清除）"
+			case "videoTranslationSubtitleText":
+				property["type"] = []string{"string", "null"}
+				property["description"] = "视频翻译外挂 SRT 字幕正文（与 videoTranslationGlossaries 互斥；null 清除）"
+			case "videoTranslationGlossaries":
+				property["type"] = []string{"array", "null"}
+				property["maxItems"] = 20
+				property["items"] = map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"source": map[string]any{"type": "string", "maxLength": 50},
+						"target": map[string]any{"type": "string", "maxLength": 50},
+					},
+					"required": []string{"source", "target"},
+				}
+				property["description"] = "视频翻译专有名词术语表（最多 20 组，与 videoTranslationSubtitleText 互斥；null 清除）"
+			case "audioEmotion":
+				property["description"] = "配音情绪（仅支持 emotion 的模型生效，如 happy、sad、calm；空串自动）"
+			case "audioRefText":
+				property["description"] = "可选：3 秒克隆参考音频对应的原文文本（支持 ref_text 的模型生效）"
+			case "audioLanguage":
+				property["description"] = "可选：语音合成目标语种（支持 language 的模型生效）"
+			case "audioSampleRate":
+				property["description"] = "音频采样率（Hz，字符串如 24000、44100、48000）"
+			case "audioOperation":
+				property["enum"] = []string{"synthesize", "video_dubbing", "stem_separation"}
+				property["description"] = "音频模型工作模式（synthesize 合成/全能音频、video_dubbing 视频配音、stem_separation 音轨分离）"
+			case "seedreamMode":
+				property["enum"] = []string{"image", "layers"}
+				property["description"] = "Seedream 输出模式（image 普通出图 / layers 图层拆分，仅 Seedream 5.5 / 5.0 Pro / 5.0 Flash 支持）"
 			case "seedreamOptimize":
 				property["enum"] = []string{"standard", "fast"}
 				property["description"] = "Seedream 提示词优化"
@@ -117,9 +154,13 @@ func opCanvasNodeConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 		return nil, mapDomainError(err)
 	}
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		out := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID), "draftConfigured": true}
+		node := findDocNode(doc, args.NodeID)
+		out := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": node, "draftConfigured": true}
 		if warnings := evaluateConfiguredNodesPromptWarnings(ctx, doc, args.CanvasID, []configuredNodeRef{{NodeID: args.NodeID, Kind: args.Kind}}); len(warnings) > 0 {
 			out["promptWarnings"] = warnings
+		}
+		if skillID := recommendedSkillForConfiguredModel(ctx.Domain, nodeSelectedModel(node)); skillID != "" {
+			out["recommendedSkillId"] = skillID
 		}
 		return out
 	})
@@ -148,6 +189,9 @@ func prepareCanvasNodeConfigure(ctx *Context, doc map[string]any, nodeID, kind s
 		return nil, err
 	}
 	if kind == "video" {
+		if err := validateVideoTranslationPatchMutualExclusion(node, patch); err != nil {
+			return nil, err
+		}
 		if err := validateVideoFrameNodeBindings(doc, nodeID, patch); err != nil {
 			return nil, err
 		}
@@ -213,11 +257,41 @@ func resolveGenerationDraft(ctx *Context, kind string, raw map[string]json.RawMe
 			patch[name] = sec
 			continue
 		}
+		if name == "videoTranslationGlossaries" {
+			var items []struct {
+				Source string `json:"source"`
+				Target string `json:"target"`
+			}
+			if err := json.Unmarshal(value, &items); err != nil {
+				return nil, InvalidArg("invalid_parameter", "videoTranslationGlossaries 必须是 [{source, target}] 数组或 null")
+			}
+			if len(items) > 20 {
+				return nil, InvalidArg("invalid_parameter", "术语表最多支持 20 组词条")
+			}
+			cleaned := make([]any, 0, len(items))
+			for _, item := range items {
+				src := strings.TrimSpace(item.Source)
+				dst := strings.TrimSpace(item.Target)
+				if src == "" || dst == "" {
+					return nil, InvalidArg("invalid_parameter", "术语表每组词条的 source 和 target 均不能为空")
+				}
+				if len([]rune(src)) > 50 || len([]rune(dst)) > 50 {
+					return nil, InvalidArg("invalid_parameter", "术语表单个词条不能超过 50 个字符")
+				}
+				cleaned = append(cleaned, map[string]any{"source": src, "target": dst})
+			}
+			if len(cleaned) == 0 {
+				patch[name] = nil
+			} else {
+				patch[name] = cleaned
+			}
+			continue
+		}
 		var text string
-		if trimmedRaw == "null" || json.Unmarshal(value, &text) != nil || len([]rune(text)) > field.MaxRunes {
+		if trimmedRaw == "null" || json.Unmarshal(value, &text) != nil || (field.MaxRunes > 0 && len([]rune(text)) > field.MaxRunes) {
 			return nil, InvalidArg("invalid_parameter", name+" 必须是长度有限的字符串")
 		}
-		if text == "" && field.Clearable && (name == "promptExpansionMode" || name == "damageLevel") {
+		if text == "" && field.Clearable && (name == "promptExpansionMode" || name == "damageLevel" || name == "videoTranslationTargetLanguage" || name == "videoTranslationDialogueEnhancement" || name == "videoTranslationSubtitleText") {
 			patch[name] = nil
 			continue
 		}
@@ -259,6 +333,9 @@ func validateModelGenerationParameters(domain Domain, kind, modelKey string, par
 	if kind == "video" {
 		return validateVideoResolutionParameter(domain, modelKey, params["vquality"])
 	}
+	if kind == "audio" {
+		return validateAudioOperationParameter(domain, modelKey, params["audioOperation"])
+	}
 	if kind != "image" {
 		return nil
 	}
@@ -267,6 +344,9 @@ func validateModelGenerationParameters(domain Domain, kind, modelKey string, par
 		modelName = strings.TrimSpace(modelName[i+2:])
 	}
 	family := providerpreset.SeedreamFamily(modelName)
+	if params["seedreamMode"] == "layers" && family != "5.5" && family != "pro" && family != "flash" {
+		return InvalidArg("invalid_parameter", "当前模型不支持图层拆分（seedreamMode=layers），仅 Seedream 5.5 / 5.0 Pro / 5.0 Flash 支持")
+	}
 	if family == "" {
 		return nil
 	}
@@ -274,6 +354,36 @@ func validateModelGenerationParameters(domain Domain, kind, modelKey string, par
 		return InvalidArg("invalid_parameter", err.Error())
 	}
 	return nil
+}
+
+func recommendedSkillForConfiguredModel(domain Domain, modelKey string) string {
+	if strings.TrimSpace(modelKey) == "" {
+		return ""
+	}
+	reader, ok := domain.(ModelCatalogReader)
+	if !ok || reader == nil {
+		return ""
+	}
+	catalog, err := reader.AgentModelCatalog()
+	if err != nil || catalog == nil {
+		return ""
+	}
+	return recommendedSkillForCatalogModel(catalog, modelKey)
+}
+
+func recommendedSkillForCatalogModel(catalog *modelcatalog.CatalogResponse, modelKey string) string {
+	if catalog == nil || strings.TrimSpace(modelKey) == "" {
+		return ""
+	}
+	_, model, found := findEstimateModel(catalog, modelKey)
+	if !found {
+		return ""
+	}
+	guidance := modelcatalog.BuildDirectorGuidance(model)
+	if guidance == nil {
+		return ""
+	}
+	return strings.TrimSpace(guidance.RecommendedSkillID)
 }
 
 // validateVideoResolutionParameter 的合法取值来自同一份模型目录，避免助手写入
@@ -307,6 +417,39 @@ func validateVideoResolutionParameter(domain Domain, modelKey, value string) err
 		return nil
 	}
 	return InvalidArg("invalid_parameter", "当前模型不支持 "+value+" 分辨率，可选 "+strings.Join(capability.Video.Resolutions, "、"))
+}
+
+func validateAudioOperationParameter(domain Domain, modelKey, operation string) error {
+	operation = strings.TrimSpace(operation)
+	if operation == "" || strings.TrimSpace(modelKey) == "" {
+		return nil
+	}
+	reader, ok := domain.(ModelCatalogReader)
+	if !ok || reader == nil {
+		return nil
+	}
+	catalog, err := reader.AgentModelCatalog()
+	if err != nil || catalog == nil {
+		return nil
+	}
+	_, model, found := findEstimateModel(catalog, modelKey)
+	if !found || len(model.MediaCapabilities) == 0 {
+		return nil
+	}
+	var caps struct {
+		Audio *struct {
+			Operations []string `json:"operations"`
+		} `json:"audio"`
+	}
+	if json.Unmarshal(model.MediaCapabilities, &caps) != nil || caps.Audio == nil || len(caps.Audio.Operations) == 0 {
+		return nil
+	}
+	for _, op := range caps.Audio.Operations {
+		if strings.EqualFold(strings.TrimSpace(op), operation) {
+			return nil
+		}
+	}
+	return InvalidArg("invalid_parameter", "当前模型不支持 audioOperation="+operation+"（支持 "+strings.Join(caps.Audio.Operations, "、")+"）；视频配音或音轨分离请先从 model.catalog 选择对应的专用模型键")
 }
 
 // validateVideoControlsForModel 按同一份模型目录校验 H3 提示词增强、随机种子、磁带磨损与中间帧时间。
@@ -411,6 +554,10 @@ func validateDraftValue(name, value string) error {
 		if !strings.Contains("|light|medium|heavy|", "|"+value+"|") {
 			return invalid()
 		}
+	case "seedreamMode":
+		if value != "image" && value != "layers" {
+			return invalid()
+		}
 	case "seedreamOptimize":
 		if value != "standard" && value != "fast" {
 			return invalid()
@@ -425,15 +572,28 @@ func validateDraftValue(name, value string) error {
 			return invalid()
 		}
 		if (name == "seconds" && (number <= 0 || number > 600)) || (name == "audioSpeed" && (number < 0.25 || number > 4)) ||
-			(name == "audioPitch" && (number < -12 || number > 12)) || (name == "audioVolume" && (number < 0 || number > 2)) {
+			(name == "audioPitch" && (number < -12 || number > 12)) || (name == "audioVolume" && (number < 0 || number > 10)) {
 			return invalid()
 		}
 	case "audioFormat":
-		if !strings.Contains("|mp3|wav|pcm|flac|aac|opus|ogg|m4a|", "|"+value+"|") {
+		if !strings.Contains("|mp3|wav|pcm|flac|aac|opus|ogg|ogg_opus|m4a|", "|"+value+"|") {
 			return invalid()
 		}
+	case "audioSampleRate":
+		rate, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || rate < 8000 || rate > 96000 {
+			return InvalidArg("invalid_parameter", "audioSampleRate 必须是 8000..96000 的整数字符串")
+		}
+	case "audioOperation":
+		if !strings.Contains("|synthesize|video_dubbing|stem_separation|", "|"+value+"|") {
+			return invalid()
+		}
+	case "videoTranslationDialogueEnhancement":
+		if !strings.Contains("|off|low|medium|high|", "|"+value+"|") {
+			return InvalidArg("invalid_parameter", "videoTranslationDialogueEnhancement 仅支持 off、low、medium 或 high")
+		}
 	case "videoEditOperation":
-		if !strings.Contains("|text_to_video|image_to_video|reference_to_video|extend|inpaint|replace_element|camera_motion|style_transfer|audio_to_video|compare_versions|concat|draft_to_final|", "|"+value+"|") {
+		if !strings.Contains("|text_to_video|image_to_video|reference_to_video|extend|inpaint|replace_element|camera_motion|style_transfer|audio_to_video|compare_versions|concat|draft_to_final|video_translation|", "|"+value+"|") {
 			return invalid()
 		}
 	case "videoScenePreset":
@@ -450,6 +610,33 @@ func validateDraftValue(name, value string) error {
 		if strings.TrimSpace(value) == "" {
 			return invalid()
 		}
+	}
+	return nil
+}
+
+func validateVideoTranslationPatchMutualExclusion(node map[string]any, patch map[string]any) error {
+	meta := dependencyMetadata(node)
+	subText := strings.TrimSpace(dependencyString(meta, "videoTranslationSubtitleText"))
+	if rawSub, exists := patch["videoTranslationSubtitleText"]; exists {
+		if rawSub == nil {
+			subText = ""
+		} else {
+			subText = strings.TrimSpace(fmt.Sprint(rawSub))
+		}
+	}
+	hasGlossaries := false
+	if existing, ok := meta["videoTranslationGlossaries"].([]any); ok && len(existing) > 0 {
+		hasGlossaries = true
+	}
+	if rawGloss, exists := patch["videoTranslationGlossaries"]; exists {
+		if rawGloss == nil {
+			hasGlossaries = false
+		} else if items, ok := rawGloss.([]any); ok {
+			hasGlossaries = len(items) > 0
+		}
+	}
+	if subText != "" && hasGlossaries {
+		return InvalidArg("invalid_parameter", "自定义字幕（videoTranslationSubtitleText）与术语表（videoTranslationGlossaries）不能同时使用")
 	}
 	return nil
 }

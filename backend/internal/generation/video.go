@@ -46,6 +46,11 @@ func RunVideoTaskWithPolicy(ctx context.Context, input Input, pollPolicy VideoPo
 		}
 		return runManagedLegacyVideo(ctx, input, pollPolicy)
 	}
+	if client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "video"); err != nil {
+		return nil, err
+	} else if unified {
+		return runManagedVideoTask(ctx, client, input)
+	}
 	// 路由顺序是协议边界，不是“哪个请求先试”：官方声明式接口必须由已注册适配器执行，
 	// 缺少适配器时直接失败，不能偷偷退回遗留手写协议；只有未声明为官方插件的旧渠道才继续走兼容分支。
 	if strings.TrimSpace(input.Mode) == "" {
@@ -278,11 +283,22 @@ func VideoCapabilitySupportsWatermark(input Input) bool {
 	return input.VideoCapability == nil || input.VideoCapability.Watermark.Supported
 }
 
-func VideoCapabilitySupportsDraft(input Input) bool {
+func effectiveVideoCapability(input Input) *modelcatalog.VideoCapabilityConfig {
 	if input.VideoCapability != nil {
-		return input.VideoCapability.Draft.Supported
+		return input.VideoCapability
 	}
-	return modelcatalog.IsSeedance25Model(input.Config.Model)
+	if input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Video != nil {
+		return input.Config.CapabilityConfig.Video
+	}
+	protocolName := strings.TrimSpace(input.Config.InterfaceType)
+	if protocolName == "" {
+		protocolName = "newapi"
+	}
+	return modelcatalog.DefaultModelCapabilityConfigForModel(protocolName, input.Config.Model).Video
+}
+
+func VideoCapabilitySupportsDraft(input Input) bool {
+	return effectiveVideoCapability(input).Draft.Supported
 }
 
 func VideoCapabilitySupportsReturnLastFrame(input Input) bool {

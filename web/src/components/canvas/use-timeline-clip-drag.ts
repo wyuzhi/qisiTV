@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 import { useTimelineEdgeAutoScroll } from "@/components/canvas/use-timeline-edge-auto-scroll";
-import { effectiveClipSpeed, requiredSourceDurationMs } from "@/lib/timeline/timeline-canonical-plan";
-import { canPlaceAt, clampClipDurationByNeighbors, planClipMove, resolveLeftClampedClipMove } from "@/lib/timeline/timeline-placement";
+import { clampVisualTransitions, effectiveClipSpeed, requiredSourceDurationMs } from "@/lib/timeline/timeline-canonical-plan";
+import { canPlaceAt, clampClipDurationByNeighbors, computeClipMovePlan, resolveLeftClampedClipMove } from "@/lib/timeline/timeline-placement";
 import { closeGapAfterEdgeTrim, planMultiClipMove, selectTrackRangeClips } from "@/lib/timeline/timeline-ripple";
 import { computeSnap } from "@/lib/timeline/timeline-snap";
 import { MIN_CLIP_DURATION_MS } from "@/lib/timeline/timeline-view";
@@ -12,8 +12,15 @@ const SNAP_THRESHOLD_PX = 8;
 
 export type ClipDragMode = "move" | "trim-start" | "trim-end";
 
+export type TimelineClipDragGuide = {
+    clipId: string;
+    trackId: string;
+    insertLineMs: number | null;
+    reordered: boolean;
+};
+
 type DragState =
-    | { mode: "move"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; clips: TimelineClip[]; beforeDraft: TimelineProject }
+    | { mode: "move"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; trackId: string; startClientX: number; originalStartMs: number; reordered: boolean; clips: TimelineClip[]; beforeDraft: TimelineProject }
     | { mode: "multi-move"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipIds: string[]; anchorClipId: string; startClientX: number; moved: boolean; clips: TimelineClip[]; beforeDraft: TimelineProject }
     | { mode: "trim-start"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; originalDurationMs: number; originalSourceStartMs: number; beforeDraft: TimelineProject }
     | { mode: "trim-end"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; originalDurationMs: number; beforeDraft: TimelineProject }
@@ -50,6 +57,7 @@ export function useTimelineClipDrag({
     recordSnapshot,
 }: UseTimelineClipDragOptions) {
     const [clipDragging, setClipDragging] = useState(false);
+    const [dragGuide, setDragGuide] = useState<TimelineClipDragGuide | null>(null);
     const dragRef = useRef<DragState>(null);
     const draftRef = useRef(draft);
     draftRef.current = draft;
@@ -72,11 +80,23 @@ export function useTimelineClipDrag({
             ? computeSnap({ candidateMs: clampedCandidateMs, playheadMs, clips: snapshot, excludeClipId: clipId, pxPerMs, thresholdPx: SNAP_THRESHOLD_PX, enabled: true })
             : { snappedMs: clampedCandidateMs, targets: [] };
         const nextStartMs = Math.max(0, Math.round(snapped.snappedMs));
-        let placement = planClipMove({ clipId, trackId: clip.trackId, startMs: nextStartMs, durationMs: clip.durationMs, clips: snapshot });
+        const plan = computeClipMovePlan({ clipId, trackId: clip.trackId, startMs: nextStartMs, durationMs: clip.durationMs, clips: snapshot });
+        let placement = plan?.positions ?? null;
         if (!placement && nextStartMs < clip.startMs) {
             placement = resolveLeftClampedClipMove({ clipId, trackId: clip.trackId, startMs: nextStartMs, durationMs: clip.durationMs, clips: snapshot });
         }
         if (!placement) return;
+        const reordered = Boolean(plan?.reordered);
+        const insertLineMs = plan?.insertLineMs ?? null;
+        if (dragRef.current?.mode === "move") {
+            dragRef.current.reordered = reordered;
+        }
+        setDragGuide((current) => {
+            if (current && current.clipId === clipId && current.trackId === clip.trackId && current.insertLineMs === insertLineMs && current.reordered === reordered) {
+                return current;
+            }
+            return { clipId, trackId: clip.trackId, insertLineMs, reordered };
+        });
         const snapshotStarts = new Map(snapshot.map((item) => [item.id, item.startMs]));
         replaceDraft((current) => ({
             ...current,
@@ -155,12 +175,18 @@ export function useTimelineClipDrag({
         dragRef.current = null;
         stopEdgeAutoScroll();
         setClipDragging(false);
+        setDragGuide(null);
         if (drag.mode === "multi-move" && !drag.moved) {
             onSelectClips([drag.anchorClipId], drag.anchorClipId);
         }
-        if (rippleEnabledRef.current && (drag.mode === "trim-start" || drag.mode === "trim-end")) {
-            replaceDraft((current) => closeGapAfterEdgeTrim(drag.beforeDraft, current, drag.clipId, drag.mode));
-        }
+        replaceDraft((current) => {
+            const afterEdge = rippleEnabledRef.current && (drag.mode === "trim-start" || drag.mode === "trim-end")
+                ? closeGapAfterEdgeTrim(drag.beforeDraft, current, drag.clipId, drag.mode)
+                : current;
+            const clamped = clampVisualTransitions(afterEdge.clips, afterEdge.tracks, afterEdge.output?.fps);
+            if (clamped === afterEdge.clips) return afterEdge;
+            return { ...afterEdge, clips: clamped };
+        });
         recordSnapshot(drag.beforeDraft);
         const captureEl = drag.captureElement;
         if (captureEl?.hasPointerCapture?.(drag.pointerId)) {
@@ -244,7 +270,8 @@ export function useTimelineClipDrag({
         onSelectClips([clipId], clipId);
         setClipDragging(true);
         if (mode === "move") {
-            dragRef.current = { mode, pointerId: event.pointerId, startScrollLeft, captureElement, clipId, startClientX: event.clientX, originalStartMs: clip.startMs, clips: draft.clips, beforeDraft: draft };
+            setDragGuide({ clipId, trackId: clip.trackId, insertLineMs: null, reordered: false });
+            dragRef.current = { mode, pointerId: event.pointerId, startScrollLeft, captureElement, clipId, trackId: clip.trackId, startClientX: event.clientX, originalStartMs: clip.startMs, reordered: false, clips: draft.clips, beforeDraft: draft };
         } else if (mode === "trim-start") {
             dragRef.current = {
                 mode, pointerId: event.pointerId, startScrollLeft, captureElement, clipId, startClientX: event.clientX,
@@ -281,6 +308,7 @@ export function useTimelineClipDrag({
     applyClipPointerMoveRef.current = applyClipPointerMove;
 
     return {
+        dragGuide,
         handleClipPointerDown,
         handleClipPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => applyClipPointerMove(event.pointerId, event.clientX),
         handleClipPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => finishClipDrag(event.pointerId),

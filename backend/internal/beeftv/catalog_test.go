@@ -398,7 +398,7 @@ func TestApplyCatalogSnapshotPropagatesInputModalitiesAndOfficialDefaults(t *tes
 		t.Fatal(err)
 	}
 	models := []CatalogModel{
-		{ID: "omni-review-2", ModelType: "text", SupportedEndpointTypes: []string{"openai"}, InputModalities: []string{"text", "image", "video", "audio"}},
+		{ID: "omni-review-2", ModelType: "text", SupportedEndpointTypes: []string{"openai"}, InputModalities: []string{"text", "image", "video", "audio"}, ReasoningEfforts: []string{"off", "minimal", "low", "medium", "high"}},
 		{ID: "wand-vega-vl-1.0-flash", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
 		{ID: "plain-chat", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
 	}
@@ -413,6 +413,11 @@ func TestApplyCatalogSnapshotPropagatesInputModalitiesAndOfficialDefaults(t *tes
 	gotOmni, _ := json.Marshal(omni["inputModalities"])
 	if string(gotOmni) != string(wantOmni) {
 		t.Fatalf("omni inputModalities=%s want=%s", gotOmni, wantOmni)
+	}
+	wantEfforts, _ := json.Marshal([]string{"none", "minimal", "low", "medium", "high"})
+	gotEfforts, _ := json.Marshal(omni["reasoningEfforts"])
+	if string(gotEfforts) != string(wantEfforts) {
+		t.Fatalf("omni reasoningEfforts=%s want=%s", gotEfforts, wantEfforts)
 	}
 	official, ok := lookupCatalogProfile(t, store, "wand-vega-vl-1.0-flash")
 	if !ok {

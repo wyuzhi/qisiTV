@@ -72,6 +72,7 @@ type FullUpdate struct {
 	TaskCompletionSound       *bool               `json:"taskCompletionSound,omitempty"`
 	TaskCompletionSoundPreset *string             `json:"taskCompletionSoundPreset,omitempty"`
 	TaskCompletionSoundVolume *int                `json:"taskCompletionSoundVolume,omitempty"`
+	TaskWorkerConcurrency     *int                `json:"taskWorkerConcurrency,omitempty"`
 	VideoDefaultAudio         *string             `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool               `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadDirectory     *string             `json:"autoDownloadDirectory,omitempty"`
@@ -81,8 +82,6 @@ type FullUpdate struct {
 	CanvasWheelBehavior       *string             `json:"canvasWheelBehavior,omitempty"`
 	CanvasAgentFollow         *bool               `json:"canvasAgentFollow,omitempty"`
 	CanvasMediaPerformance    *string             `json:"canvasMediaPerformance,omitempty"`
-	ImageReversePrompt        *string             `json:"imageReversePrompt,omitempty"`
-	VideoReversePrompt        *string             `json:"videoReversePrompt,omitempty"`
 	LocalWhisperBaseURL       *string             `json:"localWhisperBaseUrl,omitempty"`
 	CanvasDocumentLimitMB     *int64              `json:"canvasDocumentLimitMB,omitempty"`
 	NetworkProxyMode          *string             `json:"networkProxyMode,omitempty"`
@@ -95,6 +94,7 @@ func (u FullUpdate) HasPreferencePatch() bool {
 		u.TaskCompletionSound != nil ||
 		u.TaskCompletionSoundPreset != nil ||
 		u.TaskCompletionSoundVolume != nil ||
+		u.TaskWorkerConcurrency != nil ||
 		u.VideoDefaultAudio != nil ||
 		u.AutoDownloadEnabled != nil ||
 		u.AutoDownloadDirectory != nil ||
@@ -104,8 +104,6 @@ func (u FullUpdate) HasPreferencePatch() bool {
 		u.CanvasWheelBehavior != nil ||
 		u.CanvasAgentFollow != nil ||
 		u.CanvasMediaPerformance != nil ||
-		u.ImageReversePrompt != nil ||
-		u.VideoReversePrompt != nil ||
 		u.LocalWhisperBaseURL != nil
 }
 
@@ -116,6 +114,7 @@ func (u FullUpdate) PreferencePatch() Patch {
 		TaskCompletionSound:       u.TaskCompletionSound,
 		TaskCompletionSoundPreset: u.TaskCompletionSoundPreset,
 		TaskCompletionSoundVolume: u.TaskCompletionSoundVolume,
+		TaskWorkerConcurrency:     u.TaskWorkerConcurrency,
 		VideoDefaultAudio:         u.VideoDefaultAudio,
 		AutoDownloadEnabled:       u.AutoDownloadEnabled,
 		AutoDownloadCustomDir:     u.AutoDownloadDirectory,
@@ -125,8 +124,6 @@ func (u FullUpdate) PreferencePatch() Patch {
 		CanvasWheelBehavior:       u.CanvasWheelBehavior,
 		CanvasAgentFollow:         u.CanvasAgentFollow,
 		CanvasMediaPerformance:    u.CanvasMediaPerformance,
-		ImageReversePrompt:        u.ImageReversePrompt,
-		VideoReversePrompt:        u.VideoReversePrompt,
 		LocalWhisperBaseURL:       u.LocalWhisperBaseURL,
 	}
 }

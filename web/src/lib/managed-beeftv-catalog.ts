@@ -40,6 +40,13 @@ export function mergeManagedBeefTVCatalog(
         }
         return {
             ...channel,
+            name: serverBeef.name || channel.name,
+            ...(serverBeef.publicAlias !== undefined ? { publicAlias: serverBeef.publicAlias } : {}),
+            ...(serverBeef.sortOrder !== undefined ? { sortOrder: serverBeef.sortOrder } : {}),
+            ...(serverBeef.modelAliases !== undefined ? { modelAliases: { ...serverBeef.modelAliases } } : {}),
+            ...(serverBeef.presetVersion !== undefined ? { presetVersion: serverBeef.presetVersion } : {}),
+            ...(serverBeef.interfaceType !== undefined ? { interfaceType: serverBeef.interfaceType } : {}),
+            apiFormat: serverBeef.apiFormat || channel.apiFormat,
             models: [...(serverBeef.models || [])],
             modelProfiles: (serverBeef.modelProfiles || []).map((item) => ({ ...item })),
             apiKey: "",

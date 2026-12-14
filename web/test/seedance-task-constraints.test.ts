@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
+import { videoSupportsTaskTypeConstraints } from "../src/lib/model-capabilities";
 import { seedanceTaskOptions } from "../src/lib/seedance-task-constraints";
 import { explainGenerationError } from "../src/lib/generation-error";
 import { resolveVideoOperation } from "../src/lib/model-selection";
+
+test("videoSupportsTaskTypeConstraints requires explicit true and never infers from inpaint/extend operations", () => {
+    expect(videoSupportsTaskTypeConstraints({ operations: ["text_to_video", "inpaint", "extend"] } as never)).toBe(false);
+    expect(videoSupportsTaskTypeConstraints({ taskTypeConstraints: false, operations: ["inpaint", "extend"] } as never)).toBe(false);
+    expect(videoSupportsTaskTypeConstraints({ taskTypeConstraints: true })).toBe(true);
+    expect(videoSupportsTaskTypeConstraints(undefined)).toBe(false);
+});
 
 test("Seedance 2.5 locks explicit task options and preserves semantic reference via capabilityConfig.video.taskTypeConstraints", () => {
     for (const target of [{ taskTypeConstraints: true }, { video: { taskTypeConstraints: true } }, true] as const) {

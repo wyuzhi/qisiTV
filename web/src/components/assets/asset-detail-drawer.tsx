@@ -7,6 +7,7 @@ import { useCopyText } from "@/hooks/use-copy-text";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { assetCategoryLabel } from "@/lib/asset-category";
 import { formatBytes } from "@/lib/image-utils";
+import { assetSupportsTransparency } from "@/lib/media-transparency";
 import { resolveMediaUrl } from "@/services/file-storage";
 import type { Asset, AssetKind } from "@/stores/use-asset-store";
 
@@ -308,6 +309,7 @@ function AssetImageZoom({ asset }: { asset: LibraryAsset & { kind: "image" } }) 
     const [retry, setRetry] = useState(0);
     const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
     const reset = () => { setScale(1); setOffset({ x: 0, y: 0 }); };
+    const showAlphaChecker = assetSupportsTransparency(asset);
     return (
         <div className="asset-zoom-viewer" onWheel={(event) => { event.preventDefault(); setScale((value) => Math.min(4, Math.max(.25, value * (event.deltaY < 0 ? 1.12 : .89)))); }} onPointerDown={(event) => { if (scale <= 1) return; event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y }; }} onPointerMove={(event) => { const drag = dragRef.current; if (!drag) return; setOffset({ x: drag.ox + event.clientX - drag.x, y: drag.oy + event.clientY - drag.y }); }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }}>
             <CachedResourceImage
@@ -317,7 +319,7 @@ function AssetImageZoom({ asset }: { asset: LibraryAsset & { kind: "image" } }) 
                 alt={asset.title}
                 eager
                 decoding="async"
-                className="asset-archive-preview-media asset-zoom-image"
+                className={showAlphaChecker ? "asset-archive-preview-media asset-zoom-image media-alpha-checker" : "asset-archive-preview-media asset-zoom-image"}
                 style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
                 loadingFallback={<span className="text-sm text-white/65">正在加载图片…</span>}
                 fallback={<div className="grid justify-items-center gap-3 text-sm text-white/75"><span>图片加载失败，请重试。</span><Button size="small" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}

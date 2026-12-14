@@ -1,0 +1,98 @@
+{
+  "apiVersion": "beeftv.plugin/v3",
+  "id": "custom-vendor-async-post",
+  "name": "Vendor Async POST Poll API",
+  "version": "1.0.0",
+  "description": "第三方异步 POST 轮询生图/生视频声明式协议模板",
+  "permissions": ["generation.run"],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "custom-vendor-async-image",
+        "label": "Vendor Async Image (POST Poll)",
+        "capabilities": ["image"],
+        "scopes": ["user.custom-channel", "canvas", "creation", "agent"],
+        "baseUrl": "https://relay.vendor.example/api/external/v1",
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "parameters": [
+          {
+            "name": "resolution",
+            "type": "string",
+            "description": "输出清晰度",
+            "values": ["1K", "2K", "4K"]
+          }
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/image/task/create",
+          "body": {
+            "model": { "$ref": "request.model" },
+            "prompt": { "$ref": "request.prompt" },
+            "aspect_ratio": { "$omitEmpty": { "$ref": "request.aspectRatio" } },
+            "resolution": {
+              "$switch": {
+                "cases": [
+                  { "when": { "$in": [{ "$ref": "request.resolution" }, ["1K", "2K", "4K"]] }, "then": { "$ref": "request.resolution" } }
+                ],
+                "default": "1K"
+              }
+            }
+          }
+        },
+        "poll": {
+          "method": "POST",
+          "path": "/image/task/status",
+          "body": {
+            "task_id": { "$ref": "taskId" }
+          }
+        },
+        "response": {
+          "taskId": {
+            "$coalesce": [
+              { "$ref": "response.data.task_id" },
+              { "$ref": "response.task_id" },
+              { "$ref": "taskId" }
+            ]
+          },
+          "status": {
+            "$coalesce": [
+              { "$ref": "response.data.status" },
+              { "$ref": "response.status" }
+            ]
+          },
+          "images": {
+            "$coalesce": [
+              { "$ref": "response.data.images" },
+              { "$ref": "response.data.image_urls" },
+              { "$ref": "response.data.url" },
+              { "$ref": "response.url" }
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              { "$ref": "response.error.message" },
+              { "$ref": "response.message" },
+              { "$ref": "response.msg" }
+            ]
+          },
+          "errorPaths": ["error.code", "error.message", "code"],
+          "successCodes": [0, 200],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  }
+}

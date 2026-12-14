@@ -51,7 +51,7 @@ func AllowedPassthroughMediaSchemes(registry *protocol.Registry) []string {
 }
 
 func protocolPassthroughSchemesFor(ctx context.Context, cfg Config) []string {
-	if managedConnection(cfg) {
+	if managedConnection(cfg) || supportsManagedMediaEnvelope(cfg) {
 		return nil
 	}
 	iface := model.ChannelInterfaceType(strings.TrimSpace(cfg.InterfaceType))
@@ -199,7 +199,7 @@ func ValidateMediaTransport(ctx context.Context, input Input) error {
 	if err := validateCustomExternalMediaURIs(ctx, input); err != nil {
 		return err
 	}
-	if managedConnection(input.Config) {
+	if managedConnection(input.Config) || ((input.Mode == "image" || input.Mode == "video" || input.Mode == "audio") && supportsManagedMediaEnvelope(input.Config)) {
 		return nil
 	}
 	for kind, transport := range input.Config.ReferenceMediaTransport {

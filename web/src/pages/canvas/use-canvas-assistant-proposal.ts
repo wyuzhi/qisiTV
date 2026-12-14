@@ -4,6 +4,7 @@ import { confirmAssistantProduction, confirmAssistantProposalRunnable, createAss
 import { ApiError } from "@/services/api/request";
 import { armAssistantContinuation, registerAssistantSubmission } from "@/services/api/assistant-continuation";
 import { hasUnconfirmedCanvasEdits, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
+import { hydrateLocalModelConfig } from "@/services/local-model-config-hydrator";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import type { Skill } from "@/services/api/skills";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
@@ -49,12 +50,14 @@ export function productionConfirmationErrorMessage(error: unknown): string {
 type PrepareProposalCatchupDeps = {
     hasUnconfirmedEdits?: (canvasId: string) => boolean;
     refreshCanvas?: (canvasId: string) => Promise<unknown>;
+    refreshModelConfig?: () => Promise<unknown>;
     readStoreProject?: (canvasId: string) => { revision?: number; summaryOnly?: boolean; nodes: CanvasNodeData[]; connections: CanvasConnection[] } | undefined;
 };
 
 /**
- * When the local canvas store merely lags behind the backend revision (with zero unconfirmed edits),
- * refresh once before snapshot verification so Confirm does not falsely reject with `canvas_changed`.
+ * When the local canvas or model config store merely lags behind the backend revision
+ * (with zero unconfirmed edits), refresh once before snapshot verification so Confirm
+ * does not falsely reject with `canvas_changed` or `settings_changed`.
  */
 export async function prepareProposalSnapshotWithCanvasCatchup(
     proposal: AssistantGenerationProposal,
@@ -65,9 +68,11 @@ export async function prepareProposalSnapshotWithCanvasCatchup(
 ): Promise<ConfirmedGenerationInputs> {
     const hasUnconfirmed = deps.hasUnconfirmedEdits ?? hasUnconfirmedCanvasEdits;
     const refreshCanvas = deps.refreshCanvas ?? refreshLocalCanvasProjectIfChanged;
+    const refreshModelConfig = deps.refreshModelConfig ?? hydrateLocalModelConfig;
     const readStoreProject = deps.readStoreProject ?? ((id: string) => useCanvasStore.getState().projects.find((item) => item.id === id));
     const initial = readCurrent();
     const expectedRevision = proposal.source?.canvasRevision;
+    const expectedModelConfigRevision = proposal.source?.modelConfigRevision;
     let caughtUp: { revision: number; nodes: CanvasNodeData[]; connections: CanvasConnection[] } | null = null;
     if (
         typeof expectedRevision === "number"
@@ -86,6 +91,15 @@ export async function prepareProposalSnapshotWithCanvasCatchup(
         ) {
             caughtUp = { revision: refreshed.revision, nodes: refreshed.nodes, connections: refreshed.connections };
         }
+    }
+    const currentModelState = readCurrent();
+    if (
+        typeof expectedModelConfigRevision === "number"
+        && Number.isSafeInteger(expectedModelConfigRevision)
+        && !currentModelState.modelConfigHasUnconfirmedEdits
+        && currentModelState.modelConfigRevision < expectedModelConfigRevision
+    ) {
+        await refreshModelConfig();
     }
     return prepareAssistantProposalSnapshot(
         proposal,

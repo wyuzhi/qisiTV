@@ -224,10 +224,12 @@ export async function hydrateNodeGenerationContext(
     );
     const referenceAudios = [...context.referenceAudios, ...characterVoiceAudios];
 
-    // 音频模式下，只要角色卡已绑定声音样本或预设 voiceKey，就优先走声音参考，避免回退塞入角色肖像图。
+    // 音频模式下，只要角色卡已绑定声音样本或预设 voiceKey，或当前模型本身不支持参考图，就跳过角色肖像图回退。
+    const audioAllowsEntityImages = !referenceLimits || referenceLimits.maxImages > 0;
     const shouldIncludeEntityImages =
         mode !== "audio" ||
-        (!resolvedCharacterVoices.some((voice) => Boolean(voice.voiceKey)) &&
+        (audioAllowsEntityImages &&
+            !resolvedCharacterVoices.some((voice) => Boolean(voice.voiceKey)) &&
             characterVoiceAudios.length === 0 &&
             context.referenceImages.length === 0 &&
             referenceAudios.length === 0);

@@ -133,9 +133,17 @@ func (g generationDependencyGraph) references(target, kind string) []string {
 	}
 	// Ordinary video inputs include all connected media. Image
 	// prompts with explicit references select only those references.
+	// Audio video_dubbing forbids @视频 in the prompt while allowing @音频N voice refs,
+	// so connected video inputs must stay attached to audio targets.
 	composerOnly := dependencyString(g.nodes[target], "type") == "config" && strings.TrimSpace(dependencyString(meta, "composerContent")) != ""
 	if (!explicit && !composerOnly) || kind == "video" {
 		selected = append(selected, inputs...)
+	} else if kind == "audio" {
+		for _, id := range inputs {
+			if g.label(id) == "视频" {
+				selected = append(selected, id)
+			}
+		}
 	}
 	if kind == "video" {
 		for _, field := range []string{"videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {

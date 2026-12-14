@@ -55,6 +55,7 @@ export type PluginProviderContribution = {
     legacyAliases?: string[];
     capabilities: ProtocolCapability[];
     scopes: ProtocolScope[];
+    operations?: string[];
     baseUrl?: string;
     passthroughMediaSchemes?: string[];
     auth?: { type: "bearer" | "api-key" | "custom"; field: string; header?: string };

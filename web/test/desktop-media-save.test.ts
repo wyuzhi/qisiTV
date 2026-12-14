@@ -9,6 +9,7 @@ import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 import { apiClient, configureApiRuntime } from "@/services/api/request";
 import { sanitizeDownloadFileName } from "@/lib/canvas/canvas-media-download";
 import { getActiveUserScope, setActiveUserScope } from "@/lib/user-scope";
+import { useOperationProgress } from "@/stores/use-operation-progress";
 
 const saveAsCalls: unknown[][] = [];
 
@@ -25,6 +26,7 @@ const {
     isWailsNativeShell,
     MAX_OWNED_ARTIFACT_BYTES,
     reportOwnedMediaSave,
+    saveAutoDownloadedMedia,
     saveOwnedNativeArchiveFiles,
     saveOwnedNativeMediaBatch,
     saveOwnedOrBrowserBlob,
@@ -33,6 +35,7 @@ const {
 
 beforeEach(() => {
     saveAsCalls.length = 0;
+    useOperationProgress.setState({ entries: {} });
 });
 
 const originalWindow = globalThis.window;
@@ -396,5 +399,88 @@ describe("native video export resource save", () => {
         await expect(
             downloadBrowserMediaSafely({ fileName: "bad.mp4", browserUrl: "http://0.0.0.0:8080/raw.mp4" }),
         ).rejects.toThrow("当前链接无法直接下载");
+    });
+
+    test("browser resource download reports live progress into useOperationProgress when showProgress is enabled", async () => {
+        Object.assign(globalThis, { window: { location: { protocol: "http:" } } });
+        const snapshots: Array<{ phase: string; loaded?: number; total?: number }> = [];
+        await downloadBrowserMediaSafely({
+            fileName: "shot-01.mp4",
+            resourceId: "res-video-1",
+            showProgress: true,
+            loadResourceBlob: async (_storageKey, config) => {
+                config?.onDownloadProgress?.({ loaded: 512, total: 1024 } as never);
+                const during = Object.values(useOperationProgress.getState().entries)[0];
+                if (during) snapshots.push({ phase: during.phase, loaded: during.loadedBytes, total: during.totalBytes });
+                config?.onDownloadProgress?.({ loaded: 1024, total: 1024 } as never);
+                return new Blob(["video-bytes"], { type: "video/mp4" });
+            },
+        });
+        expect(snapshots).toEqual([{ phase: "transferring", loaded: 512, total: 1024 }]);
+        const doneEntry = Object.values(useOperationProgress.getState().entries)[0];
+        expect(doneEntry?.title).toBe("下载 shot-01.mp4");
+        expect(doneEntry?.phase).toBe("done");
+    });
+
+    test("desktop native download streams Wails progress events and dismisses tray entry on cancel", async () => {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        const phases: Array<{ phase: string; loaded?: number; total?: number }> = [];
+        Object.assign(globalThis, {
+            window: {
+                location: { protocol: "wails:" },
+                runtime: {
+                    EventsOn: (eventName: string, handler: (...args: unknown[]) => void) => {
+                        listeners.set(eventName, handler);
+                        return () => {
+                            listeners.delete(eventName);
+                        };
+                    },
+                },
+                go: {
+                    main: {
+                        DesktopApp: {
+                            SaveOwnedMedia: async (_fileName: string, resourceID: string) => {
+                                listeners.get("desktop:media-save-progress")?.({
+                                    resourceId: resourceID,
+                                    loadedBytes: 2048,
+                                    totalBytes: 4096,
+                                });
+                                const active = Object.values(useOperationProgress.getState().entries)[0];
+                                if (active) phases.push({ phase: active.phase, loaded: active.loadedBytes, total: active.totalBytes });
+                                return true;
+                            },
+                        },
+                    },
+                },
+            },
+        });
+
+        expect(await downloadOwnedOrBrowserMedia({ fileName: "final.mp4", resourceId: "res-42" })).toBe("saved");
+        expect(phases).toEqual([{ phase: "transferring", loaded: 2048, total: 4096 }]);
+        expect(Object.values(useOperationProgress.getState().entries)[0]?.phase).toBe("done");
+        expect(listeners.size).toBe(0);
+
+        useOperationProgress.setState({ entries: {} });
+        (globalThis.window as unknown as { go: { main: { DesktopApp: { SaveOwnedMedia: () => Promise<boolean> } } } }).go.main.DesktopApp.SaveOwnedMedia = async () => false;
+        expect(await downloadOwnedOrBrowserMedia({ fileName: "cancel.mp4", resourceId: "res-43" })).toBe("cancelled");
+        expect(Object.values(useOperationProgress.getState().entries)).toHaveLength(0);
+    });
+
+    test("saveAutoDownloadedMedia remains silent without polluting useOperationProgress", async () => {
+        Object.assign(globalThis, { window: { location: { protocol: "http:" } } });
+        useOperationProgress.setState({ entries: {} });
+        apiClient.defaults.adapter = async (config) => ({
+            data: new Blob(["auto-video"], { type: "video/mp4" }),
+            status: 200,
+            statusText: "OK",
+            headers: {},
+            config,
+        });
+        expect(await saveAutoDownloadedMedia({
+            fileName: "auto.mp4",
+            resourceId: "res-auto-1",
+            projectName: "测试项目",
+        })).toBe("saved");
+        expect(Object.values(useOperationProgress.getState().entries)).toHaveLength(0);
     });
 });

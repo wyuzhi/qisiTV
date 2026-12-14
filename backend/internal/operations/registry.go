@@ -28,18 +28,19 @@ type Context struct {
 	Caller       Caller
 	Domain       Domain
 	// Store、Tx、Binder、TaskControl 和 BusinessGateway 供复用操作记录、任务域或底层工作区接口的操作使用；业务数据仍走 Domain。
-	Store           *Store
-	Tx              *gorm.DB
-	Binder          DomainBinder
-	TaskControl     TaskController
-	BusinessGateway BusinessGateway
-	MediaDeriver    MediaDeriver
-	MediaProcessor  MediaProcessor
-	CanvasUIBridge  *CanvasUIBridge
+	Store             *Store
+	Tx                *gorm.DB
+	Binder            DomainBinder
+	TaskControl       TaskController
+	BusinessGateway   BusinessGateway
+	MediaDeriver      MediaDeriver
+	MediaProcessor    MediaProcessor
+	CanvasUIBridge    *CanvasUIBridge
 	Ecosystem         EcosystemHost
 	WebSearch         WebSearchHost
 	LocalMount        LocalMountHost
 	WorkspaceSettings WorkspaceSettingsHost
+	StorageCleanup    StorageCleanupHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -106,17 +107,18 @@ type Descriptor struct {
 
 // Registry 持有全部操作定义；写操作必须在事务里执行，保证与操作记录同提交。
 type Registry struct {
-	binder          DomainBinder
-	store           *Store
-	ops             map[string]*Op
-	businessGateway BusinessGateway
-	mediaDeriver    MediaDeriver
-	mediaProcessor  MediaProcessor
-	canvasUIBridge  *CanvasUIBridge
+	binder            DomainBinder
+	store             *Store
+	ops               map[string]*Op
+	businessGateway   BusinessGateway
+	mediaDeriver      MediaDeriver
+	mediaProcessor    MediaProcessor
+	canvasUIBridge    *CanvasUIBridge
 	ecosystem         EcosystemHost
 	webSearch         WebSearchHost
 	localMount        LocalMountHost
 	workspaceSettings WorkspaceSettingsHost
+	storageCleanup    StorageCleanupHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -168,6 +170,12 @@ func (r *Registry) SetLocalMountHost(host LocalMountHost) {
 func (r *Registry) SetWorkspaceSettingsHost(host WorkspaceSettingsHost) {
 	if r != nil {
 		r.workspaceSettings = host
+	}
+}
+
+func (r *Registry) SetStorageCleanupHost(host StorageCleanupHost) {
+	if r != nil {
+		r.storageCleanup = host
 	}
 }
 
@@ -477,11 +485,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	outcome, err := r.store.runDomainInTx(runCtx, runReq, r.binder, func(tx *gorm.DB, domain Domain) ([]byte, error) {
 		activeDomain = domain
 		// 撤销外部写入本身是回退动作，不能再记成一次新的外部写入。
-		trackCanvasWrite := !op.ReadOnly && op.ID != "skill.script.run" && op.ID != "canvas.external.write.undo" && strings.TrimSpace(target.CanvasID) != ""
+		trackCanvasWrite := !op.ReadOnly && op.ID != "skill.script.run" && op.ID != "workspace.storage.cleanup" && op.ID != "canvas.external.write.undo" && strings.TrimSpace(target.CanvasID) != ""
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, StorageCleanup: r.storageCleanup, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

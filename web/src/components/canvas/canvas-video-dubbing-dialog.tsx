@@ -2,15 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Segmented, Select } from "antd";
 import { Mic } from "lucide-react";
 
+import { CanvasMediaToolModelField } from "@/components/canvas/canvas-media-tool-model-field";
 import { GenerationCostBadge } from "@/components/generation/generation-cost-badge";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioPitchLabel, audioSampleRateLabel, audioVolumeLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { mediaToolCostTarget } from "@/lib/generation-cost-estimate";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import {
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
-    findDeclaredMediaTool,
+    listDeclaredMediaTools,
 } from "@/lib/seed-audio-tools";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
@@ -38,9 +40,18 @@ type CanvasVideoDubbingDialogProps = {
 export function CanvasVideoDubbingDialog({ node, allNodes, open, onClose, onConfirm }: CanvasVideoDubbingDialogProps) {
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
-    const tool = findDeclaredMediaTool(config, "audio", "video_dubbing");
-    const formats = allowedFormatsFromCapability(tool?.capability);
-    const sampleRates = allowedSampleRatesFromCapability(tool?.capability);
+    const protocolCatalogVersion = useRuntimeProtocolCatalogVersion();
+    const tools = useMemo(
+        () => listDeclaredMediaTools(config, "audio", "video_dubbing"),
+        [config, protocolCatalogVersion],
+    );
+    const [selectedModelOption, setSelectedModelOption] = useState("");
+    const tool = useMemo(
+        () => tools.find((item) => item.modelOption === selectedModelOption) || tools[0] || null,
+        [selectedModelOption, tools],
+    );
+    const formats = useMemo(() => allowedFormatsFromCapability(tool?.capability), [tool?.capability]);
+    const sampleRates = useMemo(() => allowedSampleRatesFromCapability(tool?.capability), [tool?.capability]);
     const maxPromptChars = tool?.capability.promptMaxChars || 10000;
 
     const readyAudioNodes = useMemo(
@@ -59,21 +70,35 @@ export function CanvasVideoDubbingDialog({ node, allNodes, open, onClose, onConf
 
     useEffect(() => {
         if (!open) return;
+        const initialTool = tools[0] || null;
+        const initialFormats = allowedFormatsFromCapability(initialTool?.capability);
+        const initialRates = allowedSampleRatesFromCapability(initialTool?.capability);
+        setSelectedModelOption(initialTool?.modelOption || "");
         setPrompt("");
         setRefAudioIds([]);
-        setOutputFormat(formats[0]?.value || "mp3");
-        setSampleRate("44100");
+        setOutputFormat(initialFormats[0]?.value || "mp3");
+        setSampleRate(initialRates.includes(44100) ? "44100" : String(initialRates[initialRates.length - 1] || 44100));
         setSpeed("1");
         setPitch("0");
         setVolume("1");
         setSubmitting(false);
     }, [open, node.id]);
 
+    useEffect(() => {
+        if (!open || !tool) return;
+        if (!formats.some((item) => item.value === outputFormat)) {
+            setOutputFormat(formats[0]?.value || "mp3");
+        }
+        if (outputFormat !== "ogg_opus" && !sampleRates.some((item) => String(item) === sampleRate)) {
+            setSampleRate(sampleRates.includes(44100) ? "44100" : String(sampleRates[sampleRates.length - 1] || 44100));
+        }
+    }, [formats, open, outputFormat, sampleRate, sampleRates, tool]);
+
     const effectiveSampleRate = outputFormat === "ogg_opus" ? "48000" : sampleRate;
     const canSubmit = Boolean(tool && prompt.trim().length > 0 && !submitting);
     const costTarget = useMemo(
-        () => mediaToolCostTarget({ modelKey: open ? tool?.modelOption : undefined, kind: "audio", durationMs: node.metadata?.durationMs }),
-        [node.metadata?.durationMs, open, tool?.modelOption],
+        () => mediaToolCostTarget({ modelKey: open && tool?.isManagedBeefTV ? tool.modelOption : undefined, kind: "audio", durationMs: node.metadata?.durationMs }),
+        [node.metadata?.durationMs, open, tool?.isManagedBeefTV, tool?.modelOption],
     );
 
     const handleSubmit = async () => {
@@ -124,14 +149,21 @@ export function CanvasVideoDubbingDialog({ node, allNodes, open, onClose, onConf
             }
         >
             <div className="space-y-4">
-                <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
-                    结合视频画面节奏生成口型同步对白、音色与情绪配音，生成独立音频节点
-                </p>
-                {!tool ? (
-                    <div className="rounded-[var(--r-md)] border px-3 py-2.5 text-xs" style={{ borderColor: theme.node.edge, color: theme.node.muted }}>
-                        当前账号尚未开通视频配音能力，请先在官方算力渠道中同步模型目录。
-                    </div>
-                ) : null}
+                <div className="space-y-1">
+                    <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
+                        结合视频画面节奏生成口型同步对白、音色与情绪配音，生成独立音频节点
+                    </p>
+                    <p className="text-[11px] leading-relaxed" style={{ color: theme.node.muted }}>
+                        提示：原视频若有强动作音效容易盖过人声，建议先用「声音分离」拆出背景音，或在时间线单独叠加配音轨。
+                    </p>
+                </div>
+                <CanvasMediaToolModelField
+                    tools={tools}
+                    selectedModelOption={tool?.modelOption || ""}
+                    onSelectModelOption={setSelectedModelOption}
+                    toolLabel="视频配音"
+                    theme={theme}
+                />
 
                 <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">

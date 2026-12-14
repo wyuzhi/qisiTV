@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { projectSourceEntriesToTimelineClip } from "@/lib/timeline/timeline-build";
 import { DEFAULT_SUBTITLE_TRACK_ID, getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
 import {
     createTranscriptionCatalogLoader,
@@ -9,6 +10,11 @@ import {
 import { BeefTVConnectionChangedError } from "@/services/api/beeftv-connection";
 import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey } from "@/services/api/resources";
 import { getTranscriptionCatalog } from "@/services/api/timeline-tasks";
+import {
+    ensureBackendMediaResourceId,
+    hasTranscribableMediaSource,
+    isNoAudioStreamError,
+} from "@/services/ensure-media-resource";
 import {
     attachLocalExecutorResult,
     beginLocalExecutorSession,
@@ -22,13 +28,17 @@ import type { SrtEntry, TimelineClip, TimelineProject } from "@/types/timeline";
 
 export type TranscribableTimelineClip = {
     clip: TimelineClip;
-    resourceId: string;
+    resourceId: string | null;
+    sourceKey: string;
+    knownSilent?: boolean;
 };
 
 export function resolveClipResourceId(clip: TimelineClip, nodes: CanvasNodeData[]): string | null {
     if (clip.kind !== "video" && clip.kind !== "audio") return null;
     if (clip.directMedia) {
-        return resourceIdFromStorageKey(clip.directMedia.storageKey) || null;
+        return resourceIdFromStorageKey(clip.directMedia.storageKey)
+            || ownedResourceIdFromMediaRef(clip.directMedia.storageKey, clip.directMedia.url || clip.directMedia.content)
+            || null;
     }
     const node = nodes.find((item) => item.id === clip.nodeId);
     if (!node) return null;
@@ -37,37 +47,45 @@ export function resolveClipResourceId(clip: TimelineClip, nodes: CanvasNodeData[
         || null;
 }
 
-/** 将源素材局部字幕条目投影到时间线片段范围，按裁剪起点与时长裁切并偏移到时间线绝对坐标。 */
+function resolveClipTranscribableRef(clip: TimelineClip, nodes: CanvasNodeData[]): TranscribableTimelineClip | null {
+    if (clip.kind !== "video" && clip.kind !== "audio") return null;
+    const resourceId = resolveClipResourceId(clip, nodes);
+    if (clip.directMedia) {
+        const ref = {
+            storageKey: clip.directMedia.storageKey,
+            content: clip.directMedia.url || clip.directMedia.content || clip.directMedia.dataUrl,
+        };
+        if (!resourceId && !hasTranscribableMediaSource(ref)) return null;
+        return {
+            clip,
+            resourceId,
+            sourceKey: resourceId ? `res:${resourceId}` : `direct:${clip.directMedia.storageKey || clip.directMedia.id || clip.id}`,
+        };
+    }
+    const node = nodes.find((item) => item.id === clip.nodeId);
+    if (!node) return null;
+    const ref = {
+        storageKey: node.metadata?.storageKey,
+        content: node.metadata?.content,
+        uploading: node.metadata?.fileUpload === "uploading",
+    };
+    if (!resourceId && !hasTranscribableMediaSource(ref)) return null;
+    return {
+        clip,
+        resourceId,
+        sourceKey: resourceId ? `res:${resourceId}` : `node:${node.id}:${node.metadata?.storageKey || ""}`,
+        knownSilent: clip.kind === "video" && node.metadata?.hasAudio === false,
+    };
+}
+
+/** 将源素材局部字幕条目投影到时间线片段范围，按裁剪起点、倍速与时长裁切并偏移到时间线绝对坐标。 */
 export function projectEntriesToTimelineClip(
     entries: ReadonlyArray<SrtEntry>,
     clip: TimelineClip,
     subtitleTrackId: string,
     idPrefix: string,
 ): TimelineClip[] {
-    const srcStart = Math.max(0, clip.sourceStartMs || 0);
-    const srcEnd = srcStart + Math.max(0, clip.durationMs);
-    const out: TimelineClip[] = [];
-    entries.forEach((entry, index) => {
-        const text = entry.text.trim();
-        if (!text) return;
-        const clippedStart = Math.max(srcStart, entry.startMs);
-        const clippedEnd = Math.min(srcEnd, entry.endMs);
-        if (clippedEnd - clippedStart < 100) return;
-        const timelineStartMs = Math.max(0, Math.round(clip.startMs + (clippedStart - srcStart)));
-        const durationMs = Math.max(100, Math.round(clippedEnd - clippedStart));
-        out.push({
-            id: `${idPrefix}-${index}-${timelineStartMs}`,
-            kind: "subtitle",
-            nodeId: clip.nodeId,
-            trackId: subtitleTrackId,
-            startMs: timelineStartMs,
-            durationMs,
-            title: text.slice(0, 24),
-            text,
-            subtitleEntryIndex: index,
-        });
-    });
-    return out;
+    return projectSourceEntriesToTimelineClip(entries, clip, subtitleTrackId, idPrefix);
 }
 
 export type AutoSubtitleScope = "all_unmuted" | "selected" | "audio" | "video";
@@ -97,10 +115,7 @@ export function resolveTranscribableClips(
 
     const resolveList = (list: TimelineClip[]) =>
         list
-            .map((clip) => {
-                const resourceId = resolveClipResourceId(clip, nodes);
-                return resourceId ? { clip, resourceId } : null;
-            })
+            .map((clip) => resolveClipTranscribableRef(clip, nodes))
             .filter((item): item is TranscribableTimelineClip => Boolean(item));
 
     const selectedTargets = selectedSet.size
@@ -197,7 +212,7 @@ export function useTimelineAutoSubtitle({
             fetchCatalog: async (signal) => {
                 const catalog = await getTranscriptionCatalog({ signal });
                 return {
-                    models: catalog.models.map((item) => ({ value: item.id, label: item.displayName || item.id })),
+                    models: catalog.models.map((item) => ({ value: item.id, label: item.displayName || item.id, provider: item.provider })),
                     localWhisperConfigured: catalog.localWhisperConfigured,
                 };
             },
@@ -305,44 +320,89 @@ export function useTimelineAutoSubtitle({
             setStatus("请先保存项目后再使用自动识别字幕");
             return;
         }
-        if (!targets.length) {
-            setStatus("时间线上暂无可识别的已入库音视频片段");
+        if (!model && localWhisperConfigured === false) {
+            setStatus("请先选择云端转写模型，或在设置中配置本地 Whisper 服务");
             return;
         }
-        const clipResourceMap = new Map(targets.map((item) => [item.clip.id, item.resourceId]));
-        const uniqueResourceIds = Array.from(new Set(targets.map((item) => item.resourceId)));
+        if (!targets.length) {
+            setStatus("时间线上暂无可识别的音视频片段");
+            return;
+        }
+        const clipSourceMap = new Map(targets.map((item) => [item.clip.id, item]));
+        const uniqueSources: TranscribableTimelineClip[] = [];
+        const seenSourceKeys = new Set<string>();
+        let preSkippedSilentCount = 0;
+        for (const item of targets) {
+            if (seenSourceKeys.has(item.sourceKey)) continue;
+            seenSourceKeys.add(item.sourceKey);
+            if (item.knownSilent) {
+                preSkippedSilentCount += 1;
+                continue;
+            }
+            uniqueSources.push(item);
+        }
+        if (!uniqueSources.length) {
+            setStatus("所选视频均不包含音轨，无法识别语音字幕");
+            return;
+        }
         const controller = new AbortController();
         controllerRef.current = controller;
         busyRef.current = true;
         setRunning(true);
-        setStatus(`正在准备识别 ${uniqueResourceIds.length} 段素材…`);
+        setStatus(`正在准备识别 ${uniqueSources.length} 段素材…`);
         const session = beginLocalExecutorSession(ownedProjectId, {
             controller,
             getLiveProjectId: () => projectRef.current.trim(),
         });
 
         try {
-            const segmentsByResource = new Map<string, SrtEntry[]>();
-            for (let i = 0; i < uniqueResourceIds.length; i += 1) {
-                const resourceId = uniqueResourceIds[i];
+            const segmentsBySourceKey = new Map<string, SrtEntry[]>();
+            let skippedSilentCount = preSkippedSilentCount;
+            for (let i = 0; i < uniqueSources.length; i += 1) {
+                const target = uniqueSources[i];
                 if (controller.signal.aborted) break;
-                setStatus(`正在识别第 ${i + 1}/${uniqueResourceIds.length} 段素材…`);
-                const { result } = await runOwnedTimelineTranscription({
-                    session,
-                    resourceId,
-                    projectId: ownedProjectId,
-                    model: model || undefined,
-                    clientOperationId: nextLocalExecutorClientOperationId(null),
-                    onTaskUpdate: (task) => {
-                        if (mountedRef.current) {
-                            setStatus(`第 ${i + 1}/${uniqueResourceIds.length} 段：${task.stage || "正在转写…"}`);
-                        }
-                    },
-                });
-                const entries = (result.segments || [])
-                    .filter((seg) => seg.text.trim() && seg.endMs > seg.startMs)
-                    .map((seg, index) => ({ ...seg, index: index + 1 }));
-                segmentsByResource.set(resourceId, entries);
+                let resourceId = target.resourceId;
+                if (!resourceId) {
+                    setStatus(`正在准备第 ${i + 1}/${uniqueSources.length} 段本地素材…`);
+                    const node = nodes.find((item) => item.id === target.clip.nodeId);
+                    const resolved = await ensureBackendMediaResourceId({
+                        storageKey: target.clip.directMedia?.storageKey ?? node?.metadata?.storageKey,
+                        content: target.clip.directMedia?.url ?? target.clip.directMedia?.content ?? target.clip.directMedia?.dataUrl ?? node?.metadata?.content,
+                        kind: target.clip.kind === "audio" ? "audio" : "video",
+                        fileName: target.clip.title || node?.title || undefined,
+                        width: node?.metadata?.naturalWidth,
+                        height: node?.metadata?.naturalHeight,
+                        durationMs: target.clip.sourceDurationMs ?? node?.metadata?.durationMs,
+                        signal: controller.signal,
+                    });
+                    resourceId = resolved.resourceId;
+                }
+                setStatus(`正在识别第 ${i + 1}/${uniqueSources.length} 段素材…`);
+                try {
+                    const { result } = await runOwnedTimelineTranscription({
+                        session,
+                        resourceId,
+                        projectId: ownedProjectId,
+                        model: model || undefined,
+                        clientOperationId: nextLocalExecutorClientOperationId(null),
+                        onTaskUpdate: (task) => {
+                            if (mountedRef.current) {
+                                setStatus(`第 ${i + 1}/${uniqueSources.length} 段：${task.stage || "正在转写…"}`);
+                            }
+                        },
+                    });
+                    const entries = (result.segments || [])
+                        .filter((seg) => seg.text.trim() && seg.endMs > seg.startMs)
+                        .map((seg, index) => ({ ...seg, index: index + 1 }));
+                    segmentsBySourceKey.set(target.sourceKey, entries);
+                } catch (clipError) {
+                    if (isLocalExecutorSessionStop(clipError)) throw clipError;
+                    if (isNoAudioStreamError(clipError)) {
+                        skippedSilentCount += 1;
+                        continue;
+                    }
+                    throw clipError;
+                }
             }
 
             await attachLocalExecutorResult(session, () => {
@@ -350,18 +410,25 @@ export function useTimelineAutoSubtitle({
                 // 基于最新时间线草稿投影，避免转写耗时期间移动/裁剪片段后字幕错位，且不依赖 React 19 异步 setState updater 副作用回传计数。
                 const liveDraft = draftRef.current;
                 const liveTargets = liveDraft.clips
-                    .filter((clip) => clipResourceMap.has(clip.id))
-                    .map((clip) => ({ clip, resourceId: clipResourceMap.get(clip.id)! }));
+                    .filter((clip) => {
+                        const ref = clipSourceMap.get(clip.id);
+                        return Boolean(ref && segmentsBySourceKey.has(ref.sourceKey));
+                    })
+                    .map((clip) => ({ clip, sourceKey: clipSourceMap.get(clip.id)!.sourceKey }));
                 if (!liveTargets.length) {
-                    setStatus("原目标片段已从时间线移除，未写入字幕");
+                    if (segmentsBySourceKey.size === 0 && skippedSilentCount > 0) {
+                        setStatus("所选视频均不包含音轨，无法识别语音字幕");
+                    } else {
+                        setStatus("原目标片段已从时间线移除，未写入字幕");
+                    }
                     return;
                 }
                 const existingSubTrack = getSubtitleTracks(liveDraft.tracks)[0];
                 const subTrackId = existingSubTrack?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
                 const stamp = Date.now();
                 const candidateSubClips: Array<{ clip: TimelineClip; sourceKind: "audio" | "video" }> = [];
-                liveTargets.forEach(({ clip, resourceId }, clipIdx) => {
-                    const entries = segmentsByResource.get(resourceId) || [];
+                liveTargets.forEach(({ clip, sourceKey }, clipIdx) => {
+                    const entries = segmentsBySourceKey.get(sourceKey) || [];
                     const sourceKind: "audio" | "video" = clip.kind === "audio" ? "audio" : "video";
                     for (const subClip of projectEntriesToTimelineClip(entries, clip, subTrackId, `sub-asr-${stamp}-${clipIdx}`)) {
                         candidateSubClips.push({ clip: subClip, sourceKind });
@@ -369,7 +436,11 @@ export function useTimelineAutoSubtitle({
                 });
                 const newSubClips = dedupeNonOverlappingSubtitleClips(candidateSubClips);
                 if (!newSubClips.length) {
-                    setStatus("未识别到有效语音台词");
+                    setStatus(
+                        skippedSilentCount > 0
+                            ? `未识别到有效语音台词（已跳过 ${skippedSilentCount} 段无音轨视频）`
+                            : "未识别到有效语音台词",
+                    );
                     return;
                 }
                 const liveRangesByNode = new Map<string, Array<{ startMs: number; endMs: number }>>();
@@ -405,19 +476,20 @@ export function useTimelineAutoSubtitle({
                     };
                 });
                 onMarkSubtitleNodesAuthored(Array.from(liveRangesByNode.keys()));
-                setStatus(`已自动生成 ${newSubClips.length} 条字幕，可在下方切换样式或用 ⌘/Ctrl+Z 撤销`);
+                const silentSuffix = skippedSilentCount > 0 ? `（已跳过 ${skippedSilentCount} 段无音轨视频）` : "";
+                setStatus(`已自动生成 ${newSubClips.length} 条字幕${silentSuffix}，可在下方切换样式或用 ⌘/Ctrl+Z 撤销`);
                 onDone?.(newSubClips.length);
             });
         } catch (error) {
             if (mountedRef.current && !isLocalExecutorSessionStop(error)) {
-                setStatus(error instanceof Error ? error.message : "自动识别字幕失败");
+                setStatus(isNoAudioStreamError(error) ? "所选视频不含音轨，无法识别语音字幕" : (error instanceof Error ? error.message : "自动识别字幕失败"));
             }
         } finally {
             busyRef.current = false;
             controllerRef.current = null;
             if (mountedRef.current) setRunning(false);
         }
-    }, [commitDraft, model, onDone, onMarkSubtitleNodesAuthored, targets]);
+    }, [commitDraft, localWhisperConfigured, model, nodes, onDone, onMarkSubtitleNodesAuthored, targets]);
 
     return {
         models,

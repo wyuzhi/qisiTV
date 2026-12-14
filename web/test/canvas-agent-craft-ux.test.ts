@@ -125,7 +125,7 @@ describe("assistant 480p sample and multi-version comparison group", () => {
             id: "vid-480",
             type: CanvasNodeType.Video,
             title: "镜头1试样",
-            metadata: { status: "success", content: "/api/resources/r1", vquality: "480p", durationMs: 5000 },
+            metadata: { status: "success", content: "/api/resources/r1/file", storageKey: "resource:r1", vquality: "480p", durationMs: 5000 },
         });
         const turn = makeTurn({
             change: { createdNodeIds: ["vid-480"], updatedNodeIds: [], deletedNodeIds: [], connectionDelta: 0 },
@@ -134,8 +134,27 @@ describe("assistant 480p sample and multi-version comparison group", () => {
         expect(group?.mode).toBe("sample");
         expect(group?.candidates).toHaveLength(1);
         expect(group?.candidates[0]!.isLowResSample).toBe(true);
+        expect(group?.candidates[0]!.videoUrl).toBe("/api/resources/r1/file");
+        expect(group?.candidates[0]!.videoStorageKey).toBe("resource:r1");
         expect(buildCandidatePickPrompt(group!.candidates[0]!, "upscale")).toContain("@[node:vid-480]");
         expect(buildCandidatePickPrompt(group!.candidates[0]!, "upscale")).toContain("高清正式版");
+
+        const libtvSample = makeNode({
+            id: "vid-libtv",
+            type: CanvasNodeType.Video,
+            title: "LibTV 试样",
+            metadata: {
+                status: "success",
+                content: "https://libtv-res.liblib.art/clip.mp4?x-oss-process=video/snapshot,t_1000,f_jpg",
+                importSource: { provider: "libtv", projectId: "p1", nodeId: "n1" },
+                vquality: "480p",
+            },
+        });
+        const libtvGroup = resolveTurnComparisonGroup(
+            makeTurn({ change: { createdNodeIds: ["vid-libtv"], updatedNodeIds: [], deletedNodeIds: [], connectionDelta: 0 } }),
+            [libtvSample],
+        );
+        expect(libtvGroup?.candidates[0]!.videoUrl).toBe("https://libtv-res.liblib.art/clip.mp4");
     });
 
     test("surfaces multi-version side-by-side comparison including sibling versions", () => {

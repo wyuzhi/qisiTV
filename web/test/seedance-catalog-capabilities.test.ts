@@ -459,7 +459,12 @@ test("Seedance 2.0 fast and mini cap default resolutions to 480p and 720p while 
     ).video!;
     expect(fast.resolutions).toEqual(["480p", "720p"]);
     expect(mini.resolutions).toEqual(["480p", "720p"]);
+    expect(fast.operations).toEqual(expect.arrayContaining(["reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"]));
+    expect(mini.operations).toEqual(expect.arrayContaining(["reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"]));
+    expect(fast.taskTypeConstraints).toBe(false);
+    expect(mini.taskTypeConstraints).toBe(false);
     expect(standard.resolutions).toContain("1080p");
+    expect(standard.taskTypeConstraints).toBe(false);
 });
 
 test("buildVideoGenerationMetadata strips stale frame roles in reference_to_video mode unless model is minimax-h3-max", async () => {

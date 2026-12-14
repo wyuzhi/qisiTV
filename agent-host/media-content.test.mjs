@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import crypto from 'node:crypto';
-import { mediaToolResult, adaptMediaRequest, mediaCapabilityContext, attachmentContent } from './media-content.mjs';
+import { mediaToolResult, adaptMediaRequest, mediaCapabilityContext, attachmentContent, trustedMediaSources } from './media-content.mjs';
 
 const model = { api: 'openai-completions', modelId: 'gemini-3.8-flash' };
 function part(mimeType = 'audio/wav') {
@@ -280,4 +280,30 @@ test('Anthropic adapter preserves signed thinking blocks and ephemeral cache_con
   expect(unpinned.tools).toEqual([{ name: 'canvas_get' }]);
   expect(JSON.stringify(unpinned)).not.toContain('sig-bedrock-channel-a');
   expect(JSON.stringify(unpinned)).not.toContain('cache_control');
+});
+
+test('trustedMediaSources accepts resourceId-only attached media while rejecting empty or ambiguous targets', () => {
+  const resOnlyPart = {
+    ...part('audio/wav'),
+    source: { canvasId: 'c1', resourceId: 'r-attached', version: 'v1', startMs: 0, endMs: 4000 },
+  };
+  const converted = mediaToolResult({ result: { content: [resOnlyPart] } }, 'media.inspect', model);
+  const text = converted.content.filter(p => p.type === 'text').map(p => p.text).join('\n');
+  const sources = trustedMediaSources(transcript(text), model);
+  expect(sources).toHaveLength(1);
+  expect(sources[0].canvasId).toBe('c1');
+  expect(sources[0].resourceId).toBe('r-attached');
+  expect(sources[0].nodeId).toBeUndefined();
+  expect(sources[0].assetId).toBeUndefined();
+
+  const bothPart = {
+    ...part('audio/wav'),
+    source: { canvasId: 'c1', nodeId: 'n1', assetId: 'a1', resourceId: 'r1', version: 'v1', startMs: 0, endMs: 4000 },
+  };
+  const bothText = mediaToolResult({ result: { content: [bothPart] } }, 'media.inspect', model).content.filter(p => p.type === 'text').map(p => p.text).join('\n');
+  expect(() => trustedMediaSources(transcript(bothText), model)).toThrow('missing_media_authorization_source');
+
+  const videoOnlyContext = mediaCapabilityContext({ api: 'openai-completions', modelId: 'video-only-model', inputModalities: ['text', 'image', 'video'] });
+  expect(videoOnlyContext).toContain('可对同区间补调 mode=audio');
+  expect(videoOnlyContext).not.toContain('勿对同一视频重复调 mode=audio');
 });

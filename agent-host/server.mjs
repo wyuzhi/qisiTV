@@ -7,12 +7,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
-import { createModels } from '@earendil-works/pi-ai/models';
+import { createModels, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
 import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId } from './durable-session-owner.mjs';
 import { createDurableTurnProjection } from './durable-turn-projection.mjs';
 import { handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
 import { createDurableTurnBudget } from './durable-turn-budget.mjs';
-import { appendExternalReferencesToContent, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason } from './canvas-turn.mjs';
+import { appendExternalReferencesToContent, normalizeReasoningEfforts, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason } from './canvas-turn.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
@@ -26,6 +26,7 @@ import { createModelFetchProxy, wrapProviderWithModelFetch } from './model-fetch
 import { closeSharedPhotonImages } from './shared-photon-images.mjs';
 import { handleEventsRoute } from './events-route.mjs';
 import { createTurnRouteHandlers } from './turn-routes.mjs';
+import { prepareUserMessageBody } from './personalization.mjs';
 import { openHostTelemetry } from './durable-telemetry.mjs';
 import {
   authorized as checkAuthorized,
@@ -60,6 +61,7 @@ const PORT = Number(PORT_RAW || 0);
 const MODEL_ID = (process.env.BEEFTV_AGENT_MODEL || '').trim();
 const MODEL_API = (process.env.BEEFTV_AGENT_API || 'openai-completions').trim();
 const INPUT_MODALITIES = normalizeInputModalities(process.env.BEEFTV_AGENT_INPUT_MODALITIES || '');
+const REASONING_EFFORTS = normalizeReasoningEfforts(process.env.BEEFTV_AGENT_REASONING_EFFORTS || '');
 const { baseUrl: BASE_URL, isRaw: IS_RAW_BASE_URL } = parseHostBaseUrlEnv(process.env.BEEFTV_AGENT_BASE_URL || '');
 const API_KEY = process.env.BEEFTV_AGENT_API_KEY || '';
 const CUSTOM_HEADERS = parseHostHeadersEnv(process.env.BEEFTV_AGENT_HEADERS || '');
@@ -103,6 +105,7 @@ async function initializeModel() {
       api: MODEL_API, baseUrl: BASE_URL, modelId: MODEL_ID,
       maxTokens: MAX_OUTPUT_TOKENS, contextWindow: CONTEXT_WINDOW,
       inputModalities: INPUT_MODALITIES,
+      reasoningEfforts: REASONING_EFFORTS,
     }));
     MODEL = modelRuntime.getModel(PROVIDER_ID, MODEL_ID);
     if (!MODEL) { providerReason = 'model_not_configured'; return; }
@@ -256,6 +259,7 @@ const durable = createDurableSessionStore({
   sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT, buildTools: ops.buildTools, getNamespaces: ops.getNamespaces,
   opsRequest: ops.opsRequest,
   nativePartStore,
+  personalizationDataDir: DATA_DIR,
   legacy,
   telemetry: hostTelemetry.telemetry,
   dispatchDiagnostics,
@@ -452,6 +456,7 @@ const turnRoutes = createTurnRouteHandlers({
   modelId: MODEL_ID,
   inputModalities: INPUT_MODALITIES,
   parkedHeartbeatMs: PARKED_HEARTBEAT_MS,
+  personalizationDataDir: DATA_DIR,
 });
 
 const server = http.createServer(async (req, res) => {
@@ -470,6 +475,7 @@ const server = http.createServer(async (req, res) => {
     const proof = instanceProof();
     respond(res, 200, { ok: !providerReason, reason: providerReason || undefined,
       sessions: durable.sessions.size, busy: anySessionBusy(), model: MODEL?.id || MODEL_ID, api: MODEL_API,
+      supportedThinkingLevels: MODEL ? getSupportedThinkingLevels(MODEL) : [],
       baseUrl: MODEL?.baseUrl || BASE_URL, persistence: persistenceSummary, runId: RUN_ID,
       instance: proof || undefined,
       requests: { dispatched: getDispatched(), perTurnRequests: MAX_REQUESTS_PER_TURN, perTurnToolSteps: MAX_TOOL_STEPS_PER_TURN,
@@ -733,8 +739,9 @@ const server = http.createServer(async (req, res) => {
       let pending = null;
       try {
         pending = durable.beginPendingInput(entry);
+        const contentBody = prepareUserMessageBody(body, DATA_DIR);
         const content = appendExternalReferencesToContent(
-          await attachmentContent(body, entry.turn.turnId, ops.opsRequest),
+          await attachmentContent(contentBody, entry.turn.turnId, ops.opsRequest),
           body.references,
         );
         await durable.supplement(entry,{requestId:body.requestId || crypto.randomUUID(),content,input:body});

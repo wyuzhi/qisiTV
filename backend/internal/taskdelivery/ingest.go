@@ -17,6 +17,7 @@ import (
 	"qisitv/backend/internal/asset"
 	"qisitv/backend/internal/assets"
 	"qisitv/backend/internal/model"
+	"qisitv/backend/internal/playback"
 )
 
 var (
@@ -164,6 +165,9 @@ func (i *Ingestor) ingestInline(userID string, item map[string]interface{}, raw,
 		if durationMs <= 0 {
 			durationMs = probedDurationMs
 		}
+	}
+	if kind == "audio" && durationMs <= 0 {
+		durationMs = playback.ProbeGeneratedAudioDurationMs(data, asset.ExtensionFromMimeType(mimeType))
 	}
 	if i.store == nil {
 		return ErrIngestStoreMissing

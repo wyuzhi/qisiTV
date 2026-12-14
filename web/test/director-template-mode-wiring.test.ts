@@ -39,7 +39,9 @@ mock.module("@/components/canvas/canvas-leafer-graphics-layer", () => ({ CanvasL
 mock.module("@/components/canvas/canvas-active-task-panel", () => ({ CanvasActiveTaskPanel: () => null }));
 mock.module("@/components/canvas/canvas-focus-mode-bar", () => ({ CanvasFocusModeBar: () => null }));
 mock.module("@/components/canvas/canvas-file-drop-overlay", () => ({ CanvasFileDropOverlay: () => null }));
-mock.module("@/pages/canvas/canvas-project-overlays", () => ({ CanvasProjectStageOverlays: () => null }));
+mock.module("@/pages/canvas/canvas-project-overlays", () => ({
+    CanvasProjectStageOverlays: ({ primaryToolbar }: { primaryToolbar?: ReactNode }) => primaryToolbar ?? null,
+}));
 mock.module("@/pages/canvas/canvas-project-world-layers", () => ({
     CanvasProjectWorldLayers: () => {
         observedActionContexts.push(useContext(CanvasNodeActionContext));

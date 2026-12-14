@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
 import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-context-menu-storyboard";
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
+import { resolveCanvasImageBatchPreview } from "@/lib/canvas/canvas-batch-preview";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { applyAssetsToStoryboardRows, collectSelectedBindableAssetNodes } from "@/lib/canvas/canvas-storyboard-assets";
 import type { EntityCategory } from "@/stores/asset-types";
@@ -61,9 +62,11 @@ type CanvasProjectContextMenuProps = {
     onBindStoryboardRows?: (scriptNodeId: string, updater: (rows: StoryboardRow[]) => StoryboardRow[]) => void;
     extractingAudio?: boolean;
     extractingAudioNode?: boolean;
+    splittingVideoShots?: boolean;
     trimmingVideo?: boolean;
     onExtractAudioFromVideo?: (node: CanvasNodeData) => void;
     onExtractAudioNodeFromVideo?: (node: CanvasNodeData) => void;
+    onSplitVideoShots?: (node: CanvasNodeData) => void;
     onStemSeparation?: (node: CanvasNodeData) => void;
     onVideoDubbing?: (node: CanvasNodeData) => void;
     onVideoTranslation?: (node: CanvasNodeData) => void;
@@ -88,6 +91,10 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
         () => (props.nodes ? collectCanvasStoryboardTargets(props.nodes) : []),
         [props.nodes],
     );
+    const hasBatchPreview = useMemo(
+        () => Boolean(resolveCanvasImageBatchPreview(node, props.nodes)),
+        [node, props.nodes],
+    );
     if (!menu) return null;
     const downloadableSelectionCount = props.downloadableSelectionCount ?? downloadableNodes.length;
     const handleBatchDownloadSelection = props.onBatchDownloadSelection ?? (() => {
@@ -98,6 +105,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
         <CanvasNodeContextMenu
             menu={menu}
             node={node}
+            hasBatchPreview={hasBatchPreview}
             workspaceMode={props.workspaceMode}
             isProjectLinked={props.isProjectLinked}
             canUndo={props.canUndo}
@@ -197,6 +205,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             }
             extractingAudio={props.extractingAudio}
             extractingAudioNode={props.extractingAudioNode}
+            splittingVideoShots={props.splittingVideoShots}
             trimmingVideo={props.trimmingVideo}
             onExtractAudio={
                 props.onExtractAudioFromVideo
@@ -209,6 +218,13 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
                 props.onExtractAudioNodeFromVideo
                     ? () => {
                           if (node?.type === CanvasNodeType.Video) props.onExtractAudioNodeFromVideo?.(node);
+                      }
+                    : undefined
+            }
+            onSplitVideoShots={
+                props.onSplitVideoShots
+                    ? () => {
+                          if (node?.type === CanvasNodeType.Video) props.onSplitVideoShots?.(node);
                       }
                     : undefined
             }

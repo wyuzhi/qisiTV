@@ -19,6 +19,25 @@ export function isDesktopShellOrigin(location: DesktopLocationLike | null | unde
 }
 
 let secondaryDesktopWindowFlag = false;
+const desktopTitlebarListeners = new Set<() => void>();
+
+function notifyDesktopTitlebarListeners() {
+    for (const listener of desktopTitlebarListeners) listener();
+}
+
+export function subscribeDesktopTitlebar(listener: () => void): () => void {
+    desktopTitlebarListeners.add(listener);
+    return () => {
+        desktopTitlebarListeners.delete(listener);
+    };
+}
+
+export function isMacDesktopInsetTitlebarActive(): boolean {
+    if (typeof document !== "undefined" && document.documentElement.dataset.desktopTitlebar === "mac-inset") {
+        return true;
+    }
+    return isMacDesktopInsetTitlebar();
+}
 
 export function markSecondaryDesktopWindow(active: boolean) {
     secondaryDesktopWindowFlag = Boolean(active);
@@ -65,12 +84,14 @@ export function isMacDesktopInsetTitlebar(options?: {
 
 export function syncDesktopTitlebarDocumentAttr(): boolean {
     if (typeof document === "undefined") return false;
+    const prev = document.documentElement.dataset.desktopTitlebar === "mac-inset";
     const inset = isMacDesktopInsetTitlebar();
     if (inset) {
         document.documentElement.dataset.desktopTitlebar = "mac-inset";
     } else {
         delete document.documentElement.dataset.desktopTitlebar;
     }
+    if (prev !== inset) notifyDesktopTitlebarListeners();
     return inset;
 }
 

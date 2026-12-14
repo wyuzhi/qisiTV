@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Input, Segmented, Select, Spin, type RefSelectProps } from "antd";
 import { AlertCircle, ChevronDown, Pencil, Plus, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
+import { isDedicatedMediaToolCapability, type MediaCapabilities } from "@/lib/media-capabilities";
 import type { ModelProtocolDefinition } from "@/lib/model-protocols";
 import { CAPABILITY_LABELS, serviceModelProfile } from "@/lib/model-service-presets";
 import type { ModelCapability, ModelChannel } from "@/stores/use-config-store";
@@ -86,11 +87,30 @@ export function ModelServiceCatalogStep({
         if (onlySelected && draft.models.length === 0) setOnlySelected(false);
     }, [onlySelected, draft.models.length]);
 
+    const specializedLabelFor = (item: ChannelModelCatalogItem): string => {
+        const existing = draft.modelProfiles?.find((p) => p.model === item.id);
+        const mediaCaps = (existing?.mediaCapabilities ?? item.mediaCapabilities) as MediaCapabilities | undefined;
+        if (mediaCaps && isDedicatedMediaToolCapability(mediaCaps)) {
+            if (mediaCaps.upscale) return "AI 超分";
+            if (mediaCaps.video?.operations.length) return "视频工具";
+            if (mediaCaps.audio?.operations.length) return "音频工具";
+        }
+        const endpoints = existing?.supportedEndpointTypes ?? item.supportedEndpointTypes;
+        if (!item.modelType && !existing?.capability && endpoints?.some((ep) => {
+            const n = ep.trim().toLowerCase();
+            return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+        })) {
+            return "语音转写";
+        }
+        return "";
+    };
+
     const visibleModels = catalog.filter((item) => {
         if (onlySelected && !draft.models.includes(item.id)) return false;
         const profile = serviceModelProfile(draft, item, protocols);
-        const matchesQuery = `${item.id} ${item.displayName || ""}`.toLowerCase().includes(query.trim().toLowerCase());
-        const matchesFilter = filter === "all" || profile.capability === filter;
+        const specialized = specializedLabelFor(item);
+        const matchesQuery = `${item.id} ${item.displayName || ""} ${specialized}`.toLowerCase().includes(query.trim().toLowerCase());
+        const matchesFilter = filter === "all" || (specialized ? (filter === "audio" && (specialized === "语音转写" || specialized === "音频工具")) || (filter === "video" && (specialized === "视频工具" || specialized === "AI 超分")) || (filter === "image" && specialized === "AI 超分") : profile.capability === filter);
         return matchesQuery && matchesFilter;
     });
 
@@ -173,6 +193,7 @@ export function ModelServiceCatalogStep({
                         const selected = draft.models.includes(item.id);
                         const needsProtocol = selected && missingProtocolIds.has(item.id);
                         const isManualItem = !sourceCatalogIds.has(item.id);
+                        const specializedLabel = specializedLabelFor(item);
                         return (
                             <label key={item.id} className={`model-service-model${selected ? " is-selected" : ""}`}>
                                 <Checkbox
@@ -206,19 +227,25 @@ export function ModelServiceCatalogStep({
                                         event.stopPropagation();
                                     }}
                                 >
-                                    <span className={`model-service-cap-dot is-${profile.capability}`} aria-hidden />
-                                    <Select
-                                        aria-label={`${displayName} 模型类型`}
-                                        className="model-service-kind"
-                                        size="small"
-                                        variant="borderless"
-                                        popupMatchSelectWidth={false}
-                                        classNames={{ popup: { root: "model-service-type-select-popup" } }}
-                                        disabled={busy}
-                                        value={profile.capability}
-                                        options={CAPABILITY_OPTIONS}
-                                        onChange={(nextCapability) => onChangeModelCapability(item.id, nextCapability)}
-                                    />
+                                    {specializedLabel ? (
+                                        <span className="px-2 text-xs text-[var(--user-ink-muted)]">{specializedLabel}</span>
+                                    ) : (
+                                        <>
+                                            <span className={`model-service-cap-dot is-${profile.capability}`} aria-hidden />
+                                            <Select
+                                                aria-label={`${displayName} 模型类型`}
+                                                className="model-service-kind"
+                                                size="small"
+                                                variant="borderless"
+                                                popupMatchSelectWidth={false}
+                                                classNames={{ popup: { root: "model-service-type-select-popup" } }}
+                                                disabled={busy}
+                                                value={profile.capability}
+                                                options={CAPABILITY_OPTIONS}
+                                                onChange={(nextCapability) => onChangeModelCapability(item.id, nextCapability)}
+                                            />
+                                        </>
+                                    )}
                                 </span>
                                 {receipt && (
                                     <small

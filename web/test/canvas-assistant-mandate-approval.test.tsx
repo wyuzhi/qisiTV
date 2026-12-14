@@ -3,8 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
     CanvasAssistantApprovalCard,
-    CanvasAssistantMandateBar,
-    formatMandateCny,
 } from "@/pages/canvas/canvas-assistant-approval-card";
 import { CanvasAssistantTurnView } from "@/pages/canvas/canvas-assistant-turn";
 import {
@@ -25,7 +23,6 @@ import {
     type AssistantGenerationProposal,
     type AssistantHistory,
     type AssistantPendingApproval,
-    type AssistantProductionMandate,
     type AssistantTurn,
 } from "@/services/api/agent-assistant";
 import { apiClient, configureApiRuntime, http } from "@/services/api/request";
@@ -111,38 +108,6 @@ describe("PR-5 Canvas Assistant ProductionMandate & Approval Card UI", () => {
         expect(html).toContain("拒绝");
         expect(html).not.toContain("批准本片预算包");
         expect(html).not.toContain("无报价/自带 Key");
-    });
-
-    test("CanvasAssistantMandateBar 展示剩余/已用/预留额度与撤销按钮；非 active 状态自动隐藏", () => {
-        const activeMandate: AssistantProductionMandate = {
-            id: "pm-1",
-            canvasId: "c1",
-            sessionId: "durable:s1",
-            maxAmountCny: 50,
-            spentAmountCny: 12.5,
-            reservedAmountCny: 5,
-            remainingCny: 32.5,
-            maxUnquotedCount: 4,
-            usedUnquotedCount: 1,
-            remainingUnquoted: 3,
-            allowedKinds: ["image", "video", "audio", "media_review"],
-            status: "active",
-            version: 2,
-        };
-        const activeHtml = renderToStaticMarkup(
-            <CanvasAssistantMandateBar mandate={activeMandate} onRevoke={() => {}} />,
-        );
-        expect(activeHtml).toContain("本片预算包生效中");
-        expect(activeHtml).toContain("剩余 ¥32.50 / 上限 ¥50");
-        expect(activeHtml).toContain("已用 ¥12.50，预留 ¥5");
-        expect(activeHtml).toContain("无报价余 3/4 次");
-        expect(activeHtml).toContain("撤销预算包");
-
-        const revokedHtml = renderToStaticMarkup(
-            <CanvasAssistantMandateBar mandate={{ ...activeMandate, status: "revoked" }} onRevoke={() => {}} />,
-        );
-        expect(revokedHtml).toBe("");
-        expect(formatMandateCny(20)).toBe("¥20");
     });
 
     test("CanvasAssistantTurnView 生成方案卡采用服务端 suggestedCapCny，无报价或已有预算包时不静默放行", () => {

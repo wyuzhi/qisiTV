@@ -15,8 +15,8 @@ import (
 
 func SubtitleEraseTaskInput(ctx context.Context, user string, request SubtitleEraseRequest, ensureMetadata func(context.Context, string, string) (*model.Resource, error), lookupCred func() (string, string, string, string, error)) (Input, *model.Resource, error) {
 	var input Input
-	if strings.TrimSpace(request.ResourceID) == "" || (request.ChannelID != "" && request.ChannelID != "beeftv") {
-		return input, nil, BadAuthRequest("请选择视频素材与官方算力")
+	if strings.TrimSpace(request.ResourceID) == "" {
+		return input, nil, BadAuthRequest("请选择视频素材与处理模型")
 	}
 	opts, err := normalizeSmartEraseOptions(requestToOptions(request))
 	if err != nil {
@@ -29,10 +29,21 @@ func SubtitleEraseTaskInput(ctx context.Context, user string, request SubtitleEr
 	if localasset.NormalizeKind(resource.Kind, resource.MimeType) != "video" {
 		return input, nil, BadAuthRequest("视频智能擦除仅支持视频素材")
 	}
-	targetModel := smartEraseModelForOptions(opts)
-	config, err := UpscaleConfig(targetModel, lookupCred)
-	if err != nil {
-		return input, nil, err
+	var config Config
+	var targetModel string
+	if isCustomChannelRequest(request.ChannelID) {
+		managedOp := smartEraseManagedOperation(&opts, request.Model)
+		config, err = resolveCustomMediaToolConfig(ctx, request.ChannelID, request.Model, "video", managedOp)
+		if err != nil {
+			return input, nil, err
+		}
+		targetModel = config.Model
+	} else {
+		targetModel = smartEraseModelForOptions(opts)
+		config, err = UpscaleConfig(targetModel, lookupCred)
+		if err != nil {
+			return input, nil, err
+		}
 	}
 	prompt, _ := smartErasePromptAndStage(&opts, targetModel)
 	input = Input{
@@ -48,6 +59,9 @@ func SubtitleEraseTaskInput(ctx context.Context, user string, request SubtitleEr
 			DurationMs: resource.DurationMs,
 		}},
 	}
+	if isCustomChannelRequest(request.ChannelID) {
+		input.Metadata = map[string]any{"channelId": strings.TrimSpace(request.ChannelID)}
+	}
 	return input, resource, nil
 }
 
@@ -57,8 +71,9 @@ func prepareOwnedSubtitleEraseSource(ctx context.Context, input Input) (Input, e
 		return input, err
 	}
 	label := resolveSmartEraseSpec(input.SubtitleErase, input.Config.Model).Prompt
-	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return input, PreparationUserError{Category: CategoryAuth, Reason: fmt.Sprintf("%s需要连接官方算力账号", label), Action: "请先在设置中连接官方算力账号后重试"}
+	managedOp := smartEraseManagedOperation(input.SubtitleErase, input.Config.Model)
+	if !customMediaToolConfigAllowed(ctx, input.Config, "video", managedOp) {
+		return input, PreparationUserError{Category: CategoryAuth, Reason: fmt.Sprintf("%s需要连接官方算力账号或配置支持该操作的自定义渠道", label), Action: "请先在设置中连接官方算力账号，或配置支持该操作的自定义渠道后重试"}
 	}
 	runtime, _ := RuntimeFromContext(ctx)
 	if err := HydrateMedia(ctx, runtime.Call.UserID, &input, MediaHydrationPolicy{KeepLocal: true}); err != nil {
@@ -123,6 +138,9 @@ func subtitleEraseInputFromPrepared(input Input) beeftv.SubtitleEraseInput {
 }
 
 func EstimateVideoSubtitleErase(ctx context.Context, user string, request SubtitleEraseRequest, ensureMetadata func(context.Context, string, string) (*model.Resource, error), lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context) (map[string]any, error) {
+	if isCustomChannelRequest(request.ChannelID) {
+		return nil, customEstimateRejectedError()
+	}
 	input, resource, err := SubtitleEraseTaskInput(ctx, user, request, ensureMetadata, lookupCred)
 	if err != nil {
 		return nil, err
@@ -187,18 +205,24 @@ func BuildVideoSubtitleEraseTaskPayload(ctx context.Context, user string, reques
 		return Input{}, nil, err
 	}
 	config := payload["config"].(map[string]any)
-	config["credentialRef"] = beeftv.CredentialRef
-	payload["metadata"] = map[string]any{
+	if !isCustomChannelRequest(request.ChannelID) {
+		config["credentialRef"] = beeftv.CredentialRef
+	}
+	metadata := map[string]any{
 		"clientOperationId": request.ClientOperationID,
 		"nodeId":            request.NodeID,
 		"source":            "canvas",
 		"operation":         input.SmartEraseTaskOperation(),
 	}
+	if isCustomChannelRequest(request.ChannelID) {
+		metadata["channelId"] = strings.TrimSpace(request.ChannelID)
+	}
+	payload["metadata"] = metadata
 	return input, payload, nil
 }
 
 func useManagedMediaEnvelopeForSubtitleErase(ctx context.Context, config Config, managedOp string) (*beeftv.MediaClient, bool, error) {
-	if !managedConnection(config) {
+	if !supportsManagedMediaEnvelope(config) {
 		return nil, false, nil
 	}
 	runtime, _ := RuntimeFromContext(ctx)
@@ -207,7 +231,7 @@ func useManagedMediaEnvelopeForSubtitleErase(ctx context.Context, config Config,
 	}
 	client, _ := ctx.Value(managedClientContextKey{}).(*beeftv.MediaClient)
 	if client == nil {
-		client = managedMediaClient(ctx, config)
+		client = envelopeMediaClient(ctx, config)
 	}
 	sent, err := runtime.ManagedMedia.Sent(ctx)
 	if err != nil || sent {
@@ -218,17 +242,41 @@ func useManagedMediaEnvelopeForSubtitleErase(ctx context.Context, config Config,
 	}
 	discovery, err := client.Discover(ctx)
 	if err != nil {
+		if !managedConnection(config) {
+			return nil, false, RequestPreparationError{Cause: err}
+		}
 		return nil, false, nil
 	}
 	if !slices.Contains(discovery.SupportedMediaTypes, "video") {
+		if !managedConnection(config) {
+			return nil, false, RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   "当前自定义媒体服务暂不支持视频统一媒体协议",
+				Action:   "请检查自定义渠道的 /v1/models 能力声明或切换其他处理模型后重试",
+			}}
+		}
 		return client, false, nil
 	}
 	modelCap, ok := discovery.Models[config.Model]
 	if !ok {
+		if !managedConnection(config) {
+			return nil, false, RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   fmt.Sprintf("自定义媒体服务目录中未找到模型 %s", config.Model),
+				Action:   "请刷新自定义渠道模型目录后重试",
+			}}
+		}
 		return client, false, nil
 	}
 	videoCap, ok := modelCap.Capabilities["video"]
 	if !ok || !slices.Contains(videoCap.Operations, managedOp) {
+		if !managedConnection(config) {
+			return nil, false, RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   fmt.Sprintf("自定义媒体模型 %s 未声明 %s 能力", config.Model, managedOp),
+				Action:   "请检查模型目录中的 media_capabilities.video.operations 或切换其他模型",
+			}}
+		}
 		return client, false, nil
 	}
 	return client, true, nil
@@ -239,10 +287,28 @@ func RunSubtitleEraseTask(ctx context.Context, input Input) (map[string]any, err
 		return nil, RequestPreparationError{Cause: err}
 	}
 	label := resolveSmartEraseSpec(input.SubtitleErase, input.Config.Model).Prompt
-	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryAuth, Reason: fmt.Sprintf("%s需要连接官方算力账号", label), Action: "请先在设置中连接官方算力账号后重试"}}
-	}
 	managedOp := smartEraseManagedOperation(input.SubtitleErase, input.Config.Model)
+	official := !IsCustomMediaToolInput(input) && (managedConnection(input.Config) || IsBeefTVVideoConfig(ctx, input.Config))
+	if !official {
+		if supportsManagedMediaEnvelope(input.Config) {
+			client, unified, err := useManagedMediaEnvelopeForSubtitleErase(ctx, input.Config, managedOp)
+			if err != nil {
+				return nil, err
+			}
+			if unified {
+				return runManagedSubtitleEraseTask(ctx, client, input, managedOp)
+			}
+			return nil, RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   fmt.Sprintf("当前自定义媒体服务未声明 %s 统一媒体协议支持", label),
+				Action:   "请检查自定义渠道的 /v1/models 能力声明或切换其他处理模型后重试",
+			}}
+		}
+		if hasProtocolPluginOperation(ctx, input.Config.InterfaceType, "video", managedOp) {
+			return runProtocolPluginSubtitleEraseTask(ctx, input, managedOp)
+		}
+		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryAuth, Reason: fmt.Sprintf("%s需要连接官方算力账号或配置支持该操作的自定义渠道", label), Action: "请先在设置中连接官方算力账号，或配置支持该操作的自定义渠道后重试"}}
+	}
 	client, unified, err := useManagedMediaEnvelopeForSubtitleErase(ctx, input.Config, managedOp)
 	if err != nil {
 		return nil, err

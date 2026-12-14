@@ -68,6 +68,8 @@ export function CanvasTimelineAutoSubtitlePopover({
 }: AutoSubtitlePopoverProps) {
     const resolved = resolveTimelineSubtitleStyle(subtitleStyle);
 
+    const localWhisperMissing = !model && localWhisperConfigured === false;
+
     const content = (
         <div
             data-canvas-no-zoom
@@ -141,7 +143,7 @@ export function CanvasTimelineAutoSubtitlePopover({
                         type="primary"
                         icon={<Sparkles className="size-3.5" />}
                         loading={running}
-                        disabled={targetsCount === 0 || loadingModels}
+                        disabled={targetsCount === 0 || loadingModels || localWhisperMissing}
                         onClick={onRun}
                     >
                         {running ? "识别中…" : "开始识别字幕"}
@@ -223,7 +225,20 @@ export function CanvasTimelineAutoSubtitlePopover({
     );
 
     return (
-        <Popover trigger="click" placement="bottomLeft" content={content} onOpenChange={(nextOpen) => { if (nextOpen) onOpen?.(); }}>
+        <Popover
+            trigger="click"
+            placement="bottomLeft"
+            zIndex={1120}
+            styles={{
+                container: {
+                    background: theme.node.panel,
+                    border: `1px solid ${theme.toolbar.border}`,
+                    boxShadow: theme.node.hoverShadow,
+                },
+            }}
+            content={content}
+            onOpenChange={(nextOpen) => { if (nextOpen) onOpen?.(); }}
+        >
             <Button size="small" icon={<Captions className="size-3.5" />} loading={running}>
                 自动字幕
             </Button>
@@ -266,7 +281,19 @@ export function CanvasTimelineShortcutsPopover({ theme }: { theme: CanvasTheme }
     );
 
     return (
-        <Popover trigger="click" placement="bottomRight" content={content}>
+        <Popover
+            trigger="click"
+            placement="bottomRight"
+            zIndex={1120}
+            styles={{
+                container: {
+                    background: theme.node.panel,
+                    border: `1px solid ${theme.toolbar.border}`,
+                    boxShadow: theme.node.hoverShadow,
+                },
+            }}
+            content={content}
+        >
             <Button size="small" aria-label="查看快捷键" title="时间线快捷键" icon={<Keyboard className="size-3.5" />} />
         </Popover>
     );

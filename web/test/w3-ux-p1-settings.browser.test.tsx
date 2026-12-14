@@ -5,12 +5,15 @@ import { productCss } from "./fixtures/product-css";
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
+let forceUnavailableUiSession = false;
+let releaseInstructionsPut: (() => void) | null = null;
+let holdNextInstructionsPut = false;
+let notifyInstructionsPutArrived: (() => void) | null = null;
 
 beforeAll(async () => {
     const stubs: Record<string, string> = {
         "@/services/model-config-repository": "export const flushModelConfig=async()=>{}; export const hydrateModelConfig=async()=>({config:{channels:[]},health:'ready'}); export const withoutModelConfigAutosave=(fn)=>fn(); export const getModelConfigPersistenceState=()=>({dirty:false,status:'ready'});",
         "@/services/local-workspace-sync": "export const saveRemoteUserDataNow=async()=>{};",
-        "@/components/prompt/prompt-code-editor": "import React from 'react'; export function PromptCodeEditor({ value, ariaLabel, readOnly, onChange }: any) { return React.createElement('textarea', { 'aria-label': ariaLabel, readOnly, value, onChange: (e: any) => onChange?.(e.target.value) }); }",
     };
     const bundle = await Bun.build({
         entrypoints: [import.meta.dir + "/fixtures/w3-ux-p1-settings-harness.tsx"],
@@ -44,8 +47,18 @@ beforeAll(async () => {
     const css = await productCss();
 
     let workspaceSettingsRevision = 1;
-    let imageReversePrompt = "";
-    let videoReversePrompt = "";
+    let assistantInstructions = "";
+    let assistantPrompts: Array<{ name: string; description: string; content: string; updatedAt: string }> = [];
+    const buildPersonalizationSnapshot = () => ({
+        directory: "/tmp/beeftv-test/assistant",
+        agentsFile: "/tmp/beeftv-test/assistant/AGENTS.md",
+        promptsDir: "/tmp/beeftv-test/assistant/prompts",
+        instructions: assistantInstructions,
+        instructionsMaxBytes: 16 * 1024,
+        prompts: assistantPrompts,
+        maxPrompts: 64,
+        promptMaxBytes: 32 * 1024,
+    });
     server = Bun.serve({
         port: 0,
         async fetch(req) {
@@ -54,9 +67,6 @@ beforeAll(async () => {
             if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
             if (url.pathname === "/api/workspace/settings") {
                 if (req.method === "PATCH") {
-                    const body = (await req.json()) as { imageReversePrompt?: string; videoReversePrompt?: string };
-                    if (typeof body.imageReversePrompt === "string") imageReversePrompt = body.imageReversePrompt;
-                    if (typeof body.videoReversePrompt === "string") videoReversePrompt = body.videoReversePrompt;
                     workspaceSettingsRevision += 1;
                 }
                 return Response.json({
@@ -76,8 +86,6 @@ beforeAll(async () => {
                             canvasWheelBehavior: "auto",
                             canvasAgentFollow: true,
                             canvasMediaPerformance: "auto",
-                            imageReversePrompt,
-                            videoReversePrompt,
                         },
                         autoDownload: {
                             enabled: false,
@@ -93,8 +101,54 @@ beforeAll(async () => {
                     },
                 });
             }
-            if (url.pathname === "/api/settings/prompt-templates") {
-                return Response.json({ code: 0, data: { preferences: [] } });
+            if (url.pathname === "/api/assistant/ui-session" && req.method === "POST") {
+                if (forceUnavailableUiSession) {
+                    return Response.json(
+                        { code: 403, data: null, msg: "签发内置 UI 会话需要本地桌面环境", reason: "forbidden" },
+                        { status: 403 },
+                    );
+                }
+                return Response.json({
+                    code: 0,
+                    data: {
+                        token: "test-ui-session-token",
+                        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+                    },
+                });
+            }
+            if (url.pathname === "/api/assistant/personalization" && req.method === "GET") {
+                return Response.json({ code: 0, data: buildPersonalizationSnapshot() });
+            }
+            if (url.pathname === "/api/assistant/personalization/instructions" && req.method === "PUT") {
+                const body = (await req.json()) as { instructions?: string };
+                if (holdNextInstructionsPut) {
+                    holdNextInstructionsPut = false;
+                    await new Promise<void>((resolve) => {
+                        releaseInstructionsPut = resolve;
+                        notifyInstructionsPutArrived?.();
+                        notifyInstructionsPutArrived = null;
+                    });
+                }
+                assistantInstructions = String(body.instructions || "");
+                return Response.json({ code: 0, data: buildPersonalizationSnapshot() });
+            }
+            if (url.pathname.startsWith("/api/assistant/personalization/prompts/")) {
+                const name = decodeURIComponent(url.pathname.slice("/api/assistant/personalization/prompts/".length));
+                if (req.method === "PUT") {
+                    const body = (await req.json()) as { description?: string; content?: string };
+                    const entry = {
+                        name,
+                        description: String(body.description || ""),
+                        content: String(body.content || ""),
+                        updatedAt: new Date().toISOString(),
+                    };
+                    assistantPrompts = [...assistantPrompts.filter((item) => item.name !== name), entry];
+                    return Response.json({ code: 0, data: buildPersonalizationSnapshot() });
+                }
+                if (req.method === "DELETE") {
+                    assistantPrompts = assistantPrompts.filter((item) => item.name !== name);
+                    return Response.json({ code: 0, data: buildPersonalizationSnapshot() });
+                }
             }
             if (url.pathname === "/api/resources/storage-usage") {
                 return Response.json({ code: 0, data: { usage: { usedBytes: 0, totalBytes: 1024 ** 3 }, canvasDocumentMB: 64 } });
@@ -177,46 +231,109 @@ test("CanvasPresetPicker supports explicit naming on save, inline rename, delete
     }
 }, 30000);
 
-test("PromptPreferencesPane edits and resets default image and video reverse-prompt instructions", async () => {
+test("PromptPreferencesPane focuses on assistant AGENTS.md and slash prompt templates without legacy reverse-prompt or platform-template editors", async () => {
     const context = await browser.newContext({ viewport: { width: 1200, height: 860 } });
     const page = await context.newPage();
     try {
         await page.goto(`${server.url}?view=prompts`);
-        const imageTextarea = page.getByRole("textbox", { name: "图片反推指令" });
-        const videoTextarea = page.getByRole("textbox", { name: "视频反推指令" });
-        await imageTextarea.waitFor();
-        await videoTextarea.waitFor();
+        const instructionsTextarea = page.getByRole("textbox", { name: "创作助手个性化说明" });
+        await instructionsTextarea.waitFor();
 
-        const saveBtn = page.getByRole("button", { name: "保存反推指令" });
-        const resetBtn = page.getByRole("button", { name: "恢复默认指令" });
+        // Legacy reverse-prompt and platform template sections are no longer rendered
+        expect(await page.getByText("默认反推指令").count()).toBe(0);
+        expect(await page.getByRole("textbox", { name: "图片反推指令" }).count()).toBe(0);
+        expect(await page.getByRole("textbox", { name: "视频反推指令" }).count()).toBe(0);
+        expect(await page.getByText("提示词模板", { exact: true }).count()).toBe(0);
+
+        const saveBtn = page.getByRole("button", { name: "保存说明" });
         expect(await saveBtn.isDisabled()).toBe(true);
-        expect(await resetBtn.isDisabled()).toBe(true);
 
-        await imageTextarea.fill("自定义图片反推模板：输出主体、焦段、光比与材质关键词");
-        await videoTextarea.fill("自定义视频反推模板：按镜头顺序输出动作、运镜与环境声");
+        await instructionsTextarea.fill("- 默认优先使用 16:9 宽银幕构图");
         expect(await saveBtn.isDisabled()).toBe(false);
         await saveBtn.click();
-
-        await page.getByText("已自定义", { exact: true }).first().waitFor();
-        expect(await page.getByText("已自定义", { exact: true }).count()).toBe(2);
+        await page.getByText("已启用", { exact: true }).waitFor();
         expect(await saveBtn.isDisabled()).toBe(true);
-        expect(await resetBtn.isDisabled()).toBe(false);
 
-        // Reload confirms persistence in workspace localStorage
+        // Create a custom slash prompt template
+        await page.getByRole("button", { name: "新建指令" }).click();
+        await page.locator("#assistant-prompt-name").fill("shot-polish");
+        await page.locator("#assistant-prompt-desc").fill("润色分镜镜头描述");
+        await page.locator("#assistant-prompt-content").fill("请润色以下分镜：$ARGUMENTS");
+        await page.getByRole("button", { name: "保存指令" }).click();
+        await page.getByText("/shot-polish", { exact: true }).waitFor();
+
+        // Reload confirms persistence from backend API
         await page.reload();
-        await imageTextarea.waitFor();
-        expect(await imageTextarea.inputValue()).toBe("自定义图片反推模板：输出主体、焦段、光比与材质关键词");
-        expect(await videoTextarea.inputValue()).toBe("自定义视频反推模板：按镜头顺序输出动作、运镜与环境声");
-        expect(await page.getByText("已自定义", { exact: true }).count()).toBe(2);
+        await instructionsTextarea.waitFor();
+        expect(await instructionsTextarea.inputValue()).toBe("- 默认优先使用 16:9 宽银幕构图");
+        await page.getByText("/shot-polish", { exact: true }).waitFor();
 
-        // Reset restores built-in defaults
-        await resetBtn.click();
-        await page.waitForFunction(() => document.querySelectorAll("*").length > 0 && !document.body.textContent?.includes("已自定义"));
-        expect(await page.getByText("已自定义", { exact: true }).count()).toBe(0);
-        expect(await imageTextarea.inputValue()).toContain("请根据参考图片反推一段适合用于 AI 生图的提示词");
-        expect(await videoTextarea.inputValue()).toContain("请根据参考视频拆解并反推一段适合用于 AI 视频生成的结构化提示词");
-        expect(await resetBtn.isDisabled()).toBe(true);
+        // Delete the custom slash prompt template
+        await page.getByRole("button", { name: "删除 /shot-polish" }).click();
+        await page.locator(".ant-modal-confirm").getByRole("button", { name: /^删\s*除$/ }).click();
+        await page.getByText("还没有快捷指令").waitFor();
+        expect(await page.getByRole("button", { name: "删除 /shot-polish" }).count()).toBe(0);
     } finally {
+        await context.close();
+    }
+}, 30000);
+
+test("PromptPreferencesPane renders explicit empty state when assistant personalization is unavailable", async () => {
+    const context = await browser.newContext({ viewport: { width: 1200, height: 860 } });
+    const page = await context.newPage();
+    forceUnavailableUiSession = true;
+    try {
+        await page.goto(`${server.url}?view=prompts`);
+        await page.getByText("当前运行环境暂不支持助手个性化配置").waitFor();
+        expect(await page.getByRole("textbox", { name: "创作助手个性化说明" }).count()).toBe(0);
+    } finally {
+        forceUnavailableUiSession = false;
+        await context.close();
+    }
+}, 30000);
+
+test("PromptPreferencesPane releases desktop update save guard even when unmounted mid-save", async () => {
+    const context = await browser.newContext({ viewport: { width: 1200, height: 860 } });
+    const page = await context.newPage();
+    try {
+        await page.goto(`${server.url}?view=prompts`);
+        const instructionsTextarea = page.getByRole("textbox", { name: "创作助手个性化说明" });
+        await instructionsTextarea.waitFor();
+
+        // Dirty unsaved edit blocks desktop update preparation while mounted
+        await instructionsTextarea.fill("- 未保存的桌面更新保护测试");
+        const dirtyError = await page.evaluate(async () => {
+            try {
+                await window.__prepareDesktopEditorsForUpdate?.();
+                return "";
+            } catch (err) {
+                return err instanceof Error ? err.message : String(err);
+            }
+        });
+        expect(dirtyError).toContain("请先保存或放弃提示词偏好中的改动");
+
+        // Hold PUT in flight, start save, unmount pane before response resolves
+        holdNextInstructionsPut = true;
+        const arrived = new Promise<void>((resolve) => {
+            notifyInstructionsPutArrived = resolve;
+        });
+        await page.getByRole("button", { name: "保存说明" }).click();
+        await arrived;
+
+        // While request is in flight, unmounting must still report an active save
+        await page.getByRole("button", { name: "卸载提示词页" }).click();
+        expect(await page.evaluate(() => window.__hasActiveDesktopEditorSaves?.())).toBe(true);
+
+        // Once the in-flight request settles, the unmounted guard must release cleanly
+        releaseInstructionsPut?.();
+        releaseInstructionsPut = null;
+        await page.waitForFunction(() => window.__hasActiveDesktopEditorSaves?.() === false, undefined, { timeout: 5000 });
+        expect(await page.evaluate(() => window.__hasActiveDesktopEditorSaves?.())).toBe(false);
+    } finally {
+        holdNextInstructionsPut = false;
+        releaseInstructionsPut?.();
+        releaseInstructionsPut = null;
+        notifyInstructionsPutArrived = null;
         await context.close();
     }
 }, 30000);

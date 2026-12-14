@@ -2,7 +2,7 @@ import { getAgentHostStatus, type AgentHostStatus } from "@/services/api/agent-a
 import { assistantStatusNotice } from "./canvas-assistant-copy";
 import { isAssistantTransientReason } from "./canvas-assistant-recovery";
 
-const DEFAULT_WAIT_ATTEMPTS = 65; // 65 * 500ms = 32.5s，覆盖后端 20s 就绪超时 + 5s 停旧进程 + 余量
+const DEFAULT_WAIT_ATTEMPTS = 80; // 80 * 500ms = 40s，完整覆盖后端冷启/重启（20s 就绪 + 8s 停旧进程 + 5s 探测）与余量
 const DEFAULT_WAIT_INTERVAL_MS = 500;
 
 /** Only wait before dispatch. Never replay a chat whose outcome might already include writes. */

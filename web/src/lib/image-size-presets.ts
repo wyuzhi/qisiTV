@@ -5,25 +5,26 @@ export const IMAGE_RESOLUTIONS: ImageResolutionTier[] = ["1k", "2k", "4k"];
 export const ALL_IMAGE_RESOLUTIONS: ImageResolutionTier[] = IMAGE_TIER_ORDER;
 export const IMAGE_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9"];
 const standardSizes: Record<string, Partial<Record<ImageResolutionTier, string>>> = {
-    "1:1": { "0.5k": "512x512", "1k": "1024x1024", "1.5k": "1536x1536", "2k": "2048x2048", "3k": "3072x3072", "4k": "2880x2880" },
-    "16:9": { "1k": "1824x1024", "1.5k": "2048x1152", "2k": "2560x1440", "3k": "3328x1872", "4k": "3840x2160" },
-    "9:16": { "1k": "1024x1824", "1.5k": "1152x2048", "2k": "1440x2560", "3k": "1872x3328", "4k": "2160x3840" },
-    "4:3": { "1k": "1360x1024", "1.5k": "1792x1344", "2k": "2304x1728", "3k": "2880x2160", "4k": "3264x2448" },
-    "3:4": { "1k": "1024x1360", "1.5k": "1344x1792", "2k": "1728x2304", "3k": "2160x2880", "4k": "2448x3264" },
-    "3:2": { "1k": "1536x1024", "1.5k": "1872x1248", "2k": "2496x1664", "3k": "3072x2048", "4k": "3504x2336" },
-    "2:3": { "1k": "1024x1536", "1.5k": "1248x1872", "2k": "1664x2496", "3k": "2048x3072", "4k": "2336x3504" },
-    "4:5": { "1k": "1024x1280", "1.5k": "1344x1680", "2k": "1792x2240", "3k": "2240x2800", "4k": "2560x3200" },
-    "5:4": { "1k": "1280x1024", "1.5k": "1680x1344", "2k": "2240x1792", "3k": "2800x2240", "4k": "3200x2560" },
-    "21:9": { "1k": "2048x880", "1.5k": "2352x1008", "2k": "3024x1296", "3k": "4032x1728", "4k": "3808x1632" },
-    "9:21": { "1k": "880x2048", "1.5k": "1008x2352", "2k": "1296x3024", "3k": "1728x4032", "4k": "1632x3808" },
+    "1:1": { "0.5k": "512x512", "1k": "1024x1024", "1.5k": "1536x1536", "2k": "2048x2048", "3k": "3072x3072", "4k": "2880x2880", "8k": "8192x8192" },
+    "16:9": { "1k": "1824x1024", "1.5k": "2048x1152", "2k": "2560x1440", "3k": "3328x1872", "4k": "3840x2160", "8k": "10880x6120" },
+    "9:16": { "1k": "1024x1824", "1.5k": "1152x2048", "2k": "1440x2560", "3k": "1872x3328", "4k": "2160x3840", "8k": "6120x10880" },
+    "4:3": { "1k": "1360x1024", "1.5k": "1792x1344", "2k": "2304x1728", "3k": "2880x2160", "4k": "3264x2448", "8k": "9344x7008" },
+    "3:4": { "1k": "1024x1360", "1.5k": "1344x1792", "2k": "1728x2304", "3k": "2160x2880", "4k": "2448x3264", "8k": "7008x9344" },
+    "3:2": { "1k": "1536x1024", "1.5k": "1872x1248", "2k": "2496x1664", "3k": "3072x2048", "4k": "3504x2336", "8k": "9984x6656" },
+    "2:3": { "1k": "1024x1536", "1.5k": "1248x1872", "2k": "1664x2496", "3k": "2048x3072", "4k": "2336x3504", "8k": "6656x9984" },
+    "4:5": { "1k": "1024x1280", "1.5k": "1344x1680", "2k": "1792x2240", "3k": "2240x2800", "4k": "2560x3200", "8k": "7268x9088" },
+    "5:4": { "1k": "1280x1024", "1.5k": "1680x1344", "2k": "2240x1792", "3k": "2800x2240", "4k": "3200x2560", "8k": "9088x7268" },
+    "21:9": { "1k": "2048x880", "1.5k": "2352x1008", "2k": "3024x1296", "3k": "4032x1728", "4k": "3808x1632", "8k": "12244x5248" },
+    "9:21": { "1k": "880x2048", "1.5k": "1008x2352", "2k": "1296x3024", "3k": "1728x4032", "4k": "1632x3808", "8k": "5248x12244" },
 };
-const tierTargetPixels: Record<ImageResolutionTier, number> = {
+export const IMAGE_TIER_TARGET_PIXELS: Record<ImageResolutionTier, number> = {
     "0.5k": 262_144,
     "1k": 1_048_576,
     "1.5k": 2_359_296,
     "2k": 4_194_304,
     "3k": 9_437_184,
     "4k": 8_294_400,
+    "8k": 67_108_864,
 };
 
 export function imagePresetForRatio(tier: ImageResolutionTier, input: string, maxRatio = 3): ImageResolutionOption {
@@ -39,8 +40,8 @@ export function imagePresetForRatio(tier: ImageResolutionTier, input: string, ma
         }) || `${w}:${h}`;
     if (!ALL_IMAGE_RESOLUTIONS.includes(tier)) throw new Error("分辨率档位不受支持");
     const standard = standardSizes[ratio]?.[tier];
-    const pixels = tierTargetPixels[tier];
-    const maxEdge = tier === "3k" ? 4096 : 3840;
+    const pixels = IMAGE_TIER_TARGET_PIXELS[tier];
+    const maxEdge = tier === "8k" ? 22528 : tier === "3k" ? 4096 : 3840;
     let width = Math.max(16, Math.round(Math.sqrt((pixels * w) / h) / 16) * 16);
     let height = Math.max(16, Math.round((width * h) / w / 16) * 16);
     while (width * height > pixels || Math.max(width, height) > maxEdge) {
@@ -56,12 +57,14 @@ export function imagePresetForRatio(tier: ImageResolutionTier, input: string, ma
     return { tier, ratio, width, height, size: `${width}x${height}` };
 }
 
-export function imagePresetFromPixels(tier: ImageResolutionTier, width: number, height: number): ImageResolutionOption {
+export function imagePresetFromPixels(tier: ImageResolutionTier, width: number, height: number, maxPixels?: number): ImageResolutionOption {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
         throw new Error("请输入正整数像素尺寸，例如 1920x1080");
     }
-    if (Math.max(width, height) > 65536 || Math.max(width, height) / Math.min(width, height) > 16 || width * height < 65536 || width * height > 16_777_216) {
-        throw new Error("像素尺寸需在 256×256 到 4096×4096 之间，且宽高比不超过 16:1");
+    const pixelLimit = maxPixels && maxPixels > 0 ? maxPixels : tier === "8k" ? 75_497_472 : 16_777_216;
+    if (Math.max(width, height) > 65536 || Math.max(width, height) / Math.min(width, height) > 16 || width * height < 65536 || width * height > pixelLimit) {
+        const limitText = pixelLimit > 16_777_216 ? "75,497,472 像素（8K）" : "4096×4096（16,777,216 像素）";
+        throw new Error(`像素尺寸需在 256×256 到 ${limitText} 之间，且宽高比不超过 16:1`);
     }
     let a = width,
         b = height;
@@ -82,6 +85,7 @@ export function imageQualityForTier(profile: ImageCapabilityConfig, tier: ImageR
         "2k": ["2k", "medium"],
         "3k": ["3k"],
         "4k": ["4k", "high"],
+        "8k": ["8k"],
     };
     return profile.quality.supported ? profile.quality.values.find((value) => aliases[tier].includes(value.toLowerCase())) : undefined;
 }

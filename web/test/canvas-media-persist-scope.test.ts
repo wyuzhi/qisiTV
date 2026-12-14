@@ -290,6 +290,61 @@ describe("persistOwnedCanvasMediaNodes interior ownership", () => {
             restore();
         }
     });
+
+    test("skipAutoAssetLibrary nodes persist to canvas without creating or sweeping into asset library", async () => {
+        const restore = switchScope("owner-a");
+        const annotated = imageNode("annotated-1", {
+            storageKey: "resource:res-annotated-1",
+            content: "/api/resources/res-annotated-1/file",
+            skipAutoAssetLibrary: true,
+        });
+        const ensuredNodeIds: string[] = [];
+        const syncedSnapshots: CanvasNodeData[][] = [];
+        try {
+            await persistOwnedCanvasMediaNodes({
+                canvasId: "proj-a",
+                domainProjectId: "domain-proj-1",
+                mediaNodes: [annotated],
+            }, persistDeps({
+                ensureCanvasNodeAsset: async ({ node }) => {
+                    ensuredNodeIds.push(node.id);
+                    return { assetId: `asset-${node.id}`, created: true, linkedToProject: true, confirmed: true };
+                },
+                getLiveProjectId: () => "proj-a",
+                getLiveNodes: () => [annotated],
+                isLocalWorkspace: () => true,
+                syncSnapshot: async (_id, patch) => { syncedSnapshots.push(patch.nodes); },
+                readSavedProject: async () => ({ nodes: [annotated] }),
+            }));
+            expect(ensuredNodeIds).toEqual([]);
+            expect(syncedSnapshots).toHaveLength(1);
+            expect(syncedSnapshots[0]?.map((node) => node.id)).toEqual(["annotated-1"]);
+
+            // Persisting a sibling media node later must not sweep the skipAutoAssetLibrary node into asset library.
+            const regular = imageNode("regular-1", {
+                storageKey: "resource:res-regular-1",
+                content: "/api/resources/res-regular-1/file",
+            });
+            await persistOwnedCanvasMediaNodes({
+                canvasId: "proj-a",
+                domainProjectId: "domain-proj-1",
+                mediaNodes: [regular],
+            }, persistDeps({
+                ensureCanvasNodeAsset: async ({ node }) => {
+                    ensuredNodeIds.push(node.id);
+                    return { assetId: `asset-${node.id}`, created: true, linkedToProject: true, confirmed: true };
+                },
+                getLiveProjectId: () => "proj-a",
+                getLiveNodes: () => [annotated, regular],
+                isLocalWorkspace: () => true,
+                syncSnapshot: async (_id, patch) => { syncedSnapshots.push(patch.nodes); },
+                readSavedProject: async () => ({ nodes: [annotated, { ...regular, metadata: { ...regular.metadata, assetId: "asset-regular-1" } }] }),
+            }));
+            expect(ensuredNodeIds).toEqual(["regular-1"]);
+        } finally {
+            restore();
+        }
+    });
 });
 
 describe("recoverOwnedDepthCaptureNodes ownership", () => {

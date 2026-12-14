@@ -9,7 +9,8 @@ import (
 )
 
 func MediaHydrationPolicyFor(ctx context.Context, input Input) MediaHydrationPolicy {
-	if managedConnection(input.Config) && (input.Mode == "image" || input.Mode == "video" || input.Mode == "audio") {
+	if (managedConnection(input.Config) && (input.Mode == "image" || input.Mode == "video" || input.Mode == "audio")) ||
+		((input.Mode == "video" || input.Mode == "audio") && supportsManagedMediaEnvelope(input.Config)) {
 		return MediaHydrationPolicy{KeepLocal: true}
 	}
 	if input.Mode == "video" && IsBeefTVVideoConfig(ctx, input.Config) {

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -24,6 +25,7 @@ type referenceDocumentSource struct {
 	titleExpr      string
 	taskIDCol      string
 	taskStatusCol  string
+	taskStageCol   string
 	primaryCol     string
 	secondaryCol   string
 	userCol        string
@@ -59,6 +61,18 @@ var referenceDocumentSources = []referenceDocumentSource{
 		userCol:        "canvas_projects.user_id",
 		chunkSize:      2,
 		useSQLFilter:   false,
+	},
+	{
+		name:           "creation_conversations",
+		kind:           "创作对话",
+		table:          "creation_conversations",
+		requiredTables: []any{&model.CreationConversation{}},
+		idCol:          "creation_conversations.conversation_id",
+		titleExpr:      "'创作对话'",
+		primaryCol:     "creation_conversations.document",
+		userCol:        "creation_conversations.user_id",
+		extraWhere:     "creation_conversations.deleted = 0",
+		useSQLFilter:   true,
 	},
 	{
 		name:           "creation_runs",
@@ -171,6 +185,7 @@ var referenceDocumentSources = []referenceDocumentSource{
 		idCol:          "tasks.id",
 		titleExpr:      "tasks.prompt",
 		taskStatusCol:  "tasks.status",
+		taskStageCol:   "tasks.stage",
 		primaryCol:     "tasks.input_json",
 		secondaryCol:   "tasks.result_json",
 		userCol:        "tasks.user_id",
@@ -348,17 +363,76 @@ func collectDirectResourceReferencesExcluding(db *gorm.DB, userID string, exclud
 		return refs, nil
 	}
 
+	turnRefs, err := collectAssistantTurnResourceReferences(db, userID, resourceIDs, stopOnFirst)
+	if err != nil {
+		return nil, err
+	}
+	if add(turnRefs...) {
+		return refs, nil
+	}
+
+	return refs, nil
+}
+
+func collectAssistantTurnResourceReferences(db *gorm.DB, userID string, resourceIDs []string, stopOnFirst bool) ([]ResourceDirectReference, error) {
+	if len(resourceIDs) == 0 || !db.Migrator().HasTable(&model.AssistantTurn{}) {
+		return nil, nil
+	}
+	wanted := make(map[string]struct{}, len(resourceIDs))
+	for _, id := range resourceIDs {
+		wanted[id] = struct{}{}
+	}
+	type turnRow struct {
+		TurnID                string
+		CanvasID              string
+		ReferencedResourceIDs string
+	}
+	q := db.Table("assistant_turns").
+		Select("turn_id, canvas_id, referenced_resource_ids").
+		Where("user_id = ? AND referenced_resource_ids <> '' AND referenced_resource_ids <> '[]'", userID)
+	if db.Migrator().HasTable(&model.CanvasProject{}) {
+		q = q.Where("(state <> ? OR EXISTS (SELECT 1 FROM canvas_projects cp WHERE cp.id = assistant_turns.canvas_id AND cp.user_id = assistant_turns.user_id))", "settled")
+	}
+	var rows []turnRow
+	if err := q.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	var refs []ResourceDirectReference
+	for _, row := range rows {
+		var ids []string
+		if err := json.Unmarshal([]byte(row.ReferencedResourceIDs), &ids); err != nil {
+			// Fail closed on corrupt attachment JSON so referenced media is never dropped.
+			for _, id := range resourceIDs {
+				if strings.Contains(row.ReferencedResourceIDs, id) {
+					refs = append(refs, ResourceDirectReference{Kind: "助手对话附件", ID: row.TurnID, Title: "助手对话", ResourceID: id})
+					if stopOnFirst {
+						return refs, nil
+					}
+				}
+			}
+			continue
+		}
+		for _, rawID := range ids {
+			id := strings.TrimSpace(rawID)
+			if _, ok := wanted[id]; !ok {
+				continue
+			}
+			refs = append(refs, ResourceDirectReference{Kind: "助手对话附件", ID: row.TurnID, Title: "助手对话", ResourceID: id})
+			if stopOnFirst {
+				return refs, nil
+			}
+		}
+	}
 	return refs, nil
 }
 
 type documentScanOptions struct {
-	userID                   string
-	excludingAssetID         string
-	excludingAssetIDs        []string
-	remaining                map[string]struct{}
-	skipCompletedTaskOutputs bool
-	stopOnFirst              bool
-	deletedOutputMatcher     *deletedGenerationOutputMatcher
+	userID               string
+	excludingAssetID     string
+	excludingAssetIDs    []string
+	remaining            map[string]struct{}
+	stopOnFirst          bool
+	deletedOutputMatcher *deletedGenerationOutputMatcher
 }
 
 type scannedDocumentRow struct {
@@ -366,8 +440,40 @@ type scannedDocumentRow struct {
 	Title         string
 	TaskID        string
 	TaskStatus    model.TaskStatus
+	TaskStage     string
 	PrimaryJSON   string
 	SecondaryJSON string
+}
+
+type taskPinState struct {
+	status           model.TaskStatus
+	stage            string
+	hasPendingEffect bool
+	resolved         bool
+}
+
+func (s taskPinState) pinsResources() bool {
+	if !isCompletedTaskStatus(s.status) {
+		return true
+	}
+	if isActiveDeliveryStage(s.stage) {
+		return true
+	}
+	return s.hasPendingEffect
+}
+
+func isActiveDeliveryStage(stage string) bool {
+	switch strings.TrimSpace(stage) {
+	case model.TaskStageFetchingResult,
+		"fetching_result",
+		model.TaskStageDeliveryPaused,
+		model.TaskStageDeliveryTimedOut,
+		"submission_unknown",
+		"已暂停，等待手动继续":
+		return true
+	default:
+		return false
+	}
 }
 
 // scanReferenceDocuments executes every registered JSON document source once.
@@ -378,7 +484,7 @@ func scanReferenceDocuments(db *gorm.DB, opts documentScanOptions, out *[]Resour
 	if len(opts.remaining) == 0 {
 		return nil
 	}
-	taskStatuses := map[string]model.TaskStatus{}
+	taskStates := map[string]taskPinState{}
 	for _, src := range referenceDocumentSources {
 		if len(opts.remaining) == 0 {
 			return nil
@@ -386,14 +492,14 @@ func scanReferenceDocuments(db *gorm.DB, opts documentScanOptions, out *[]Resour
 		if !hasRequiredTables(db, src.requiredTables) {
 			continue
 		}
-		if err := scanReferenceDocumentSource(db, src, opts, taskStatuses, out); err != nil {
+		if err := scanReferenceDocumentSource(db, src, opts, taskStates, out); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts documentScanOptions, taskStatuses map[string]model.TaskStatus, out *[]ResourceReferenceDocument) error {
+func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts documentScanOptions, taskStates map[string]taskPinState, out *[]ResourceReferenceDocument) error {
 	selectExpr := src.idCol + " AS id, " + src.titleExpr + " AS title, " + src.primaryCol + " AS primary_json"
 	if src.secondaryCol != "" {
 		selectExpr += ", " + src.secondaryCol + " AS secondary_json"
@@ -403,6 +509,9 @@ func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts 
 	}
 	if src.taskStatusCol != "" {
 		selectExpr += ", " + src.taskStatusCol + " AS task_status"
+	}
+	if src.taskStageCol != "" {
+		selectExpr += ", " + src.taskStageCol + " AS task_stage"
 	}
 
 	buildQuery := func(minID, maxID string) *gorm.DB {
@@ -475,25 +584,28 @@ func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts 
 			if len(matched) == 0 {
 				return nil
 			}
-			if err := populateMissingTaskStatusesByIDs(db, opts.userID, taskStatuses, taskIDs); err != nil {
+			if err := populateMissingTaskPinStatesByIDs(db, opts.userID, taskStates, taskIDs); err != nil {
 				return err
 			}
-			hasExcludingAsset := opts.excludingAssetID != "" || len(opts.excludingAssetIDs) > 0
 			for _, item := range matched {
-				status := taskStatuses[item.row.TaskID]
+				state := taskStates[item.row.TaskID]
+				pins := state.pinsResources()
 				retainedCompletedOutput := false
-				if src.name == "results" && isCompletedTaskStatus(status) && opts.deletedOutputMatcher != nil {
-					retained, err := isRetainedCompletedGenerationOutput(db, opts.userID, item.row.Title, item.row.TaskID, item.row.SecondaryJSON, opts.deletedOutputMatcher)
+				if !pins {
+					if src.name != "results" {
+						continue
+					}
+					retained, err := isRetainedCompletedGenerationOutput(db, opts.userID, item.row.Title, item.row.TaskID, item.row.SecondaryJSON, opts.excludingAssetIDs, opts.deletedOutputMatcher)
 					if err != nil {
 						return err
 					}
-					retainedCompletedOutput = retained
+					if !retained {
+						continue
+					}
+					retainedCompletedOutput = true
 				}
 				if opts.stopOnFirst {
-					if !opts.skipCompletedTaskOutputs || !isCompletedTaskStatus(status) || retainedCompletedOutput {
-						return ErrResourceCleanupStillReferenced
-					}
-					continue
+					return ErrResourceCleanupStillReferenced
 				}
 				*out = append(*out, ResourceReferenceDocument{
 					Kind:                    src.kind,
@@ -504,29 +616,82 @@ func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts 
 					SecondaryJSON:           item.row.SecondaryJSON,
 					PrimaryMatchedIDs:       assets.SortedIDs(item.primary),
 					SecondaryMatchedIDs:     assets.SortedIDs(item.secondary),
-					TaskStatus:              status,
+					TaskStatus:              state.status,
 					RetainedCompletedOutput: retainedCompletedOutput,
 				})
-				if !hasExcludingAsset || !isCompletedTaskStatus(status) || retainedCompletedOutput {
-					for id := range item.primary {
-						delete(opts.remaining, id)
-					}
-					for id := range item.secondary {
-						delete(opts.remaining, id)
-					}
+				for id := range item.primary {
+					delete(opts.remaining, id)
+				}
+				for id := range item.secondary {
+					delete(opts.remaining, id)
 				}
 			}
 			return nil
 		}
 
-		hasExcludingAsset := opts.excludingAssetID != "" || len(opts.excludingAssetIDs) > 0
-		for _, row := range rows {
-			if src.isTaskTable {
-				taskStatuses[row.ID] = row.TaskStatus
+		if src.isTaskTable {
+			type matchedTask struct {
+				row       scannedDocumentRow
+				primary   map[string]struct{}
+				secondary map[string]struct{}
 			}
+			var matched []matchedTask
+			var terminalCheckIDs []string
+			for _, row := range rows {
+				if _, exists := taskStates[row.ID]; !exists {
+					taskStates[row.ID] = taskPinState{status: row.TaskStatus, stage: row.TaskStage}
+				}
+				primary := assets.DocumentReferencedIDs(row.PrimaryJSON, opts.remaining)
+				secondary := assets.DocumentReferencedIDs(row.SecondaryJSON, opts.remaining)
+				if len(primary) == 0 && len(secondary) == 0 {
+					continue
+				}
+				matched = append(matched, matchedTask{row: row, primary: primary, secondary: secondary})
+				if isCompletedTaskStatus(row.TaskStatus) && !isActiveDeliveryStage(row.TaskStage) {
+					terminalCheckIDs = append(terminalCheckIDs, row.ID)
+				}
+			}
+			if len(matched) == 0 {
+				return nil
+			}
+			if err := populatePendingTaskEffects(db, opts.userID, taskStates, terminalCheckIDs); err != nil {
+				return err
+			}
+			for _, item := range matched {
+				state := taskStates[item.row.ID]
+				if !state.pinsResources() {
+					continue
+				}
+				if opts.stopOnFirst {
+					return ErrResourceCleanupStillReferenced
+				}
+				*out = append(*out, ResourceReferenceDocument{
+					Kind:                src.kind,
+					ID:                  item.row.ID,
+					Title:               item.row.Title,
+					PrimaryJSON:         item.row.PrimaryJSON,
+					SecondaryJSON:       item.row.SecondaryJSON,
+					PrimaryMatchedIDs:   assets.SortedIDs(item.primary),
+					SecondaryMatchedIDs: assets.SortedIDs(item.secondary),
+					TaskStatus:          item.row.TaskStatus,
+				})
+				for id := range item.primary {
+					delete(opts.remaining, id)
+				}
+				for id := range item.secondary {
+					delete(opts.remaining, id)
+				}
+				if len(opts.remaining) == 0 {
+					return nil
+				}
+			}
+			return nil
+		}
+
+		for _, row := range rows {
 			primary := assets.DocumentReferencedIDs(row.PrimaryJSON, opts.remaining)
 			var secondary map[string]struct{}
-			if row.SecondaryJSON != "" && (!src.isTaskTable || !opts.stopOnFirst || !opts.skipCompletedTaskOutputs || !isCompletedTaskStatus(row.TaskStatus)) {
+			if row.SecondaryJSON != "" {
 				secondary = assets.DocumentReferencedIDs(row.SecondaryJSON, opts.remaining)
 			}
 			if len(primary) == 0 && len(secondary) == 0 {
@@ -548,10 +713,8 @@ func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts 
 			for id := range primary {
 				delete(opts.remaining, id)
 			}
-			if !src.isTaskTable || !hasExcludingAsset || !isCompletedTaskStatus(row.TaskStatus) {
-				for id := range secondary {
-					delete(opts.remaining, id)
-				}
+			for id := range secondary {
+				delete(opts.remaining, id)
 			}
 			if len(opts.remaining) == 0 {
 				return nil
@@ -585,15 +748,15 @@ func scanReferenceDocumentSource(db *gorm.DB, src referenceDocumentSource, opts 
 	return processRows(rows)
 }
 
-func guardReferenceDocuments(tx *gorm.DB, userID string, excludingAssetID string, resourceIDs []string, skipCompletedTaskOutputs bool) error {
+func guardReferenceDocuments(tx *gorm.DB, userID string, excludingAssetID string, resourceIDs []string) error {
 	var excluded []string
 	if excludingAssetID != "" {
 		excluded = []string{excludingAssetID}
 	}
-	return guardReferenceDocumentsExcluding(tx, userID, excluded, nil, resourceIDs, skipCompletedTaskOutputs)
+	return guardReferenceDocumentsExcluding(tx, userID, excluded, nil, resourceIDs)
 }
 
-func guardReferenceDocumentsExcluding(tx *gorm.DB, userID string, excludingAssetIDs []string, deletedAssets []model.Asset, resourceIDs []string, skipCompletedTaskOutputs bool) error {
+func guardReferenceDocumentsExcluding(tx *gorm.DB, userID string, excludingAssetIDs []string, deletedAssets []model.Asset, resourceIDs []string) error {
 	if len(resourceIDs) == 0 {
 		return nil
 	}
@@ -606,12 +769,11 @@ func guardReferenceDocumentsExcluding(tx *gorm.DB, userID string, excludingAsset
 		outputMatcher = newDeletedGenerationOutputMatcher(deletedAssets)
 	}
 	return scanReferenceDocuments(tx, documentScanOptions{
-		userID:                   userID,
-		excludingAssetIDs:        excludingAssetIDs,
-		remaining:                remaining,
-		skipCompletedTaskOutputs: skipCompletedTaskOutputs,
-		stopOnFirst:              true,
-		deletedOutputMatcher:     outputMatcher,
+		userID:               userID,
+		excludingAssetIDs:    excludingAssetIDs,
+		remaining:            remaining,
+		stopOnFirst:          true,
+		deletedOutputMatcher: outputMatcher,
 	}, nil)
 }
 
@@ -629,7 +791,7 @@ func guardAssetDeletionReferencesExcluding(tx *gorm.DB, userID string, excluding
 	if len(refs) > 0 {
 		return ErrResourceCleanupStillReferenced
 	}
-	return guardReferenceDocumentsExcluding(tx, userID, excludingAssetIDs, deletedAssets, resourceIDs, true)
+	return guardReferenceDocumentsExcluding(tx, userID, excludingAssetIDs, deletedAssets, resourceIDs)
 }
 
 func guardAssetBusinessLinks(tx *gorm.DB, userID string, assetID string) error {
@@ -688,31 +850,89 @@ func isCompletedTaskStatus(status model.TaskStatus) bool {
 	}
 }
 
-func populateMissingTaskStatusesByIDs(db *gorm.DB, userID string, statuses map[string]model.TaskStatus, taskIDs []string) error {
-	missing := make([]string, 0)
-	seen := map[string]struct{}{}
+func populateMissingTaskPinStatesByIDs(db *gorm.DB, userID string, states map[string]taskPinState, taskIDs []string) error {
+	missingTasks := make([]string, 0)
+	checkEffects := make([]string, 0)
+	seenMissing := map[string]struct{}{}
+	seenEffect := map[string]struct{}{}
 	for _, taskID := range taskIDs {
 		if taskID == "" {
 			continue
 		}
-		if _, ok := statuses[taskID]; ok {
+		if st, ok := states[taskID]; ok {
+			if !st.resolved && isCompletedTaskStatus(st.status) && !isActiveDeliveryStage(st.stage) {
+				if _, dup := seenEffect[taskID]; !dup {
+					seenEffect[taskID] = struct{}{}
+					checkEffects = append(checkEffects, taskID)
+				}
+			}
 			continue
 		}
-		if _, dup := seen[taskID]; dup {
+		if _, dup := seenMissing[taskID]; dup {
 			continue
 		}
-		seen[taskID] = struct{}{}
-		missing = append(missing, taskID)
+		seenMissing[taskID] = struct{}{}
+		missingTasks = append(missingTasks, taskID)
 	}
-	if len(missing) == 0 || !db.Migrator().HasTable(&model.Task{}) {
+	if len(missingTasks) > 0 && db.Migrator().HasTable(&model.Task{}) {
+		var rows []model.Task
+		if err := db.Select("id", "status", "stage").Where("user_id = ? AND id IN ?", userID, missingTasks).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			st := taskPinState{status: row.Status, stage: row.Stage}
+			states[row.ID] = st
+			if isCompletedTaskStatus(row.Status) && !isActiveDeliveryStage(row.Stage) {
+				if _, dup := seenEffect[row.ID]; !dup {
+					seenEffect[row.ID] = struct{}{}
+					checkEffects = append(checkEffects, row.ID)
+				}
+			}
+		}
+	}
+	return populatePendingTaskEffects(db, userID, states, checkEffects)
+}
+
+func populatePendingTaskEffects(db *gorm.DB, userID string, states map[string]taskPinState, taskIDs []string) error {
+	if len(taskIDs) == 0 {
 		return nil
 	}
-	var rows []model.Task
-	if err := db.Select("id", "status").Where("user_id = ? AND id IN ?", userID, missing).Find(&rows).Error; err != nil {
-		return err
+	pendingCheck := make([]string, 0, len(taskIDs))
+	seen := map[string]struct{}{}
+	for _, id := range taskIDs {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		if st, ok := states[id]; ok && st.resolved {
+			continue
+		}
+		seen[id] = struct{}{}
+		pendingCheck = append(pendingCheck, id)
 	}
-	for _, row := range rows {
-		statuses[row.ID] = row.Status
+	if len(pendingCheck) == 0 {
+		return nil
+	}
+	if db.Migrator().HasTable(&model.TaskEffect{}) {
+		var pendingTaskIDs []string
+		if err := db.Table("task_effects").
+			Distinct("task_id").
+			Where("user_id = ? AND task_id IN ? AND status = ?", userID, pendingCheck, model.TaskEffectStatusPending).
+			Pluck("task_id", &pendingTaskIDs).Error; err != nil {
+			return err
+		}
+		for _, id := range pendingTaskIDs {
+			st := states[id]
+			st.hasPendingEffect = true
+			states[id] = st
+		}
+	}
+	for _, id := range pendingCheck {
+		st := states[id]
+		st.resolved = true
+		states[id] = st
 	}
 	return nil
 }

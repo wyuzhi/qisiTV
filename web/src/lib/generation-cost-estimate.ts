@@ -19,6 +19,16 @@ function cleanParameters(parameters: Record<string, string | undefined>): Record
     );
 }
 
+export function effectiveEstimateOutputFormat(config: AiConfig): string | undefined {
+    const raw = config.outputFormat?.trim();
+    if (!raw) return undefined;
+    const normalized = raw.toLowerCase();
+    if (config.transparentBackground === "true" && (normalized === "jpeg" || normalized === "jpg" || normalized === "svg")) {
+        return "png";
+    }
+    return normalized;
+}
+
 /**
  * 直接读取服务端 generation.estimate 给出的结构化紧凑标签与完整说明，不在客户端复写舍入或解析文案。
  */
@@ -113,6 +123,7 @@ export function canvasNodeCostTarget({
             parameters: cleanParameters({
                 size: effectiveSize,
                 quality: config.quality,
+                outputFormat: effectiveEstimateOutputFormat(config),
                 count: config.count,
                 seedreamMode: config.seedreamMode,
                 seedreamMaxImages: config.seedreamMaxImages,
@@ -206,6 +217,7 @@ export function batchTableCostTargets(
             parameters: cleanParameters({
                 size: generation.size,
                 quality: generation.quality,
+                outputFormat: effectiveEstimateOutputFormat(generation),
                 count: generation.count,
                 seedreamMode: generation.seedreamMode,
                 seedreamMaxImages: generation.seedreamMaxImages,

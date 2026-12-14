@@ -153,6 +153,7 @@ type SubtitleEraseOptions struct {
 type SubtitleEraseRequest struct {
 	ResourceID        string               `json:"resourceId"`
 	ChannelID         string               `json:"channelId"`
+	Model             string               `json:"model,omitempty"`
 	EraseType         string               `json:"eraseType,omitempty"`
 	EraseMethod       string               `json:"eraseMethod,omitempty"`
 	SubtitleModel     string               `json:"subtitleModel,omitempty"`

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { activeImageHistoryIndex, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
+import { imageSupportsTransparency } from "@/lib/media-transparency";
 import { CanvasNodeType, type CanvasImageHistoryItem, type CanvasNodeData } from "@/types/canvas";
 
 export function CanvasHistoryStackFrame({
@@ -49,7 +50,7 @@ export function CanvasHistoryStackFrame({
                                 loading="lazy"
                                 decoding="async"
                                 draggable={false}
-                                className="h-full w-full object-cover"
+                                className={`h-full w-full object-cover ${imageSupportsTransparency({ mimeType: entry.mimeType, url: entry.content }) ? "media-alpha-checker media-alpha-checker-sm" : ""}`}
                             />
                             <div
                                 className="pointer-events-none absolute inset-0"

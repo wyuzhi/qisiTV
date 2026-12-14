@@ -2,7 +2,7 @@ import { ChevronRight, Moon, PanelLeftClose, PanelLeftOpen, Plug, HardDrive, Lis
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router";
 
-import { BrandLogoFrame } from "@/components/brand/brand-logo";
+import { WorkspaceBrandLink } from "@/components/layout/workspace-brand-link";
 import { WorkspaceActiveProjects } from "@/components/layout/workspace-active-projects";
 import { WorkspaceSidebarHelp } from "@/components/layout/workspace-sidebar-help";
 import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
@@ -18,7 +18,6 @@ import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { isCanvasEditorPath } from "@/lib/workspace-routes";
 import { shouldShowDesktopUpdaterControls } from "@/services/desktop-update";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { getDesktopAppBinding } from "@/services/desktop-runtime";
@@ -83,33 +82,20 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[] 
 }
 
 function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
-    const appearance = useAppearanceStore((state) => state.appearance);
-
-    if (collapsed) {
-        return (
-            <div className="app-workspace-sidebar-rail-header shrink-0">
+    return (
+        <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "app-workspace-sidebar-rail-header")}>
+            <WorkspaceBrandLink className="app-workspace-sidebar-brand-button group" showWordmark={!collapsed} onNavigate={onNavigate} />
+            {collapsed ? (
                 <WorkspaceSidebarTooltip title="展开侧栏">
                     <button type="button" className="app-workspace-sidebar-rail-button" aria-label="展开侧栏菜单" onClick={onExpand}>
                         <PanelLeftOpen className="size-4" strokeWidth={1.7} />
                     </button>
                 </WorkspaceSidebarTooltip>
-            </div>
-        );
-    }
-
-    return (
-        <div className="app-workspace-sidebar-brand-row relative shrink-0">
-            <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={`${appearance.brandName}首页`}>
-                <span className="flex min-w-0 items-center gap-2">
-                    <BrandLogoFrame className="app-workspace-brand-mark grid size-7 shrink-0 place-items-center rounded-[var(--r-sm)]" logoClassName="size-5 object-contain" alt="" fallback={<span className="app-workspace-brand-placeholder" aria-hidden>Q</span>} />
-                    <span className="flex min-w-0">
-                        <span className="app-workspace-brand-wordmark truncate leading-none font-semibold">{appearance.brandName}</span>
-                    </span>
-                </span>
-            </Link>
-            <button type="button" className="app-workspace-sidebar-collapse-button" aria-label="收起侧栏" title="收起侧栏" onClick={onCollapse}>
-                <PanelLeftClose className="size-4" strokeWidth={1.7} />
-            </button>
+            ) : (
+                <button type="button" className="app-workspace-sidebar-collapse-button" aria-label="收起侧栏" title="收起侧栏" onClick={onCollapse}>
+                    <PanelLeftClose className="size-4" strokeWidth={1.7} />
+                </button>
+            )}
         </div>
     );
 }

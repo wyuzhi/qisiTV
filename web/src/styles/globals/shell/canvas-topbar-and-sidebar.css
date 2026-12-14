@@ -11,10 +11,6 @@
         display: none;
     }
 
-    [data-desktop-titlebar="mac-inset"] .canvas-topbar[data-sidebar-open="false"] {
-        padding-left: 82px;
-    }
-
     [data-desktop-titlebar="mac-inset"] .canvas-topbar-drag-region {
         display: block;
         flex: 1 1 0%;
@@ -156,198 +152,7 @@
 
     .canvas-topbar-title-trigger {
         border: 0;
-        cursor: pointer;
-    }
-
-    .canvas-topbar-project-menu-panel {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        width: 224px;
-        padding: 6px;
-        border: 1px solid;
-        border-radius: 14px;
-        box-shadow: 0 18px 46px rgba(0, 0, 0, .32);
-        backdrop-filter: blur(18px);
-        -webkit-backdrop-filter: blur(18px);
-    }
-
-    .canvas-topbar-project-menu-item {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        width: 100%;
-        min-height: 34px;
-        padding: 6px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: inherit;
-        font-size: 13px;
-        font-weight: 450;
-        line-height: 1.3;
-        text-align: left;
-        text-decoration: none;
-        white-space: nowrap;
-        cursor: pointer;
-        transition: background-color 120ms ease;
-    }
-
-    .canvas-topbar-project-menu-item:hover {
-        background: rgba(128, 128, 128, 0.14);
-        color: inherit;
-    }
-
-    .canvas-topbar-project-menu-item.is-danger {
-        color: var(--destructive, #ef4444);
-    }
-
-    .canvas-topbar-project-menu-item.is-danger:hover {
-        background: color-mix(in srgb, var(--destructive, #ef4444) 12%, transparent);
-    }
-
-    .canvas-topbar-project-menu-divider {
-        height: 1px;
-        margin: 4px 6px;
-        background: color-mix(in srgb, currentColor 12%, transparent);
-    }
-
-    .canvas-topbar-canvas-menu-list {
-        display: grid;
-        gap: 2px;
-        max-height: min(46vh, 320px);
-        overflow-y: auto;
-        overscroll-behavior: contain;
-    }
-
-    .canvas-topbar-canvas-menu-heading {
-        display: block;
-        color: color-mix(in srgb, currentColor 54%, transparent);
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-    }
-
-    .canvas-topbar-canvas-menu-header {
-        display: flex;
-        height: 28px;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 4px 0 10px;
-    }
-
-    .canvas-topbar-canvas-menu-add,
-    .canvas-topbar-canvas-menu-more {
-        display: grid;
-        place-items: center;
-        border: 0;
-        color: inherit;
-        background: transparent;
-        cursor: pointer;
-    }
-
-    .canvas-topbar-canvas-menu-add {
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
-    }
-
-    .canvas-topbar-canvas-menu-add:hover,
-    .canvas-topbar-canvas-menu-more:hover {
-        background: rgba(128, 128, 128, 0.14);
-    }
-
-    .canvas-topbar-canvas-menu-row {
-        position: relative;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        width: 100%;
-        min-height: 32px;
-        padding: 0 4px 0 10px;
-        border-radius: 8px;
-        color: inherit;
-        background: transparent;
-        font-size: 13px;
-    }
-
-    .canvas-topbar-canvas-menu-row:hover,
-    .canvas-topbar-canvas-menu-row.is-actions-open {
-        background: rgba(128, 128, 128, 0.14);
-    }
-
-    .canvas-topbar-canvas-menu-select {
-        min-width: 0;
-        flex: 1;
-        border: 0;
-        padding: 6px 0;
-        overflow: hidden;
-        color: inherit;
-        background: transparent;
-        text-align: left;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        cursor: pointer;
-    }
-
-    .canvas-topbar-canvas-menu-rename-input {
-        min-width: 0;
-        height: 26px;
-        flex: 1;
-        border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-        border-radius: 6px;
-        padding: 0 6px;
-        color: inherit;
-        background: rgba(128, 128, 128, 0.1);
-        font: inherit;
-        outline: none;
-    }
-
-    .canvas-topbar-canvas-menu-rename-input:focus {
-        border-color: color-mix(in srgb, currentColor 62%, transparent);
-        box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 10%, transparent);
-    }
-
-    .canvas-topbar-canvas-menu-row.is-renaming .canvas-topbar-canvas-menu-end {
-        visibility: hidden;
-    }
-
-    .canvas-topbar-canvas-menu-end {
-        position: relative;
-        display: grid;
-        width: 24px;
-        height: 24px;
-        place-items: center;
-        flex: 0 0 24px;
-    }
-
-    .canvas-topbar-canvas-menu-check,
-    .canvas-topbar-canvas-menu-more {
-        position: absolute;
-        inset: 0;
-        margin: auto;
-        transition: opacity 120ms ease;
-    }
-
-    .canvas-topbar-canvas-menu-more {
-        width: 24px;
-        height: 24px;
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    .canvas-topbar-canvas-menu-row:hover .canvas-topbar-canvas-menu-more,
-    .canvas-topbar-canvas-menu-row.is-actions-open .canvas-topbar-canvas-menu-more {
-        opacity: 1;
-        pointer-events: auto;
-    }
-
-    .canvas-topbar-canvas-menu-row:hover .canvas-topbar-canvas-menu-check,
-    .canvas-topbar-canvas-menu-row.is-actions-open .canvas-topbar-canvas-menu-check {
-        opacity: 0;
-        pointer-events: none;
+        cursor: text;
     }
 
         /* 原版项目簇右侧在画布切换按钮后保留约 12px 呼吸空间。 */
@@ -389,10 +194,6 @@
             min-height: 32px !important;
         }
 
-        .canvas-topbar-sync-status {
-            display: inline-flex;
-        }
-
         .canvas-topbar-project-cluster .canvas-topbar-utility-button {
             width: 32px !important;
             min-width: 32px !important;
@@ -417,7 +218,7 @@
     /* 右侧命令组在窄屏保持可达，不挤压项目标题，也不制造横向溢出。 */
     .canvas-topbar > .canvas-topbar-cluster:last-child {
         min-width: 0;
-        max-width: min(52vw, 620px);
+        max-width: min(52%, 620px);
         overflow-x: auto;
         scrollbar-width: none;
     }
@@ -454,18 +255,8 @@
     }
 
     .canvas-topbar-title-block,
-    .canvas-topbar-title-row,
     .canvas-topbar-project-context {
         max-width: 100%;
-    }
-
-    .canvas-topbar-title-row > button {
-        font-size: 0.875rem;
-        line-height: 1.2;
-    }
-
-    .canvas-topbar-title-row {
-        width: fit-content;
     }
 
     /* Agent 停靠态保留节点内容与连接点，收起会遮挡节点内容的内联编辑按钮。 */
@@ -517,7 +308,7 @@
         }
 
         .canvas-topbar > .canvas-topbar-cluster:last-child {
-            max-width: calc(50vw - 12px);
+            max-width: 52%;
         }
 
         .canvas-topbar-project-context {

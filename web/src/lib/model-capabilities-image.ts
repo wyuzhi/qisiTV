@@ -339,6 +339,23 @@ export function sanitizeServerImageCapability(value: unknown): ImageCapabilityCo
     if (image.size.parameter !== "none" && (!image.size.default || (!image.size.allowCustom && !image.size.values.includes(image.size.default)))) return null;
     if (image.quality.supported && !image.quality.values.includes(image.quality.default)) return null;
     const cloned = structuredClone(image);
+    if (Array.isArray(cloned.size.presets)) {
+        const validTiers = new Set<string>(["0.5k", "1k", "1.5k", "2k", "3k", "4k", "8k"]);
+        cloned.size.presets = cloned.size.presets
+            .map((preset) => {
+                if (!preset || typeof preset !== "object") return null;
+                const tier = typeof preset.tier === "string" ? preset.tier.trim().toLowerCase() : "";
+                const width = Number(preset.width);
+                const height = Number(preset.height);
+                const size = typeof preset.size === "string" ? preset.size.trim() : "";
+                const ratio = typeof preset.ratio === "string" ? preset.ratio.trim() : "";
+                if (!validTiers.has(tier) || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || !size || !ratio) {
+                    return null;
+                }
+                return { ...preset, tier: tier as typeof preset.tier, ratio, size, width, height };
+            })
+            .filter((preset): preset is NonNullable<typeof preset> => Boolean(preset));
+    }
     if (cloned.size.minPixels !== undefined && (!Number.isFinite(cloned.size.minPixels) || cloned.size.minPixels <= 0)) {
         delete cloned.size.minPixels;
     }
@@ -418,7 +435,7 @@ export function normalizeImageValue(profile: ImageCapabilityConfig, value: { siz
             : value.quality && profile.quality.values.includes(value.quality)
               ? value.quality
               : profile.quality.default || "auto"
-        : ["0.5k", "1k", "1.5k", "2k", "3k", "4k"].includes(requestedQuality)
+        : ["0.5k", "1k", "1.5k", "2k", "3k", "4k", "8k"].includes(requestedQuality)
           ? requestedQuality
           : presetTier || profile.quality.default || "auto";
     const requestedCount = Math.floor(Math.abs(Number(value.count)) || 1);

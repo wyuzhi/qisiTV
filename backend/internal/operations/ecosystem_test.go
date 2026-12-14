@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"qisitv/backend/internal/agentguide"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/operations"
 	"qisitv/backend/internal/plugins"
+	"qisitv/backend/internal/protocol"
 	"qisitv/backend/internal/repository"
 	"qisitv/backend/internal/skills"
 	"qisitv/backend/internal/websearch"
@@ -534,5 +536,233 @@ func TestWorkspaceSettingsApprovalRejectsUnsafeLocalWhisperURL(t *testing.T) {
 	}
 	if !strings.Contains(summary, "http://127.0.0.1:8178") || strings.Contains(summary, "/api") {
 		t.Fatalf("expected sanitized scheme://host summary, got %q", summary)
+	}
+}
+
+func TestPluginProtocolTryPreviewsPollAndSampleResponsesAndInspectReadsInstalled(t *testing.T) {
+	h := newHarness(t)
+	dataDir := t.TempDir()
+	pluginStore := plugins.NewRepositoryStore(repository.New(h.service.Database()))
+	rt, err := plugins.NewRuntimeWithStore(dataDir, pluginStore)
+	if err != nil {
+		t.Fatalf("plugins runtime: %v", err)
+	}
+	pluginsSvc := plugins.New(rt, pluginStore)
+	h.registry.SetEcosystemHost(&fakeEcosystemHost{pluginsSvc: pluginsSvc, skillsSvc: h.service.SkillsDomain()})
+
+	// 1. Misconfigured POST poll using {{taskId}} in body + wrong response path triggers loud warnings before install.
+	brokenManifest := map[string]any{
+		"apiVersion":  "beeftv.plugin/v2",
+		"id":          "custom-async-img",
+		"name":        "Async Custom Image",
+		"version":     "1.0.0",
+		"permissions": []string{"generation.run"},
+		"configuration": map[string]any{
+			"fields": []map[string]any{
+				{"name": "apiKey", "type": "secret", "label": "API Key", "required": true},
+			},
+		},
+		"contributes": map[string]any{
+			"providers": []map[string]any{
+				{
+					"id":           "custom-async-img",
+					"label":        "Async Custom Image",
+					"capabilities": []string{"image"},
+					"scopes":       []string{"user.custom-channel"},
+					"baseUrl":      "https://relay.demo.example/api/external/v1",
+					"auth":         map[string]any{"type": "bearer", "field": "apiKey"},
+					"create": map[string]any{
+						"method": "POST",
+						"path":   "/image/task/create",
+						"body": map[string]any{
+							"model":  map[string]any{"$ref": "request.model"},
+							"prompt": map[string]any{"$ref": "request.prompt"},
+						},
+					},
+					"poll": map[string]any{
+						"method": "POST",
+						"path":   "/image/task/status",
+						"body": map[string]any{
+							// 故意模拟常见误写：request.task_id 求值为 nil，导致 POST body 变空 {}。
+							"task_id": map[string]any{"$ref": "request.task_id"},
+						},
+					},
+					"response": map[string]any{
+						"taskId": map[string]any{"$ref": "response.data.task_id"},
+						"status": map[string]any{"$ref": "response.wrong_status"},
+						"images": map[string]any{"$ref": "response.wrong_images"},
+					},
+				},
+			},
+		},
+	}
+
+	brokenTry, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.try", "", map[string]any{
+		"manifest":             brokenManifest,
+		"model":                "gpt-image-2.6",
+		"prompt":               "cyberpunk neon street",
+		"sampleCreateResponse": map[string]any{"code": 0, "data": map[string]any{"task_id": "img_123", "status": "pending"}},
+		"samplePollResponse":   map[string]any{"code": 0, "data": map[string]any{"task_id": "img_123", "status": "completed", "url": "https://cdn.example/out.png"}},
+	})
+	if err != nil {
+		t.Fatalf("broken try: %v", err)
+	}
+	brokenMap := brokenTry.Result.(map[string]any)
+	if brokenMap["pollPreview"] == nil {
+		t.Fatalf("expected pollPreview for async protocol, got %+v", brokenMap)
+	}
+	var warningTexts []string
+	switch ws := brokenMap["warnings"].(type) {
+	case []string:
+		warningTexts = ws
+	case []any:
+		for _, item := range ws {
+			warningTexts = append(warningTexts, item.(string))
+		}
+	}
+	joinedWarnings := strings.Join(warningTexts, "\n")
+	if !strings.Contains(joinedWarnings, "未检测到 taskId") {
+		t.Fatalf("expected missing taskId warning in pollPreview, got %q", joinedWarnings)
+	}
+	parsedPoll, _ := brokenMap["parsedPoll"].(map[string]any)
+	if parsedPoll["statusUnrecognized"] != true || parsedPoll["warning"] == nil {
+		t.Fatalf("expected parsedPoll to flag unrecognized status, got %+v", parsedPoll)
+	}
+
+	// 2. Fixed manifest passes poll preview + sampleCreateResponse + samplePollResponse cleanly, then installs & inspects.
+	fixedProvider := brokenManifest["contributes"].(map[string]any)["providers"].([]map[string]any)[0]
+	fixedProvider["poll"] = map[string]any{
+		"method": "POST",
+		"path":   "/image/task/status",
+		"body":   map[string]any{"task_id": map[string]any{"$ref": "taskId"}},
+	}
+	fixedProvider["response"] = map[string]any{
+		"taskId":       map[string]any{"$ref": "response.data.task_id"},
+		"status":       map[string]any{"$ref": "response.data.status"},
+		"images":       map[string]any{"$ref": "response.data.url"},
+		"errorPaths":   []string{"code"},
+		"successCodes": []any{0},
+	}
+
+	fixedTry, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.try", "", map[string]any{
+		"manifest":             brokenManifest,
+		"model":                "gpt-image-2.6",
+		"prompt":               "cyberpunk neon street",
+		"sampleCreateResponse": map[string]any{"code": 0, "data": map[string]any{"task_id": "img_123", "status": "pending"}},
+		"samplePollResponse":   map[string]any{"code": 0, "data": map[string]any{"task_id": "img_123", "status": "completed", "url": "https://cdn.example/out.png"}},
+	})
+	if err != nil {
+		t.Fatalf("fixed try: %v", err)
+	}
+	fixedMap := fixedTry.Result.(map[string]any)
+	if _, hasWarn := fixedMap["warnings"]; hasWarn {
+		t.Fatalf("expected zero warnings for clean fixed async manifest, got %+v", fixedMap["warnings"])
+	}
+	fixedPollPreview := fixedMap["pollPreview"].(map[string]any)
+	if fixedPollPreview["url"] != "https://relay.demo.example/api/external/v1/image/task/status" {
+		t.Fatalf("unexpected pollPreview url: %+v", fixedPollPreview)
+	}
+	fixedParsedPoll := fixedMap["parsedPoll"].(map[string]any)
+	if fixedParsedPoll["status"] != protocol.StatusSucceeded && fixedParsedPoll["status"] != string(protocol.StatusSucceeded) {
+		t.Fatalf("expected parsedPoll succeeded, got %+v", fixedParsedPoll)
+	}
+	if fixedParsedPoll["imageCount"] != 1 && fixedParsedPoll["imageCount"] != float64(1) {
+		t.Fatalf("expected parsedPoll imageCount=1, got %+v", fixedParsedPoll)
+	}
+
+	// Install and verify plugin.protocol.inspect returns full declarative manifest by provider ID.
+	if _, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.install", "op-install-async", map[string]any{"manifest": brokenManifest}); err != nil {
+		t.Fatalf("install fixed manifest: %v", err)
+	}
+	inspectRes, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.inspect", "", map[string]any{"id": "custom-async-img"})
+	if err != nil {
+		t.Fatalf("plugin.protocol.inspect: %v", err)
+	}
+	inspectMap := inspectRes.Result.(map[string]any)
+	if inspectMap["pluginId"] != "custom-async-img" {
+		t.Fatalf("unexpected inspect pluginId: %+v", inspectMap)
+	}
+	rawManifest, _ := json.Marshal(inspectMap["manifest"])
+	var manifestView plugins.ManifestView
+	if err := json.Unmarshal(rawManifest, &manifestView); err != nil || len(manifestView.Contributes.Providers) != 1 || manifestView.Contributes.Providers[0].Poll == nil {
+		t.Fatalf("expected full manifest with poll definition, got %s", string(rawManifest))
+	}
+}
+
+func TestBeeftvEcosystemSkillTemplatesValidateAndDryRunCleanly(t *testing.T) {
+	h := newHarness(t)
+	var ecoFiles map[string][]byte
+	for _, item := range agentguide.ManagedSkills() {
+		if item.Name == "qisitv-ecosystem" {
+			ecoFiles = item.Files
+			break
+		}
+	}
+	if len(ecoFiles) == 0 {
+		t.Fatal("expected qisitv-ecosystem to embed references/ and templates/ files")
+	}
+	if len(ecoFiles["references/protocol-manifest-guide.md"]) == 0 {
+		t.Fatal("missing references/protocol-manifest-guide.md")
+	}
+	for _, tpl := range []struct {
+		path         string
+		sampleCreate map[string]any
+		samplePoll   map[string]any
+		wantStatus   protocol.Status
+	}{
+		{
+			path:         "templates/sync-image.json",
+			sampleCreate: map[string]any{"code": 0, "data": []map[string]any{{"url": "https://cdn.example/sync.png"}}},
+			wantStatus:   protocol.StatusSucceeded,
+		},
+		{
+			path:         "templates/async-post-poll.json",
+			sampleCreate: map[string]any{"code": 0, "data": map[string]any{"task_id": "img_post_1", "status": "pending"}},
+			samplePoll:   map[string]any{"code": 0, "data": map[string]any{"task_id": "img_post_1", "status": "completed", "url": "https://cdn.example/post.png"}},
+			wantStatus:   protocol.StatusSucceeded,
+		},
+		{
+			path:         "templates/async-get-poll.json",
+			sampleCreate: map[string]any{"code": 0, "data": map[string]any{"task_id": "vid_get_1", "status": "pending"}},
+			samplePoll:   map[string]any{"code": 0, "data": map[string]any{"task_id": "vid_get_1", "status": "succeeded", "video_url": "https://cdn.example/get.mp4"}},
+			wantStatus:   protocol.StatusSucceeded,
+		},
+	} {
+		raw := ecoFiles[tpl.path]
+		if len(raw) == 0 {
+			t.Fatalf("missing embedded template %s", tpl.path)
+		}
+		if _, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.validate", "", map[string]any{"manifest": string(raw)}); err != nil {
+			t.Fatalf("validate %s: %v", tpl.path, err)
+		}
+		params := map[string]any{
+			"manifest":             string(raw),
+			"model":                "demo-model",
+			"prompt":               "cinematic sunset",
+			"resolution":           "2K",
+			"sampleCreateResponse": tpl.sampleCreate,
+		}
+		if tpl.samplePoll != nil {
+			params["samplePollResponse"] = tpl.samplePoll
+		}
+		res, err := h.execute(t, operations.ManualCaller(false), "plugin.protocol.try", "", params)
+		if err != nil {
+			t.Fatalf("try %s: %v", tpl.path, err)
+		}
+		resMap := res.Result.(map[string]any)
+		if _, hasWarn := resMap["warnings"]; hasWarn {
+			t.Fatalf("template %s produced warnings: %+v", tpl.path, resMap["warnings"])
+		}
+		if tpl.samplePoll != nil {
+			parsed := resMap["parsedPoll"].(map[string]any)
+			if parsed["status"] != string(tpl.wantStatus) && parsed["status"] != tpl.wantStatus {
+				t.Fatalf("template %s parsedPoll status=%v, want %v", tpl.path, parsed["status"], tpl.wantStatus)
+			}
+		} else {
+			parsed := resMap["parsedCreate"].(map[string]any)
+			if parsed["status"] != string(tpl.wantStatus) && parsed["status"] != tpl.wantStatus {
+				t.Fatalf("template %s parsedCreate status=%v, want %v", tpl.path, parsed["status"], tpl.wantStatus)
+			}
+		}
 	}
 }

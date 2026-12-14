@@ -473,8 +473,10 @@ func normalizeImagePriceQuality(rawQuality string, rawSize string) string {
 		return "1k"
 	case pixels <= 4_300_000:
 		return "2k"
-	case pixels <= 8_294_400:
+	case pixels <= 16_777_216:
 		return "4k"
+	case pixels <= 75_497_472:
+		return "8k"
 	default:
 		return ""
 	}

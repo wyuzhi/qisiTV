@@ -13,11 +13,16 @@ export type CanvasAudioPlaybackPhase = "idle" | "loading" | "playing" | "paused"
 
 export type CanvasAudioPlaybackSnapshot = {
     nodeId: string | null;
+    sourceIdentity?: string;
     phase: CanvasAudioPlaybackPhase;
     currentTimeMs: number;
     durationMs: number;
     error?: string;
 };
+
+export function audioSourceIdentity(source: Pick<CanvasAudioSource, "storageKey" | "content">): string {
+    return `${source.storageKey || ""}|${source.content || ""}`;
+}
 
 type Listener = () => void;
 
@@ -108,6 +113,17 @@ class CanvasAudioPlaybackController {
         });
     }
 
+    resetNode(nodeId: string) {
+        if (this.activeSource?.nodeId === nodeId) {
+            this.stop(nodeId);
+        }
+        const empty = EMPTY_SNAPSHOT(nodeId);
+        const previous = this.snapshots.get(nodeId);
+        if (previous && snapshotEqual(previous, empty)) return;
+        this.snapshots.set(nodeId, empty);
+        this.listeners.get(nodeId)?.forEach((listener) => listener());
+    }
+
     async seek(nodeId: string, timeMs: number, source?: CanvasAudioSource) {
         if (!this.activeSource || this.activeSource.nodeId !== nodeId) {
             if (source) {
@@ -141,6 +157,7 @@ class CanvasAudioPlaybackController {
         this.pendingSeekMs = seekTimeMs == null ? null : Math.max(0, seekTimeMs);
         this.autoplayToken = autoplay ? token : null;
         this.update(source.nodeId, {
+            sourceIdentity: audioSourceIdentity(source),
             phase: "loading",
             currentTimeMs: this.pendingSeekMs || 0,
             durationMs: source.durationMs || 0,
@@ -263,7 +280,13 @@ async function resolveAudioSource(source: CanvasAudioSource) {
 }
 
 function snapshotEqual(left: CanvasAudioPlaybackSnapshot, right: CanvasAudioPlaybackSnapshot) {
-    return left.phase === right.phase && left.currentTimeMs === right.currentTimeMs && left.durationMs === right.durationMs && left.error === right.error;
+    return (
+        left.sourceIdentity === right.sourceIdentity &&
+        left.phase === right.phase &&
+        left.currentTimeMs === right.currentTimeMs &&
+        left.durationMs === right.durationMs &&
+        left.error === right.error
+    );
 }
 
 function mediaErrorMessage(error: unknown) {
@@ -278,4 +301,5 @@ export const subscribeCanvasAudioNode = (nodeId: string, listener: Listener) => 
 export const toggleCanvasAudio = (source: CanvasAudioSource) => canvasAudioPlayback.toggle(source);
 export const pauseCanvasAudio = (nodeId?: string) => canvasAudioPlayback.pause(nodeId);
 export const stopCanvasAudio = (nodeId?: string) => canvasAudioPlayback.stop(nodeId);
+export const resetCanvasAudioNode = (nodeId: string) => canvasAudioPlayback.resetNode(nodeId);
 export const seekCanvasAudio = (nodeId: string, timeMs: number, source?: CanvasAudioSource) => canvasAudioPlayback.seek(nodeId, timeMs, source);

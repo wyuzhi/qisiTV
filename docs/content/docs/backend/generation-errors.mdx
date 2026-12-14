@@ -68,8 +68,8 @@ BeefTV 官方算力托管媒体任务（图片、视频、音频与放大）的�
 | `input_inaccessible` | url error、素材无法读取 | 检查素材 | 否 |
 | `input_too_large` | 413、too large | 压缩或更换素材 | 否 |
 | `model_missing` | 404、model_not_found | 检查模型名和渠道 | 否 |
-| `throttled` | 429 且非额度码 | 稍后重试 | 可稍后 |
-| `concurrency` | 渠道并发槽位 | 等待已有任务 | 可稍后 |
+| `throttled` | 429 且非额度/并发码、`external_api_ipm_limit_reached`、`external_api_rpm_limit_reached` | 稍后重试 | 可稍后 |
+| `concurrency` | 渠道并发槽位、`user_concurrency_limit_reached`、`external_api_concurrency_limit_reached` | 等待已有任务 | 可稍后 |
 | `provider_unavailable` | 5xx、HTML 网关页 | 稍后重试 | 可稍后 |
 | `reference_upload_failed` | 提交前参考素材上传或对象存储拒绝（含 S3/COS 细分错误码） | 按具体存储/网络提示修正后主动重试 | 否（允许手动重试） |
 | `network` | 连接失败 | 检查网络并核对原任务 | 否 |

@@ -68,7 +68,7 @@ func (r *Repository) DeleteDetachedResources(resources []model.Resource, deletio
 		}
 		if !skipDocumentScan {
 			for userID, ids := range idsByUser {
-				if err := guardReferenceDocuments(tx, userID, "", ids, false); err != nil {
+				if err := guardReferenceDocuments(tx, userID, "", ids); err != nil {
 					return err
 				}
 			}

@@ -13,7 +13,8 @@ import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { fitNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { attachOwnedDepthCaptureResult, recoverOwnedDepthCaptureNode, recoverOwnedDepthCaptureNodes } from "@/lib/canvas/canvas-depth-recover";
-import { findCloudDepthCaptureTool, runCloudDepthCaptureOnCanvas } from "@/lib/canvas/canvas-cloud-depth-capture";
+import { confirmCloudDepthCaptureTool } from "@/components/canvas/canvas-depth-capture-picker";
+import { listReadyCloudDepthCaptureTools, runCloudDepthCaptureOnCanvas } from "@/lib/canvas/canvas-cloud-depth-capture";
 import { depthCaptureTaskMetadata, depthCaptureWaitFailureMetadata } from "@/lib/canvas/canvas-depth-capture";
 import { captureVideoFrames, resolveVideoFramePresetTimeMs } from "@/lib/canvas/canvas-video-frame";
 import { resolveCanvasVideoDurationMs } from "@/lib/canvas/canvas-video-duration";
@@ -38,6 +39,7 @@ import { useConfigStore } from "@/stores/use-config-store";
 import type { StartCanvasUploadStatus } from "./use-canvas-upload";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import type { createCanvasMediaOperation } from "./canvas-media-operation";
+import { runCanvasVideoSplitShots } from "./canvas-video-split-shots";
 
 const NODE_STATUS_LOADING = "loading" as const;
 const NODE_STATUS_SUCCESS = "success" as const;
@@ -73,7 +75,7 @@ export function useCanvasVideoTools({
     const [frameDialogNodeId, setFrameDialogNodeId] = useState<string | null>(null);
     const [extractingVideoFramesNodeId, setExtractingVideoFramesNodeId] = useState<string | null>(null);
     const [mergeVideoProgress, setMergeVideoProgress] = useState<MergeVideoProgress | null>(null);
-    const [segmentRunningMode, setSegmentRunningMode] = useState<"audio" | null>(null);
+    const [segmentRunningMode, setSegmentRunningMode] = useState<"audio" | "split_shots" | null>(null);
     const segmentRunningRef = useRef(false);
     const [inlineVideoEditor, setInlineVideoEditor] = useState<{ nodeId: string; mode: "trim" | "retake" } | null>(null);
     const [inlineTrimRunning, setInlineTrimRunning] = useState(false);
@@ -216,13 +218,19 @@ export function useCanvasVideoTools({
 
     const depthCaptureNode = useCallback(async (node: CanvasNodeData) => {
         const configState = useConfigStore.getState();
-        const cloudTool = findCloudDepthCaptureTool(configState.config, configState.isAiConfigReady);
-        if (cloudTool) {
+        const readyCloudTools = listReadyCloudDepthCaptureTools(configState.config, configState.isAiConfigReady);
+        let selectedCloudTool = readyCloudTools.length === 1 ? readyCloudTools[0] : null;
+        if (readyCloudTools.length > 1) {
+            const choice = await confirmCloudDepthCaptureTool(modal, readyCloudTools);
+            if (!choice || projectIdRef.current !== projectId || !nodesRef.current.some(item => item.id === node.id)) return;
+            if (choice.kind === "cloud") selectedCloudTool = choice.tool;
+        }
+        if (selectedCloudTool) {
             await runCloudDepthCaptureOnCanvas({
                 projectId,
                 projectIdRef,
                 sourceNode: node,
-                tool: cloudTool,
+                tool: selectedCloudTool,
                 baseConfig: configState.config,
                 nodesRef,
                 connectionsRef,
@@ -785,6 +793,40 @@ export function useCanvasVideoTools({
         });
     }, [beginMediaOperation, pageUi, message, runExtractVideoAudio, setSegmentRunningMode]);
 
+    // 本地 FFmpeg 程序化自动拆镜：直接复用后端 canvas.video.split_shots 生成子视频、关键帧与分镜表。
+    const splitVideoShotsFromNode = useCallback((node: CanvasNodeData) => {
+        const operation = beginMediaOperation();
+        if (!operation.isCurrent()) return;
+        if (!node.metadata?.content && !node.metadata?.storageKey) {
+            message.warning("视频节点为空，无法自动拆镜");
+            return;
+        }
+        if (!canUseNativeVideoEditTools()) {
+            message.warning("自动拆镜需要本机 FFmpeg。请先保存画布，在「本机引擎」中连接后重试。");
+            return;
+        }
+        if (segmentRunningRef.current) return;
+        segmentRunningRef.current = true;
+        setSegmentRunningMode("split_shots");
+        pageUi.getState().setHoveredNodeId(null);
+        pageUi.getState().setToolbarNodeId(null);
+        return runCanvasVideoSplitShots({
+            projectId,
+            node,
+            operation,
+            pageUi,
+            startUploadStatus,
+            message,
+            modal,
+        }).finally(() => {
+            operation.dispose();
+            if (operation.isCurrent()) {
+                segmentRunningRef.current = false;
+                setSegmentRunningMode(null);
+            }
+        });
+    }, [beginMediaOperation, message, modal, pageUi, projectId, setSegmentRunningMode, startUploadStatus]);
+
     const mergeVideosByIds = useCallback(async (videoNodeIds: string[]) => {
         const operation = beginMediaOperation();
         if (!operation.isCurrent()) return;
@@ -866,7 +908,7 @@ export function useCanvasVideoTools({
 
     return {
         clearDeletedVideoNodes, videoCropNodeId, setVideoCropNodeId, cropVideoNode, depthCaptureNode, retryDepthCaptureNode,
-        recoverDepthCaptureNodes, closeFrameDialog, extractAudioFromVideo, extractVideoFrameAt, extractVideoFrames,
+        recoverDepthCaptureNodes, closeFrameDialog, extractAudioFromVideo, splitVideoShotsFromNode, extractVideoFrameAt, extractVideoFrames,
         extractingVideoFramesNodeId, frameDialogNodeId, setFrameDialogNodeId, mergeSelectedVideos, mergeVideosByIds,
         mergeVideoProgress, segmentRunningMode, inlineVideoEditor, inlineTrimRunning,
         openInlineVideoTrim, openInlineVideoRetake, openVideoCrop, closeInlineVideoTrim, confirmInlineVideoTrim, confirmInlineVideoSplit,

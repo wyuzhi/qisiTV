@@ -8,6 +8,8 @@ export const canvasThemes = {
             dot: "rgba(0,0,0,.80)",
             line: "rgba(0,0,0,.80)",
             selectionFill: "rgba(17,17,17,.10)",
+            alphaCheckerA: "#d8d8de",
+            alphaCheckerB: "#ececf0",
         },
         node: {
             label: "#4b5563",
@@ -78,6 +80,8 @@ export const canvasThemes = {
             dot: "rgba(175,175,175,.24)",
             line: "rgba(175,175,175,.24)",
             selectionFill: "rgba(255,255,255,.12)",
+            alphaCheckerA: "#54545a",
+            alphaCheckerB: "#6a6a71",
         },
         node: {
             label: "#a3a3a3",

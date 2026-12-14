@@ -1,87 +1,70 @@
 ---
 name: beeftv-ecosystem
-description: 当用户要求在 BeefTV 中配置第三方 API（直接提供 API Key 与接口文档/文档链接）、编写并安装自定义声明式协议插件、配置联网搜索、安装社区插件或市场/GitHub 技能，或创建/更新带辅助文件的私人技能时使用。内置助手与外部 MCP 均适用。
+description: 在 BeefTV 中接入第三方模型 API、编写并排错自定义声明式协议插件、配置联网搜索与管理插件/技能生态。当用户提供 API Key 与第三方接口文档（文本、文件或 URL）、需要适配全新私有异步/同步协议、修复已装自定义协议插件轮询或解析失败、或安装社区插件与技能时使用。不适合普通画布创作出图写提示词（走 beeftv-canvas 或模型提示词技能）、画布界面与快捷键答疑（走 beeftv-canvas-guide）、审片与剪辑交付（走 beeftv-media-review / beeftv-timeline-deliver）或修改 BeefTV 宿主源码。
+metadata:
+  short-description: 第三方 API 接入、协议插件编写与生态配置
+  sunny_skill_type: contract
 ---
 
-# BeefTV 开放生态与第三方接入工作法
+# BeefTV 开放生态与第三方 API 接入工作法
 
-这份技能指导内置创作助手与外部 MCP Agent 安全、准确地完成第三方模型接入、协议插件编写、联网搜索配置以及插件/技能生态管理。所有配置与用户安装的插件/技能均保存在工作区独立数据目录中，客户端升级和存储目录迁移后自动保留。
+这份技能指导内置创作助手与外部 MCP Agent 安全、准确地完成第三方模型接入、声明式协议插件编写与排错、联网搜索配置及插件/技能管理。
 
-## 1. 用户丢 API Key + 第三方文档：一键配好模型渠道
+## 适用边界与不适用场景
 
-按以下顺序执行，不凭猜测填地址或模型名：
+- **适用**：配置第三方 API 渠道、把任意私有 HTTP API 封装成 `custom-*` 声明式协议插件、修复自定义协议轮询/解析问题、配置联网搜索、安装/起草技能与插件。
+- **不适用（跳过本技能）**：只做普通画布创作或写模型提示词、回答界面操作问题、剪辑审片，或要求修改 BeefTV 本身客户端代码。
 
-1. **读完整文档**：
-   - 用户直接粘贴了文档：提取 Base URL、鉴权方式、接口路径、模型 ID 与支持能力（`text` / `image` / `video` / `audio`）。
-   - 用户附带了 PDF / Word / Markdown / TXT 文件：先用 `file.read` 分页读完。
-   - 用户提供了文档网址（URL）：直接调 `web.fetch` 读取公开文档（无需额外搜索 Key，超长文档按 `nextOffset` 翻页）；需要查找最新官方文档时用 `web.search`。
-2. **先查现有渠道与内置 50+ 协议**：
-   - 调 `workspace.channel.list` 查看已有渠道和全部可用协议（OpenAI 兼容、Anthropic、Gemini、火山、腾讯、Kling、Fal、MiniMax、xAI 等）。
-   - 若第三方兼容现有协议：
-     - 调 `workspace.channel.probe` 校验请求地址并尝试拉取上游 `/models` 列表（不写入磁盘，不回显密钥）。
-     - 调 `workspace.channel.upsert` 增量新增或更新该渠道（自动保留其他渠道与未改动密钥；按需通过 `setAsDefault` 设为默认文本/生图/生视频/音频模型）。
-   - **重要安全原则**：回复和总结中绝不复述用户提供的明文 API Key。内置助手调用 `workspace.channel.upsert` 时会自动弹出本地确认卡片，等用户点击「确认执行」后立即生效。
+## 1. 接入第三方 API 的标准顺序（绝不盲猜）
 
-## 2. 第三方是全新私有协议：现场编写声明式协议插件并热加载
+1. **读完原始文档**：
+   - 用户直接贴了文档：提炼 Base URL、鉴权方式、各能力接口路径、请求参数、异步轮询方式，以及**进行中 / 完成态 / 失败态的真实 JSON 返回示例**。
+   - 用户附带文件：用 `file.read` 分页读完；给了网址：用 `web.fetch` 读取（超长按 `nextOffset` 翻页）；需查公开文档：用 `web.search`。
+   - **缺关键信息就先问**：若文档缺失轮询接口或完成态返回 JSON 字段，先请用户补充，不凭猜测编造字段名。
+2. **先查内置 50+ 协议，能复用就不造新插件**：
+   - 调 `workspace.channel.list` 查看已有渠道与内置协议（OpenAI 兼容、Anthropic、Gemini、火山、腾讯、Kling、Fal、MiniMax、xAI 等）。
+   - 若已兼容：先调 `workspace.channel.probe` 校验地址与模型列表，再调 `workspace.channel.upsert` 增量写入（自动保留其他渠道与未改动密钥，用户点击确认卡后生效）。
+3. **全新私有协议：按「读规范 -> 写清单 -> 全链路离线试跑 -> 安装」四步闭环**：
+   - **第一步：先读规范与范本**：用 `skill.file` 读取本技能的 `references/protocol-manifest-guide.md` 与对应模板（`templates/sync-image.json`、`templates/async-post-poll.json` 或 `templates/async-get-poll.json`）。如需参考复杂官方写法，调 `plugin.protocol.inspect` 查看内置协议完整清单（例如 `kling-image`、`volcengine-jimeng-image`、`dashscope-qwen-image`、`google-gemini-veo`），**禁止**猜测 `/files/manifest.json` 路径。
+   - **第二步：编写 `beeftv.plugin/v3` 清单**：
+     - 插件 ID 与每个 `providers[].id` 必须以 `custom-` 开头（仅小写字母、数字和连字符）。
+     - 严守核心语法红线（细则见 `references/protocol-manifest-guide.md`）：
+       1. `{{taskId}}` 仅在 `path` 字符串生效；在 `poll.body` 或 `poll.query` 中传任务 ID 必须写 `{"$ref": "taskId"}`。
+       2. `response` 表达式字段（`taskId`/`status`/`images`/`videos`/`audios`/`message`）里的 `$ref` 必须以 **`response.`** 开头；路径数组字段（`taskIdPaths`/`statusPaths`/`resultUrlPaths`/`errorPaths`/`messagePaths`）**不能带 `response.` 前缀**。
+       3. 非标准状态词（不在内置白名单）必须用 `$switch` 映射为 `pending` / `processing` / `succeeded` / `failed`。
+       4. 若上游在 `HTTP 200` 中用 `code`/`error` 报业务错，必须声明 `errorPaths` 与 `successCodes`（如 `[0, 200]` 或 `[1]`）。
+       5. 若 `baseUrl` 不含 `/v1` 而文档路径自带完整前缀（如 `/api/external/v1/...`），按需设 `"originPath": true` 或把公共前缀放进 `baseUrl`，避免自动拼出多余 `/v1`。
+   - **第三步：离线校验 + 带样例全链路试跑（必须清零告警）**：
+     - 调 `plugin.protocol.validate` 校验语法与字段合法性。
+     - 调 `plugin.protocol.try`，传入测试 `model`、`prompt`、`baseUrl`、参数（`resolution`/`aspectRatio`/`duration` 等），以及文档里的 **`sampleCreateResponse`** 与完成态 **`samplePollResponse`**。
+     - 逐项核对 `url`、`body`、`pollPreview`（确认 `taskId` 确实落进请求）、`parsedCreate.taskId`、`parsedPoll.status == "succeeded"`、产出媒体数量 `> 0`，且 **`warnings` 为空**；若有告警或解析为空，先改清再安装。
+   - **第四步：热安装并配好渠道**：
+     - 调 `plugin.protocol.install`（用户确认后立即热加载，升级保留）。
+     - 调 `workspace.channel.upsert` 写入渠道和 `modelProfiles`（显式指定 `protocol: "custom-..."` 与 `capability`）。
+     - 若第三方图生视频/参考生图接口要求公网 URL 而拒绝 data URL，提醒用户并可用 `canvas.ui.control(action="open_settings", settingsSection="storage")` 打开统一设置中心「存储与缓存 → 高级选项 → 参考素材对象存储」配置 S3 / 腾讯云 COS / Cloudflare R2。
 
-当现有 50+ 协议无法匹配第三方文档时，按三步离线验证后再安装：
+## 2. 排错已安装的自定义协议（看线索、不盲改）
 
-1. **编写 `beeftv.plugin/v2` 清单**：
-   - 插件 ID 与 provider ID 必须使用 `custom-` 前缀（仅小写字母、数字和连字符，例如 `custom-acme-video`），确保永远不与未来官方内置插件冲突。
-   - 最小合法同步生图模板：
-     ```json
-     {
-       "apiVersion": "beeftv.plugin/v2",
-       "id": "custom-vendor-image",
-       "name": "Vendor Image API",
-       "version": "1.0.0",
-       "description": "第三方声明式生图协议插件",
-       "permissions": ["generation.run"],
-       "configuration": {
-         "fields": [
-           { "name": "apiKey", "type": "secret", "label": "API Key", "required": true }
-         ]
-       },
-       "contributes": {
-         "providers": [
-           {
-             "id": "custom-vendor-image",
-             "label": "Vendor Image",
-             "capabilities": ["image"],
-             "scopes": ["user.custom-channel", "canvas", "creation", "agent"],
-             "baseUrl": "https://api.vendor.example/v1",
-             "auth": { "type": "bearer", "field": "apiKey" },
-             "create": {
-               "method": "POST",
-               "path": "/images/generate",
-               "body": {
-                 "model": { "$ref": "request.model" },
-                 "prompt": { "$ref": "request.prompt" }
-               }
-             },
-             "response": {
-               "images": { "$ref": "response.data.0.url" }
-             }
-           }
-         ]
-       }
-     }
-     ```
-   - 异步轮询任务只需在 provider 中补充 `poll: { "method": "GET", "path": "/tasks/{{taskId}}" }` 以及 `response.taskId`、`response.status`、`response.videos` / `response.images` / `response.audios` 映射表达式（可参考 `plugin.catalog` 查看现有官方协议的写法）。
-2. **离线校验与试跑（必须先过）**：
-   - 调 `plugin.protocol.validate` 校验清单语法与字段完整性。
-   - 调 `plugin.protocol.try` 传入测试 `model`、`prompt`、`baseUrl`、`options`，逐项核对生成的 `method`、`url`、`headers`、`body`、`auth` 是否与第三方文档完全一致（离线执行，不发网络请求也不消耗额度）。
-3. **热安装并配好渠道**：
-   - 调 `plugin.protocol.install`（用户确认后打包为 `.beeftv-plugin` 装入工作区并立即生效，无需重启，升级保留）。
-   - 随后调 `workspace.channel.upsert` 将新渠道与模型（在 `modelProfiles` 中指定 `protocol: "custom-..."`）配置完成。
+1. 调 `task.get` 读取失败任务的 `error` 与 `failureDiagnostics`（含脱敏后的上游报错与 `响应字段：...` 结构骨架）。
+2. 调 `plugin.protocol.inspect` 回读已装 `custom-*` 插件的完整清单。
+3. 对照真实响应字段修正 `poll` / `response`，**版本号递增**（如 `1.0.2 -> 1.0.3`），带真实样例重跑 `plugin.protocol.try` 确认通过后再 `plugin.protocol.install`。
+4. **旧任务不热加载新插件**：若画布上还有旧的卡住任务，先调 `task.cancel` 取消旧任务，再发起新的测试提案让用户确认执行。
 
-## 3. 联网搜索配置
+## 3. 联网搜索与社区生态
 
-- 需要实时查资料时先用 `web.search`；已知公开网页链接时直接用 `web.fetch`。
-- 若用户丢来 DeepSeek 官方搜索 Key、Tavily、Exa 或兼容 `/v1/tools/search` 接口配置，调 `workspace.web_search.configure`（可选 `test: true` 保存后立即测通；DeepSeek 官方搜索接口地址留空默认 `https://api.deepseek.com/v1`）。
+- **联网搜索**：查资料用 `web.search` / `web.fetch`；配置搜索 Key 用 `workspace.web_search.configure`（可选 `test: true`）。
+- **社区插件与技能**：找插件用 `plugin.catalog` / `plugin.market.search` + `plugin.install`；找技能用 `skill.market.search` / `skill.market.get` + `skill.market.install` 或 `skill.github.install`；写私人技能用 `skill.draft`（支持 `files` 附带 `references/*` / `templates/*`），投稿走 `skill.publish.prepare`。
 
-## 4. 社区插件与技能生态
+## 输出契约（Output Contract）
 
-- **查找并安装插件**：先调 `plugin.catalog` 看已装插件，或 `plugin.market.search` 搜精选社区插件，再调 `plugin.install`（支持市场插件 ID、npm 包名、`github:owner/repo` 或 `.tgz` 地址）。
-- **查找并安装技能**：调 `skill.market.search` / `skill.market.get` 后用 `skill.market.install` 安装市场技能；或直接用 `skill.github.install` 从 GitHub 仓库安装。
-- **编写或更新私人技能**：调 `skill.draft` 创建新技能（或传 `skillId` 更新已有私人技能），可通过 `files` 附带 `references/*.md`、`scripts/*` 等多文件；如需公开投稿，再走 `skill.publish.prepare` 由用户在桌面界面确认上传。
+每次完成第三方接入或协议插件修复后，向用户交付：
+- **安全红线**：回复、总结与清单中绝不回显用户提供的明文 API Key / Token。
+- **配置与验证结果**：说明复用的内置协议或安装的 `custom-*` 插件 ID/版本、绑定的模型列表，以及 `plugin.protocol.try` 对 `create`、`pollPreview`、`parsedCreate`、`parsedPoll` 的实测验证结论（若未测或有未解告警必须明说）。
+- **下一步动作**：提示用户在确认卡点击「确认执行」，以及实测前是否需取消旧任务。
+
+## 随包参考与模板（按需用 `skill.file` 读取）
+
+- `references/protocol-manifest-guide.md`：声明式协议完整字段、变量、表达式运算符、状态白名单与避坑速查。
+- `templates/sync-image.json`：同步生图最小标准模板。
+- `templates/async-post-poll.json`：异步 `POST` 轮询标准模板（含 `originPath`、`$ref: taskId`、`$switch`、`errorPaths`/`successCodes`）。
+- `templates/async-get-poll.json`：异步 `GET` 轮询标准模板（路径占位与 Query 两种传参）。

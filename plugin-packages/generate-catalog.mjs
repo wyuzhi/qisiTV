@@ -793,6 +793,7 @@ add({
 const agnesFrameImages = mediaWithRoles("request.images", ["first_frame", "last_frame"]);
 const agnesReferenceImages = mediaWithRoles("request.images", ["reference_image", "subject_reference", "style_reference"]);
 const agnesReferenceMode = { $or: [gt(len(agnesReferenceImages), 0), gt(len(ref("request.videos")), 0), gt(len(ref("request.audios")), 0)] };
+const agnesKeyframeMode = and({ $not: agnesReferenceMode }, gt(len(ref("request.images")), 0));
 const agnesModelBase = lower(trim(last(split(trim(ref("request.model")), "/"))));
 
 add({
@@ -813,7 +814,7 @@ add({
     model: ref("request.model"), prompt: ref("request.prompt"),
     mode: conditional(agnesReferenceMode, "reference", conditional(gt(len(ref("request.images")), 0), "keyframe", "text")),
     seconds: { $toString: ref("request.duration") }, size: { $upper: coalesce(ref("request.resolution"), "720P") },
-    aspect_ratio: coalesce(ref("request.aspectRatio"), "16:9"), n: coalesce(ref("request.output.count"), 1),
+    aspect_ratio: conditional(agnesKeyframeMode, null, coalesce(ref("request.aspectRatio"), "16:9")), n: coalesce(ref("request.output.count"), 1),
     first_frame: conditional({ $not: agnesReferenceMode }, omit(coalesce(firstMediaFieldWithRoles("request.images", ["first_frame"], "value"), first(map(sorted(ref("request.images")), "media", ref("media.value"))))), null),
     last_frame: conditional({ $not: agnesReferenceMode }, omit(firstMediaFieldWithRoles("request.images", ["last_frame"], "value")), null),
     images: conditional(agnesReferenceMode, omit(map(sorted(ref("request.images")), "media", ref("media.value"))), null),

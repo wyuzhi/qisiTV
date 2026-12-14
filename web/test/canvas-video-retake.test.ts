@@ -32,14 +32,31 @@ const video: CanvasNodeData = {
     metadata: { model: "beeftv::seedance-2.5", storageKey: "resource:video", durationMs: 4000, status: "success", vquality: "1080p" },
 };
 
-test("offers retake only for a completed Seedance 2.5 video", () => {
+test("offers retake for any completed video when workspace has an inpaint-capable model", () => {
     expect(canvasVideoRetakeModel(video, config)).toBe("beeftv::seedance-2.5");
-    expect(canvasVideoRetakeModel({ ...video, metadata: { ...video.metadata, model: "beeftv::seedance-2.0" } }, config)).toBeUndefined();
+    // Uploaded videos and videos from other models (e.g. Seedance 2.0 / HappyWan) also unlock retake via configured inpaint model.
+    expect(canvasVideoRetakeModel({ ...video, metadata: { ...video.metadata, model: undefined } }, config)).toBe("beeftv::seedance-2.5");
+    expect(canvasVideoRetakeModel({ ...video, metadata: { ...video.metadata, model: "beeftv::seedance-2.0" } }, config)).toBe("beeftv::seedance-2.5");
+    // Disabled when no configured video model declares inpaint.
+    const noInpaintConfig = {
+        ...config,
+        channels: [createModelChannel({
+            id: "beeftv",
+            scope: "system",
+            pinned: true,
+            credentialRef: "beeftv",
+            baseUrl: "https://beeftv.cn/v1",
+            interfaceType: "newapi",
+            models: ["seedance-2.0"],
+            modelProfiles: [{ model: "seedance-2.0", capability: "video", protocol: "newapi" }],
+        })],
+    };
+    expect(canvasVideoRetakeModel(video, noInpaintConfig)).toBeUndefined();
     expect(canvasVideoRetakeModel({ ...video, metadata: { ...video.metadata, status: "loading" } }, config)).toBeUndefined();
     expect(canvasVideoRetakeModel({ ...video, metadata: { ...video.metadata, storageKey: "" } }, config)).toBeUndefined();
 });
 
-test("one selected interval becomes the edit prompt and result provenance", () => {
+test("one selected interval becomes the edit prompt with end-boundary restoration and result provenance", () => {
     const range = { startMs: 1234, endMs: 2987 };
     const result = buildCanvasVideoRetake(video, config, range, 4000, "  抬起头  ");
     expect(result?.metadata).toMatchObject({
@@ -47,6 +64,7 @@ test("one selected interval becomes the edit prompt and result provenance", () =
         videoRetakeSourceNodeId: video.id, videoRetakeSegments: [range], draft: "false",
     });
     expect(result?.metadata.prompt).toContain("00:01.234–00:02.987");
+    expect(result?.metadata.prompt).toContain("00:02.987 结束点之后自然恢复");
     expect(result?.metadata.prompt).toContain("抬起头");
     expect(result?.metadata.prompt).toContain("@视频1");
     expect(buildCanvasVideoRetake(video, config, range, 4000, " ")).toBeUndefined();

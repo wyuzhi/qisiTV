@@ -12,7 +12,7 @@ import (
 
 func (r *Repository) PluginPlatformState(pluginID string) (*model.PluginPlatformState, error) {
 	var state model.PluginPlatformState
-	if err := r.db.First(&state, "plugin_id = ?", pluginID).Error; err != nil {
+	if err := r.reader().First(&state, "plugin_id = ?", pluginID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -23,7 +23,7 @@ func (r *Repository) PluginPlatformState(pluginID string) (*model.PluginPlatform
 
 func (r *Repository) PluginPlatformStates() ([]model.PluginPlatformState, error) {
 	var states []model.PluginPlatformState
-	err := r.db.Order("plugin_id asc").Find(&states).Error
+	err := r.reader().Order("plugin_id asc").Find(&states).Error
 	return states, err
 }
 
@@ -49,7 +49,7 @@ func (r *Repository) DeletePluginStates(pluginID string) error {
 
 func (r *Repository) LookupSystemSetting(key string) (*model.SystemSetting, error) {
 	var setting model.SystemSetting
-	if err := r.db.First(&setting, "key = ?", key).Error; err != nil {
+	if err := r.reader().First(&setting, "key = ?", key).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -91,7 +91,7 @@ func (r *Repository) CommitPluginRegistry(settingKey, valueJSON string, platform
 
 func (r *Repository) UserPluginState(userID string, pluginID string) (*model.UserPluginState, error) {
 	var state model.UserPluginState
-	if err := r.db.First(&state, "user_id = ? AND plugin_id = ?", userID, pluginID).Error; err != nil {
+	if err := r.reader().First(&state, "user_id = ? AND plugin_id = ?", userID, pluginID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -102,7 +102,7 @@ func (r *Repository) UserPluginState(userID string, pluginID string) (*model.Use
 
 func (r *Repository) UserPluginStates(userID string) ([]model.UserPluginState, error) {
 	var states []model.UserPluginState
-	err := r.db.Where("user_id = ?", userID).Order("plugin_id asc").Find(&states).Error
+	err := r.reader().Where("user_id = ?", userID).Order("plugin_id asc").Find(&states).Error
 	return states, err
 }
 
@@ -123,7 +123,7 @@ func (r *Repository) EnabledPluginUserCounts() (map[string]int64, error) {
 		Count    int64
 	}
 	var rows []countRow
-	if err := r.db.Model(&model.UserPluginState{}).
+	if err := r.reader().Model(&model.UserPluginState{}).
 		Select("plugin_id, COUNT(*) AS count").
 		Where("enabled = ?", true).
 		Group("plugin_id").

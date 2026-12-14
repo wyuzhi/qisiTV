@@ -197,6 +197,9 @@ func ValidateManifest(manifest Manifest) error {
 		if err := validateProviderSurface(provider); err != nil {
 			return err
 		}
+		if _, err := validateProviderOperations(provider.Operations, provider.Capabilities); err != nil {
+			return fmt.Errorf("provider %q: %w", provider.ID, err)
+		}
 		if _, err := validatePassthroughMediaSchemes(provider.PassthroughMediaSchemes); err != nil {
 			return fmt.Errorf("provider %q: %w", provider.ID, err)
 		}
@@ -289,6 +292,56 @@ func validateProviderSurface(provider ManifestProvider) error {
 	return nil
 }
 
+var allowedProviderOperationCapabilities = map[string][]Capability{
+	"stem_separation":   {CapabilityAudio},
+	"video_dubbing":     {CapabilityAudio},
+	"video_translation": {CapabilityVideo},
+	"depth_capture":     {CapabilityVideo},
+	"upscale":           {CapabilityImage, CapabilityVideo},
+	"subtitle_erase":    {CapabilityVideo},
+	"watermark_erase":   {CapabilityVideo},
+	"privacy_protect":   {CapabilityVideo},
+	"transcription":     {CapabilityAudio},
+}
+
+func validateProviderOperations(operations []string, capabilities []Capability) ([]string, error) {
+	if len(operations) == 0 {
+		return nil, nil
+	}
+	capSet := make(map[Capability]bool, len(capabilities))
+	for _, capability := range capabilities {
+		capSet[capability] = true
+	}
+	seen := make(map[string]bool, len(operations))
+	normalized := make([]string, 0, len(operations))
+	for _, raw := range operations {
+		op := strings.ToLower(strings.TrimSpace(raw))
+		if op == "" {
+			return nil, fmt.Errorf("operation name must not be empty")
+		}
+		allowedCaps, known := allowedProviderOperationCapabilities[op]
+		if !known {
+			return nil, fmt.Errorf("unsupported protocol operation %q", raw)
+		}
+		compatible := false
+		for _, allowed := range allowedCaps {
+			if capSet[allowed] {
+				compatible = true
+				break
+			}
+		}
+		if !compatible {
+			return nil, fmt.Errorf("operation %q is incompatible with capabilities %v", op, capabilities)
+		}
+		if seen[op] {
+			continue
+		}
+		seen[op] = true
+		normalized = append(normalized, op)
+	}
+	return normalized, nil
+}
+
 func normalizeManifest(manifest *Manifest) error {
 	if manifest == nil {
 		return fmt.Errorf("plugin manifest is missing")
@@ -311,6 +364,11 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	manifest.Metadata.ID = provider.ID
 	manifest.Metadata.Categories = provider.Capabilities
 	manifest.Metadata.Scopes = provider.Scopes
+	if operations, err := validateProviderOperations(provider.Operations, provider.Capabilities); err != nil {
+		return err
+	} else {
+		manifest.Metadata.Operations = operations
+	}
 	manifest.Metadata.Parameters = provider.Parameters
 	manifest.Metadata.Create = operationSummary(provider.Create)
 	manifest.Metadata.Poll = operationSummaryPtr(provider.Poll)

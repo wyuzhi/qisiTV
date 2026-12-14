@@ -21,6 +21,7 @@ import { buildLibTVVideoSourceUrl } from "@/lib/canvas/libtv-import";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { formatBytes } from "@/lib/image-utils";
+import { canvasNodeSupportsTransparency } from "@/lib/media-transparency";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { canvasImagePreviewSize, subscribeDevicePixelRatio } from "@/lib/canvas/canvas-image-preview-blob";
 import { isVideoHoverPreviewAllowed, useCanvasMemoryMode } from "@/lib/canvas/canvas-memory-policy";
@@ -51,6 +52,7 @@ import { CanvasNodeGenerationProgress } from "./canvas-node-generation-progress"
 import { CompareNodeContent } from "./nodes/compare-node";
 import { ColorGradeNodeContent } from "./nodes/color-grade-node";
 import { PanoramaNodeContent } from "./nodes/panorama-node";
+import { CanvasReversePromptBar } from "./canvas-reverse-prompt-bar";
 
 function LegacyDocumentNodeContent({ node, theme }: CanvasNodeContentProps) {
     const content = node.metadata?.content?.trim() || "";
@@ -338,17 +340,20 @@ function UnknownNodeContent({ theme }: Pick<CanvasNodeContentProps, "theme">) {
     return <div className="flex h-full w-full items-center justify-center text-sm" style={{ color: theme.node.placeholder }}>未知节点</div>;
 }
 
-function TextContent({ node, theme, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing }: CanvasNodeContentProps) {
+function TextContent({ node, theme, projectId, readOnly, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing }: CanvasNodeContentProps) {
     const fontSize = node.metadata?.fontSize || 14;
     const textStyle = { fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" } as CSSProperties;
     const richTextHTML = useMemo(() => canvasRichTextHTML(node.metadata?.richText), [node.metadata?.richText]);
+    const hasReversePromptBar = Boolean(node.metadata?.videoReversePrompt?.factIR);
 
     return (
-        <div className="flex h-full w-full flex-col overflow-hidden pt-10">
+        <div className={`flex h-full w-full flex-col overflow-hidden ${hasReversePromptBar ? "pt-0" : "pt-10"}`}>
+            {hasReversePromptBar ? <CanvasReversePromptBar node={node} theme={theme} projectId={projectId} readOnly={readOnly} /> : null}
+            <div className="min-h-0 flex-1 overflow-hidden">
             {isEditingContent ? (
                 <CanvasResourceMentionTextarea
                     ref={textareaRef}
-                    className="thin-scrollbar m-0 block h-full w-full resize-none appearance-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent px-4 pb-4 pt-0 font-mono outline-none select-text"
+                    className={`thin-scrollbar m-0 block h-full w-full resize-none appearance-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent px-4 pb-4 font-mono outline-none select-text ${hasReversePromptBar ? "pt-2.5" : "pt-0"}`}
                     style={textStyle}
                     value={node.metadata?.content || ""}
                     references={mentionReferences}
@@ -370,10 +375,11 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                     dangerouslySetInnerHTML={{ __html: richTextHTML }}
                 />
             ) : node.metadata?.content ? (
-                <div className="thin-scrollbar block h-full w-full select-text overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pb-4 pt-0 font-mono" style={textStyle} onWheel={(event) => event.stopPropagation()}>
+                <div className={`thin-scrollbar block h-full w-full select-text overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pb-4 font-mono ${hasReversePromptBar ? "pt-2.5" : "pt-0"}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>
                     {node.metadata.content}
                 </div>
             ) : <EmptyTextNodeContent theme={theme} />}
+            </div>
         </div>
     );
 }
@@ -558,12 +564,15 @@ function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlayRequest
         handleLoadedMetadata();
         if (!subtitleEntries.length) return () => video.removeEventListener("loadedmetadata", handleLoadedMetadata);
         const handleTimeUpdate = () => setCurrentTimeMs(Math.round(video.currentTime * 1000));
+        handleTimeUpdate();
         video.addEventListener("timeupdate", handleTimeUpdate);
+        video.addEventListener("seeked", handleTimeUpdate);
         return () => {
             video.removeEventListener("timeupdate", handleTimeUpdate);
+            video.removeEventListener("seeked", handleTimeUpdate);
             video.removeEventListener("loadedmetadata", handleLoadedMetadata);
         };
-    }, [node.id, node.width, node.height, node.metadata?.durationMs, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, compatible]);
+    }, [mediaActive, retryEpoch, node.id, node.width, node.height, node.metadata?.durationMs, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, compatible]);
 
     if (!node.metadata?.content) return <EmptyVideoContent theme={theme} />;
 
@@ -805,11 +814,12 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
 
     const historyItems = isBatchRoot ? [] : resolveCanvasNodeImageHistory(node);
     const activeHistoryIdx = activeImageHistoryIndex(node, historyItems);
+    const showAlphaChecker = Boolean(url && !error && canvasNodeSupportsTransparency(node));
 
     return (
         <CanvasHistoryStackFrame items={historyItems} activeIndex={activeHistoryIdx} theme={theme}>
             <BatchFrame batchPreviewNodes={batchPreviewNodes} batchCount={isBatchRoot ? batchCount : 0} batchExpanded={batchExpanded} batchOpening={batchOpening} batchRecovering={batchRecovering} theme={theme} onToggleBatch={onToggleBatch}>
-                <div ref={imageContainerRef} className="relative h-full w-full overflow-hidden rounded-[var(--node-radius)]">
+                <div ref={imageContainerRef} data-alpha-checker={showAlphaChecker ? "true" : undefined} className={`relative h-full w-full overflow-hidden rounded-[var(--node-radius)] ${showAlphaChecker ? "media-alpha-checker" : ""}`}>
                     {error ? (
                         <div role="status" aria-label="图片加载失败" className="flex size-full items-center justify-center text-center text-xs" style={{ background: theme.node.fill, color: theme.node.text }}>
                             <div data-canvas-live-scale className="flex flex-col items-center gap-2" style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))", transformOrigin: "center" }}>
@@ -847,7 +857,8 @@ function BatchPreviewImage({ node }: { node: CanvasNodeData }) {
     const ref = useRef<HTMLDivElement>(null);
     const nearViewport = useNearViewport(ref);
     const { url } = useNodeResourceUrl(node, nearViewport, 256);
-    return <div ref={ref} className="h-full w-full overflow-hidden rounded-[inherit]">{url ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full object-contain" draggable={false} /> : null}</div>;
+    const showAlphaChecker = Boolean(url && canvasNodeSupportsTransparency(node));
+    return <div ref={ref} className={`h-full w-full overflow-hidden rounded-[inherit] ${showAlphaChecker ? "media-alpha-checker media-alpha-checker-sm" : ""}`}>{url ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full object-contain" draggable={false} /> : null}</div>;
 }
 
 function BatchFrame({ batchCount, batchPreviewNodes, batchExpanded, batchOpening, batchRecovering, theme, onToggleBatch, children }: { batchCount: number; batchPreviewNodes?: CanvasNodeData[]; batchExpanded: boolean; batchOpening: boolean; batchRecovering: boolean; theme: CanvasTheme; onToggleBatch?: () => void; children: ReactNode }) {

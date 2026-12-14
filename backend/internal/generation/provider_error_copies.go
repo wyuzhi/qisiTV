@@ -37,7 +37,7 @@ var categoryCopies = map[FailureCategory]categoryCopy{
 	CategoryInputTooLarge:         {Reason: "参考素材过大", Action: "请压缩或更换素材后重试"},
 	CategoryModelMissing:          {Reason: "当前模型或接口不可用", Action: "请检查模型名称和渠道配置"},
 	CategoryThrottled:             {Reason: "请求过于频繁", Action: "请稍后再试"},
-	CategoryConcurrency:           {Reason: "同时进行的生成过多", Action: "请等待已有任务完成后再试"},
+	CategoryConcurrency:           {Reason: "同时进行的生成已达到并发上限", Action: "请等待已有任务完成后再试"},
 	CategoryProviderUnavailable:   {Reason: "模型服务暂时不可用", Action: "请稍后重试"},
 	CategoryReferenceUploadFailed: {Reason: "参考素材上传失败，" + unsentPreparationMarker, Action: "请检查对象存储配置和公开读取权限后重试"},
 	CategoryNetwork:               {Reason: "网络连接失败", Action: "请检查网络并核对原任务状态后，再决定是否重新生成"},

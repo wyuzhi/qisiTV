@@ -253,7 +253,9 @@ export function isGenerationTaskCancelled(error: unknown, signal?: AbortSignal) 
 
 function assertBackendRuntimeConfigured(config: AiConfig) {
     const requestConfig = resolveModelRequestConfig(config, config.model);
-    if (!requestConfig.channelId && !requestConfig.interfaceType && !requestConfig.credentialRef) throw new Error("当前模型还没选接口格式，请在模型设置里选择");
+    if (!requestConfig.channelId && !requestConfig.interfaceType && !requestConfig.credentialRef && requestConfig.mediaProtocolVersion !== "managed-media-v1") {
+        throw new Error("当前模型还没选接口格式，请在模型设置里选择");
+    }
 }
 
 function throwIfAborted(signal?: AbortSignal) {
@@ -550,12 +552,15 @@ export function backendProviderConfig(config: AiConfig) {
         videoScenePreset: resolvedScenePreset !== "none" ? resolvedScenePreset : undefined,
         videoArkPrivateAssetUpload: config.videoArkPrivateAssetUpload == null ? undefined : String(config.videoArkPrivateAssetUpload),
         audioVoice: config.audioVoice,
+        audioEmotion: config.audioEmotion,
         audioFormat: config.audioFormat,
         audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,
         audioInstructions: config.audioInstructions,
+        audioRefText: config.audioRefText,
+        audioLanguage: config.audioLanguage,
         systemPrompt: config.systemPrompt,
     };
     const modelProfile = resolveModelChannel(config, config.model).modelProfiles?.find((item) => item.model === requestConfig.model);
@@ -566,6 +571,7 @@ export function backendProviderConfig(config: AiConfig) {
         channelId: isBrowserWorkspace() ? resolveModelChannel(config, config.model).id : requestConfig.channelId,
         apiFormat: requestConfig.apiFormat,
         interfaceType: requestConfig.interfaceType,
+        mediaProtocolVersion: requestConfig.mediaProtocolVersion,
         baseUrl: requestConfig.baseUrl,
         referenceAssetOrigin: requestConfig.referenceAssetOrigin,
         referenceMediaTransport: requestConfig.referenceMediaTransport,

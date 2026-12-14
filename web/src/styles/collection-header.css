@@ -38,7 +38,7 @@
     min-height: 64px;
     align-items: center;
     gap: 0;
-    padding: 0;
+    padding: 0 0 0 var(--workspace-section-header-start, 0px);
 }
 
 .collection-header .assets-kind-tabs {

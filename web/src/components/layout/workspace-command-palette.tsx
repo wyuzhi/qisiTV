@@ -20,7 +20,7 @@ import { useNavigate } from "react-router";
 
 import { navigationTools } from "@/constant/navigation-tools";
 import { Kbd } from "@/components/ui/base/kbd";
-import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
+import { resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
@@ -29,7 +29,6 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
 import {
-    buildProjectMemberCanvasMap,
     projectPhaseRank,
     summarizeWorkspaceProjectActivity,
     useWorkspaceMultiProjectStore,
@@ -58,6 +57,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     const pluginCommandEntries = usePluginSlot("app.command");
     const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
     const localProjects = useCanvasStore((state) => state.projects);
+    const localFolders = useCanvasStore((state) => state.folders);
     const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
     const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
     const unreadCompletedIds = useWorkspaceMultiProjectStore((state) => state.unreadCompletedIds);
@@ -67,14 +67,13 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             const tool = navigationTools.find((item) => item.slug === slug);
             return { id: slug, title: tool?.label ?? slug, keywords, icon: tool?.icon ?? Home, to };
         };
+        const folderNameById = new Map(localFolders.map((folder) => [folder.id, folder.name]));
         const unreadSet = new Set(unreadCompletedIds);
-        const memberMap = buildProjectMemberCanvasMap(localProjects);
-        const projectEntries: PaletteEntry[] = listCanvasWorkspaceProjectRoots(localProjects)
+        const projectEntries: PaletteEntry[] = localProjects
             .map((project) => {
-                const rootId = canvasWorkspaceProjectId(project);
                 const activity = summarizeWorkspaceProjectActivity({
                     projectId: project.id,
-                    memberCanvasIds: memberMap.get(rootId) ?? [project.id],
+                    memberCanvasIds: [project.id],
                     sessionsByCanvas,
                     activeTasksByCanvas,
                     unreadSet,
@@ -88,13 +87,16 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                 return new Date(b.project.updatedAt).getTime() - new Date(a.project.updatedAt).getTime();
             })
             .map(({ project, activity }) => {
-                const subtitle = activity.subtitle || "画布项目";
+                const folderName = project.folderId ? folderNameById.get(project.folderId) : undefined;
+                const subtitle = folderName
+                    ? (activity.subtitle ? `${folderName} · ${activity.subtitle}` : folderName)
+                    : (activity.subtitle || "画布");
                 return {
                     id: `project:${project.id}`,
-                    title: project.title?.trim() || "未命名项目",
+                    title: resolveCanvasProjectDisplayTitle(project, localProjects),
                     subtitle,
                     statusPhase: activity.phase !== "idle" ? activity.phase : undefined,
-                    keywords: ["project", "canvas", "项目", "画布", subtitle],
+                    keywords: ["project", "canvas", "项目", "画布", ...(folderName ? [folderName] : []), subtitle],
                     icon: FolderKanban,
                     to: `/canvas/${encodeURIComponent(activity.targetCanvasId)}`,
                 };
@@ -162,7 +164,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                 "设置 · 提示词偏好",
                 "prompts",
                 FileText,
-                ["prompts", "reverse", "提示词", "反推", "反推指令"],
+                ["prompts", "agents", "agents.md", "slash", "提示词", "个性化", "快捷指令", "助手"],
             ),
             settingsEntry(
                 "settings:storage",
@@ -187,7 +189,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             ),
             ...pluginEntries,
         ];
-    }, [activeTasksByCanvas, localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
+    }, [activeTasksByCanvas, localFolders, localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();

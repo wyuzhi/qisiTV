@@ -1,9 +1,11 @@
 package task
 
 import (
+	"errors"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 )
@@ -75,6 +77,27 @@ type unreadableEvidenceFallbackStore interface {
 
 type batchProviderRequestIDStore interface {
 	LatestProviderRequestIDs(taskIDs []string) (map[string]string, error)
+}
+
+type byIDsStore interface {
+	ListByIDs(userID string, ids []string) ([]model.Task, error)
+}
+
+func normalizeTaskIDBatch(ids []string) []string {
+	cleaned := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		cleaned = append(cleaned, id)
+	}
+	return cleaned
 }
 
 func needsOutcomeProviderRequestID(task model.Task) bool {
@@ -151,6 +174,55 @@ func (s *Service) list(userID string, options ListOptions) ([]Summary, error) {
 	}
 	if s.deps.Present == nil {
 		return nil, unavailable()
+	}
+	if len(options.IDs) > 0 {
+		cleaned := normalizeTaskIDBatch(options.IDs)
+		if len(cleaned) == 0 {
+			return []Summary{}, nil
+		}
+		if len(cleaned) > MaxBatchTaskIDs {
+			return nil, kernel.BadAuthRequest("单次最多查询 100 个任务")
+		}
+		var tasks []model.Task
+		if fetcher, ok := s.store.(byIDsStore); ok {
+			rows, err := fetcher.ListByIDs(userID, cleaned)
+			if err != nil {
+				return nil, err
+			}
+			tasks = rows
+		} else {
+			tasks = make([]model.Task, 0, len(cleaned))
+			for _, id := range cleaned {
+				row, err := s.store.TaskForUser(userID, id)
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if row != nil {
+					tasks = append(tasks, *row)
+				}
+			}
+		}
+		if projectID := strings.TrimSpace(options.ProjectID); projectID != "" {
+			filtered := tasks[:0]
+			for _, row := range tasks {
+				if row.ProjectID == projectID {
+					filtered = append(filtered, row)
+				}
+			}
+			tasks = filtered
+		}
+		s.hydrateOutcomeProviderRequestIDs(tasks)
+		summaries, err := presentSummaries(s.deps.Present, tasks)
+		if err != nil {
+			return nil, err
+		}
+		if options.ActiveOnly {
+			return filterActiveTaskSummaries(summaries, 0), nil
+		}
+		return summaries, nil
 	}
 	if !options.ActiveOnly {
 		tasks, err := s.store.List(userID, options.Limit, options.ProjectID, false)

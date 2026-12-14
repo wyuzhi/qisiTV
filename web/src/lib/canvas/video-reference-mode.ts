@@ -1,6 +1,6 @@
 import { beefTVVideoContract } from "@/lib/beeftv-video-contracts";
 import { CANVAS_IMAGE_SLOT_KIND_SOURCE } from "@/lib/canvas/canvas-resource-references";
-import { videoPrefersReferenceMode, videoReferencesForOperation, videoSupportsAdvancedControls, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { videoPrefersReferenceMode, videoReferencesForOperation, videoSupportsAdvancedControls, videoSupportsLastFrameOnly, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { isBeefTVModelRoute } from "@/lib/model-selection";
 import type { CanvasNodeMetadata, CanvasVideoReferenceMode } from "@/types/canvas";
 
@@ -21,10 +21,36 @@ export type VideoReferenceModeState = {
     framesDisabledReason?: string;
     allDisabledReason?: string;
     endFrameSupported: boolean;
+    lastFrameOnlySupported?: boolean;
     startFrameNodeId?: string;
     endFrameNodeId?: string;
     promptFirstFrameNodeId?: string;
 };
+
+export function resolveConnectedExplicitVideoFrames(
+    metadata: Pick<CanvasNodeMetadata, "videoStartFrameNodeId" | "videoEndFrameNodeId" | "videoMiddleFrameNodeId"> | undefined,
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
+): {
+    videoStartFrameNodeId?: string;
+    videoEndFrameNodeId?: string;
+    videoMiddleFrameNodeId?: string;
+} {
+    const connected = connectedImageNodeIds
+        ? connectedImageNodeIds instanceof Set
+            ? connectedImageNodeIds
+            : new Set(connectedImageNodeIds)
+        : undefined;
+    const active = (id?: string) => {
+        const trimmed = id?.trim();
+        if (!trimmed) return undefined;
+        return !connected || connected.has(trimmed) ? trimmed : undefined;
+    };
+    return {
+        videoStartFrameNodeId: active(metadata?.videoStartFrameNodeId),
+        videoEndFrameNodeId: active(metadata?.videoEndFrameNodeId),
+        videoMiddleFrameNodeId: active(metadata?.videoMiddleFrameNodeId),
+    };
+}
 
 /**
  * Single source of truth: check whether any explicit video frame binding (start/end/middle)
@@ -34,13 +60,8 @@ export function hasConnectedExplicitVideoFrame(
     metadata: Pick<CanvasNodeMetadata, "videoStartFrameNodeId" | "videoEndFrameNodeId" | "videoMiddleFrameNodeId"> | undefined,
     connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
 ): boolean {
-    const start = metadata?.videoStartFrameNodeId?.trim();
-    const end = metadata?.videoEndFrameNodeId?.trim();
-    const middle = metadata?.videoMiddleFrameNodeId?.trim();
-    if (!start && !end && !middle) return false;
-    if (!connectedImageNodeIds) return true;
-    const connected = connectedImageNodeIds instanceof Set ? connectedImageNodeIds : new Set(connectedImageNodeIds);
-    return Boolean((start && connected.has(start)) || (end && connected.has(end)) || (middle && connected.has(middle)));
+    const frames = resolveConnectedExplicitVideoFrames(metadata, connectedImageNodeIds);
+    return Boolean(frames.videoStartFrameNodeId || frames.videoEndFrameNodeId || frames.videoMiddleFrameNodeId);
 }
 
 /**
@@ -182,6 +203,7 @@ export function resolveVideoReferenceCapabilities(
 ): {
     maxFrameImages: number;
     endFrameSupported: boolean;
+    lastFrameOnlySupported: boolean;
     referenceVideoSupported: boolean;
     maxFrameAudios: number;
     middleFrameSupport: VideoMiddleFrameSupport;
@@ -210,6 +232,7 @@ export function resolveVideoReferenceCapabilities(
           ? Math.min(2, frameRefs.maxImages)
           : Math.min(2, contract?.maxReferences?.image ?? 2);
     const endFrameSupported = maxFrameImages >= 2;
+    const lastFrameOnlySupported = endFrameSupported && videoSupportsLastFrameOnly(videoProfile);
     const referenceVideoSupported = Boolean(videoProfile?.operations.includes("reference_to_video"));
     const maxFrameAudios = hasExplicitOpRefs && frameRefs
         ? frameRefs.maxAudios
@@ -220,6 +243,7 @@ export function resolveVideoReferenceCapabilities(
     return {
         maxFrameImages,
         endFrameSupported,
+        lastFrameOnlySupported,
         referenceVideoSupported,
         maxFrameAudios,
         middleFrameSupport,
@@ -237,6 +261,7 @@ export function resolveVideoReferenceModeState({
     preferredMode,
     references,
     endFrameSupported = true,
+    lastFrameOnlySupported = false,
     referenceVideoSupported = true,
     maxFrameAudios = 0,
     preferReferenceMode = false,
@@ -246,6 +271,7 @@ export function resolveVideoReferenceModeState({
     preferredMode?: CanvasVideoReferenceMode;
     references: VideoReferenceCandidate[];
     endFrameSupported?: boolean;
+    lastFrameOnlySupported?: boolean;
     referenceVideoSupported?: boolean;
     maxFrameAudios?: number;
     preferReferenceMode?: boolean;
@@ -301,6 +327,8 @@ export function resolveVideoReferenceModeState({
           ? "all"
           : "frames";
 
+    const effectiveLastFrameOnlySupported = endFrameSupported && lastFrameOnlySupported;
+
     if (mode === "all") {
         return {
             mode,
@@ -309,6 +337,7 @@ export function resolveVideoReferenceModeState({
             framesDisabledReason,
             allDisabledReason,
             endFrameSupported,
+            lastFrameOnlySupported: effectiveLastFrameOnlySupported,
             promptFirstFrameNodeId: findPromptFirstFrameNodeId(prompt, imageRefs),
         };
     }
@@ -329,6 +358,7 @@ export function resolveVideoReferenceModeState({
         framesDisabledReason,
         allDisabledReason,
         endFrameSupported,
+        lastFrameOnlySupported: effectiveLastFrameOnlySupported,
         startFrameNodeId,
         endFrameNodeId,
     };

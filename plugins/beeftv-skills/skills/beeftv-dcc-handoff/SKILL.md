@@ -1,6 +1,6 @@
 ---
 name: beeftv-dcc-handoff
-description: 当需要将 BeefTV 画布中已确认的分镜、参考图、视频或时间线工程交接给本机 Blender（3D 预演）或 DaVinci Resolve（精剪调色），并在外部渲染完成后核验回收产物时使用。
+description: 仅限已连接本机 Blender 或 DaVinci Resolve MCP 时使用：交接 BeefTV 分镜、参考图、视频或时间线工程做 3D 预演与精剪调色，并在外部渲染后核验回收产物。不适合 BeefTV 内置时间线免费渲染交付（走 beeftv-timeline-deliver）。
 ---
 
 # Blender 与达芬奇后期交接

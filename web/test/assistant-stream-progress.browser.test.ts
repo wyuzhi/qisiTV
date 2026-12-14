@@ -323,6 +323,10 @@ test.each([{ width: 480, height: 560 }, { width: 1280, height: 800 }])("生成�
 
         await page.getByRole("button", { name: "长回复", exact: true }).click();
         await waitForReceived(page, "镜头 26 的分镜详细说明和剪辑要点。");
+        const turns = log.locator(".canvas-assistant-turn");
+        const turnGap = () => turns.evaluateAll(([previous, next]) =>
+            next.getBoundingClientRect().top - previous.getBoundingClientRect().bottom);
+        expect(await turnGap()).toBeGreaterThanOrEqual(56);
         await log.evaluate(node => { node.scrollTop = 56; });
         await jump.waitFor();
         await advanceTranscriptPhase(page);
@@ -333,6 +337,7 @@ test.each([{ width: 480, height: 560 }, { width: 1280, height: 800 }])("生成�
         await advanceTranscriptPhase(page);
         const ending = log.getByText("这就是完整回复的结尾。", { exact: true }).last();
         await log.getByRole("heading", { name: "交付清单" }).nth(1).waitFor();
+        expect(await turnGap()).toBeGreaterThanOrEqual(56);
         const [lastLine, viewportBox] = await Promise.all([ending.boundingBox(), log.boundingBox()]);
         expect(lastLine!.y).toBeGreaterThanOrEqual(viewportBox!.y);
         expect(lastLine!.y + lastLine!.height).toBeLessThanOrEqual(viewportBox!.y + viewportBox!.height);

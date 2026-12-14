@@ -531,8 +531,8 @@ func hasChainedVideoReference(refIDs []string, extAssets []ExternalAssetTargetRe
 				return true
 			}
 		}
-		// canvas.video.extract_frames 派生的截帧节点类型为 image，但带有 derivedKind="video_frame" 与 derivedFromNodeId。
-		if strings.EqualFold(strings.TrimSpace(dependencyString(meta, "derivedKind")), "video_frame") {
+		// canvas.video.extract_frames / split_shots 派生的截帧节点类型为 image，带有 derivedKind 与 derivedFromNodeId。
+		if kind := strings.TrimSpace(dependencyString(meta, "derivedKind")); strings.EqualFold(kind, "video_frame") || strings.EqualFold(kind, "video_shot_keyframe") {
 			return true
 		}
 		if srcID := strings.TrimSpace(dependencyString(meta, "derivedFromNodeId")); srcID != "" {

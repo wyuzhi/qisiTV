@@ -86,6 +86,155 @@ func (r *Repository) UpsertCanvasLibraryFolder(folder *model.CanvasLibraryFolder
 	return nil
 }
 
+// UpsertSyncedCanvasLibraryFolder creates, revives (if tombstoned), or updates a
+// synced project folder using a last-writer-wins timestamp guard so pulling an
+// older sibling canvas never clobbers a newer project rename or cover change.
+func (r *Repository) UpsertSyncedCanvasLibraryFolder(folder *model.CanvasLibraryFolder) error {
+	if folder == nil {
+		return errors.New("canvas library folder is nil")
+	}
+	now := time.Now().UTC()
+	incomingName := strings.TrimSpace(folder.Name)
+	incomingCover := strings.TrimSpace(folder.CoverResourceID)
+	incomingUpdatedAt := time.Time{}
+	if !folder.UpdatedAt.IsZero() {
+		incomingUpdatedAt = folder.UpdatedAt.UTC()
+	}
+
+	existing, err := r.CanvasLibraryFolderIncludingDeleted(folder.UserID, folder.ID)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		name := incomingName
+		if name == "" {
+			name = "未命名项目"
+		}
+		folder.Name = name
+		folder.CoverResourceID = incomingCover
+		if folder.CreatedAt.IsZero() {
+			if !incomingUpdatedAt.IsZero() {
+				folder.CreatedAt = incomingUpdatedAt
+			} else {
+				folder.CreatedAt = now
+			}
+		} else {
+			folder.CreatedAt = folder.CreatedAt.UTC()
+		}
+		if !incomingUpdatedAt.IsZero() {
+			folder.UpdatedAt = incomingUpdatedAt
+		} else {
+			// Legacy canvases without libraryFolder.updatedAt start at epoch 0 so
+			// any later sibling carrying a real timestamp immediately wins LWW.
+			folder.UpdatedAt = time.Unix(0, 0).UTC()
+		}
+		folder.TombstonedAt = nil
+		return r.db.Create(folder).Error
+	}
+
+	if existing.TombstonedAt != nil {
+		watermark := existing.UpdatedAt
+		if watermark.IsZero() || existing.TombstonedAt.After(watermark) {
+			watermark = *existing.TombstonedAt
+		}
+		watermark = watermark.UTC()
+
+		nextUpdatedAt := incomingUpdatedAt
+		if nextUpdatedAt.IsZero() || nextUpdatedAt.Before(watermark) {
+			nextUpdatedAt = watermark
+		}
+		if nextUpdatedAt.IsZero() {
+			nextUpdatedAt = time.Unix(0, 0).UTC()
+		}
+
+		existingName := strings.TrimSpace(existing.Name)
+		shouldOverwriteMeta := (!incomingUpdatedAt.IsZero() && !incomingUpdatedAt.Before(watermark)) ||
+			(existingName == "" && incomingName != "")
+		name := existingName
+		cover := strings.TrimSpace(existing.CoverResourceID)
+		if shouldOverwriteMeta {
+			if incomingName != "" {
+				name = incomingName
+			}
+			if !incomingUpdatedAt.IsZero() || incomingCover != "" {
+				cover = incomingCover
+			}
+		} else if cover == "" && incomingCover != "" {
+			cover = incomingCover
+		}
+		if name == "" {
+			name = "未命名项目"
+		}
+
+		result := r.db.Unscoped().Model(&model.CanvasLibraryFolder{}).
+			Where("id = ? AND user_id = ?", folder.ID, folder.UserID).
+			Updates(map[string]any{
+				"name":              name,
+				"cover_resource_id": cover,
+				"deleted_at":        nil,
+				"updated_at":        nextUpdatedAt,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		folder.Name = name
+		folder.CoverResourceID = cover
+		folder.TombstonedAt = nil
+		folder.CreatedAt = existing.CreatedAt
+		folder.UpdatedAt = nextUpdatedAt
+		return nil
+	}
+
+	existingName := strings.TrimSpace(existing.Name)
+	shouldUpdate := (!incomingUpdatedAt.IsZero() && (existing.UpdatedAt.IsZero() || !incomingUpdatedAt.Before(existing.UpdatedAt))) ||
+		(existingName == "" && incomingName != "")
+	if !shouldUpdate {
+		*folder = *existing
+		return nil
+	}
+
+	updatedAt := incomingUpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = existing.UpdatedAt.UTC()
+		if updatedAt.IsZero() {
+			updatedAt = time.Unix(0, 0).UTC()
+		}
+	}
+	name := incomingName
+	if name == "" {
+		name = existingName
+	}
+	if name == "" {
+		name = "未命名项目"
+	}
+	cover := incomingCover
+	if incomingUpdatedAt.IsZero() && cover == "" {
+		cover = strings.TrimSpace(existing.CoverResourceID)
+	}
+
+	result := liveCanvasLibraryFolders(r.db.Model(&model.CanvasLibraryFolder{})).
+		Where("id = ? AND user_id = ?", folder.ID, folder.UserID).
+		Updates(map[string]any{
+			"name":              name,
+			"cover_resource_id": cover,
+			"updated_at":        updatedAt,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	folder.Name = name
+	folder.CoverResourceID = cover
+	folder.CreatedAt = existing.CreatedAt
+	folder.UpdatedAt = updatedAt
+	return nil
+}
+
 func (r *Repository) TombstoneCanvasLibraryFolder(userID, id string, at time.Time) error {
 	result := liveCanvasLibraryFolders(r.db.Model(&model.CanvasLibraryFolder{})).Where("id = ? AND user_id = ?", id, userID).Updates(map[string]any{
 		"cover_resource_id": "", "deleted_at": at, "updated_at": at,
@@ -271,26 +420,6 @@ func (r *Repository) WorkspaceSiblingCanvases(userID, groupID string) ([]model.C
 	var projects []model.CanvasProject
 	err := r.reader().
 		Where("user_id = ? AND TRIM(COALESCE(project_id, '')) = ''", userID).
-		Where(
-			`((json_valid(payload_json) AND TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = ?)
-			  OR (id = ? AND (NOT json_valid(payload_json) OR TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = '')))`,
-			cleanGroupID, cleanGroupID,
-		).
-		Order("created_at asc, id asc").
-		Find(&projects).Error
-	return projects, err
-}
-
-// WorkspaceGroupCanvases returns all canvases owned by userID belonging to the
-// same multi-canvas workspaceProjectId group regardless of project_id linkage.
-func (r *Repository) WorkspaceGroupCanvases(userID, groupID string) ([]model.CanvasProject, error) {
-	cleanGroupID := strings.TrimSpace(groupID)
-	if cleanGroupID == "" {
-		return nil, nil
-	}
-	var projects []model.CanvasProject
-	err := r.reader().
-		Where("user_id = ?", userID).
 		Where(
 			`((json_valid(payload_json) AND TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = ?)
 			  OR (id = ? AND (NOT json_valid(payload_json) OR TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = '')))`,

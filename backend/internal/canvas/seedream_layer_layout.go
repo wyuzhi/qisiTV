@@ -2,8 +2,8 @@ package canvas
 
 const (
 	seedreamLayerSourceGap = 96.0
-	seedreamLayerColumnGap = 44.0
-	seedreamLayerRowGap    = 56.0
+	seedreamLayerColumnGap = 56.0
+	seedreamLayerRowGap    = 84.0
 	seedreamLayerMinEdge   = 24.0
 )
 
@@ -45,7 +45,7 @@ func arrangeSeedreamLayerBatch(doc, source map[string]any, layers []map[string]a
 
 	moving := make([]map[string]any, 0, len(layers))
 	movingIDs := map[string]bool{}
-	cellWidth, cellHeight := 0.0, 0.0
+	cellWidth := 0.0
 	for _, node := range layers {
 		id := nodeString(node, "id")
 		if !mapped[id] {
@@ -58,7 +58,7 @@ func arrangeSeedreamLayerBatch(doc, source map[string]any, layers []map[string]a
 		}
 		width, height := seedreamLayerCardSize(node, meta)
 		node["width"], node["height"] = width, height
-		cellWidth, cellHeight = max(cellWidth, width), max(cellHeight, height)
+		cellWidth = max(cellWidth, width)
 		moving = append(moving, node)
 		movingIDs[id] = true
 	}
@@ -72,8 +72,21 @@ func arrangeSeedreamLayerBatch(doc, source map[string]any, layers []map[string]a
 		columns = 3
 	}
 	rows := (len(moving) + columns - 1) / columns
+	rowHeights := make([]float64, rows)
+	for i, node := range moving {
+		row := i / columns
+		rowHeights[row] = max(rowHeights[row], seedreamNumber(node, "height", 240))
+	}
+	rowOffsets := make([]float64, rows)
+	totalHeight := 0.0
+	for r, rh := range rowHeights {
+		rowOffsets[r] = totalHeight
+		totalHeight += rh
+		if r < rows-1 {
+			totalHeight += seedreamLayerRowGap
+		}
+	}
 	width := float64(columns)*(cellWidth+seedreamLayerColumnGap) - seedreamLayerColumnGap
-	height := float64(rows)*(cellHeight+seedreamLayerRowGap) - seedreamLayerRowGap
 	obstacles := make([]any, 0, len(canvasDocNodes(doc)))
 	for _, raw := range canvasDocNodes(doc) {
 		node, _ := raw.(map[string]any)
@@ -82,11 +95,11 @@ func arrangeSeedreamLayerBatch(doc, source map[string]any, layers []map[string]a
 		}
 	}
 	sx, sy := seedreamNodePosition(source)
-	x, y := seedreamLayerGridOrigin(obstacles, sx+seedreamNumber(source, "width", 340)+seedreamLayerSourceGap, sy, width, height)
+	x, y := seedreamLayerGridOrigin(obstacles, sx+seedreamNumber(source, "width", 340)+seedreamLayerSourceGap, sy, width, totalHeight)
 	for i, node := range moving {
 		node["position"] = map[string]any{
 			"x": x + float64(i%columns)*(cellWidth+seedreamLayerColumnGap),
-			"y": y + float64(i/columns)*(cellHeight+seedreamLayerRowGap),
+			"y": y + rowOffsets[i/columns],
 		}
 	}
 }

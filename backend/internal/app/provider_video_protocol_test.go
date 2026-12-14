@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qisitv/backend/internal/generation"
 )
 
 func TestCustomVideoProtocolPreservesFiveImagesAcrossEndpoints(t *testing.T) {
@@ -73,7 +75,7 @@ func TestCustomVideoProtocolPreservesFiveImagesAcrossEndpoints(t *testing.T) {
 					if config.InterfaceType != selected || config.BaseURL != baseURL || config.Model != model {
 						t.Fatalf("explicit custom configuration changed: %+v", config)
 					}
-					policy := defaultVideoPollPolicy()
+					policy := generation.DefaultVideoPollPolicy()
 					policy.Sleep = func(context.Context, time.Duration) error { return nil }
 					result, err := runVideoTaskWithPolicy(context.Background(), canvasGenerationInput{Mode: "video", Prompt: "Use all five references.", Config: config, ReferenceImages: images}, policy)
 					if selected == "newapi" {

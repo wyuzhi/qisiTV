@@ -4,10 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
-import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots, previewNodesForWorkspaceProject } from "@/lib/canvas/canvas-workspace-project";
+import { previewNodesForWorkspaceProject, resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import {
-    buildProjectMemberCanvasMap,
     countWorkspaceLiveProjects,
     projectPhaseRank,
     summarizeWorkspaceProjectActivity,
@@ -56,20 +55,12 @@ export function WorkspaceRunningPopoverContent({
 
     useBatchDropdownDismiss(batchMenuOpen, pendingApprovals.length > 1, setBatchMenuOpen, menuRef);
 
-    const currentWorkspaceProjectId = useMemo(() => {
-        if (!currentCanvasId) return "";
-        const match = localProjects.find((project) => project.id === currentCanvasId);
-        return match ? canvasWorkspaceProjectId(match) : currentCanvasId;
-    }, [currentCanvasId, localProjects]);
-
     const projects = useMemo(() => {
         const unreadSet = new Set(unreadCompletedIds);
-        const memberMap = buildProjectMemberCanvasMap(localProjects);
-        const withActivity = listCanvasWorkspaceProjectRoots(localProjects).map((project) => {
-            const rootId = canvasWorkspaceProjectId(project);
+        const withActivity = localProjects.map((project) => {
             const activity = summarizeWorkspaceProjectActivity({
                 projectId: project.id,
-                memberCanvasIds: memberMap.get(rootId) ?? [project.id],
+                memberCanvasIds: [project.id],
                 sessionsByCanvas,
                 activeTasksByCanvas,
                 unreadSet,
@@ -88,6 +79,7 @@ export function WorkspaceRunningPopoverContent({
         const rest = sorted.filter((entry) => !liveIds.has(entry.project.id) && !entry.project.archivedAt).slice(0, Math.max(0, 12 - live.length));
         return [...live, ...rest].map(({ project, activity }) => ({
             ...project,
+            title: resolveCanvasProjectDisplayTitle(project, localProjects),
             activity,
             previewNodes: previewNodesForWorkspaceProject(localProjects, project.id),
         }));
@@ -95,7 +87,7 @@ export function WorkspaceRunningPopoverContent({
 
     const projectTitleOf = (canvasId?: string) => {
         if (!canvasId) return "工作区";
-        return localProjects.find((p) => p.id === canvasId)?.title?.trim() || "未命名项目";
+        return resolveCanvasProjectDisplayTitle(localProjects.find((p) => p.id === canvasId), localProjects);
     };
 
     const handleOpenCanvas = (canvasId: string) => {
@@ -187,7 +179,7 @@ export function WorkspaceRunningPopoverContent({
                                 const hasLiveState = dotPhase !== "idle";
                                 const subtitle = activity.subtitle;
                                 const targetCanvasId = activity.targetCanvasId;
-                                const isCurrent = currentWorkspaceProjectId === canvasWorkspaceProjectId(project);
+                                const isCurrent = currentCanvasId === project.id;
                                 return (
                                     <div key={project.id} className="workspace-running-project-item" data-current={isCurrent ? "true" : "false"}>
                                         <button
@@ -252,7 +244,6 @@ export function WorkspaceRunningCapsule({
     placement?: "bottomRight" | "bottomLeft" | "topLeft" | "rightBottom" | "rightTop" | "bottom";
 }) {
     const [open, setOpen] = useState(false);
-    const localProjects = useCanvasStore((state) => state.projects);
     const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
     const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
     const pendingApprovals = useWorkspaceMultiProjectStore((state) => state.pendingApprovals);
@@ -270,8 +261,8 @@ export function WorkspaceRunningCapsule({
     }, [open]);
 
     const runningCount = useMemo(
-        () => countWorkspaceLiveProjects({ canvases: localProjects, sessionsByCanvas, activeTasksByCanvas }),
-        [activeTasksByCanvas, localProjects, sessionsByCanvas],
+        () => countWorkspaceLiveProjects({ sessionsByCanvas, activeTasksByCanvas }),
+        [activeTasksByCanvas, sessionsByCanvas],
     );
     const approvalCount = pendingApprovals.length;
 

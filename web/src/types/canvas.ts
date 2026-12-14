@@ -6,6 +6,22 @@ import type { PortraitTextureSettings } from "@/lib/canvas/canvas-portrait-textu
 import type { StyleExecutionPlan } from "@/lib/canvas/style-profile";
 import type { CameraControlOptions } from "@/lib/canvas/camera-prompt-library";
 import type { SrtEntry, SubtitleHighlight, SubtitleStyle } from "@/types/timeline";
+import type { CompileFactsResult, FactOutputMode, MediaFactIR } from "@/services/api/operations";
+
+export type CanvasVideoReversePromptState = {
+    sourceNodeId: string;
+    reviewModel?: string;
+    chunksAnalyzed?: number;
+    factIR: MediaFactIR;
+    outputMode: FactOutputMode;
+    targetModel: string;
+    targetFamily?: string;
+    includeNegative: boolean;
+    includeAudio: boolean;
+    separateLocks: boolean;
+    replacementSubject?: string;
+    compiled?: CompileFactsResult;
+};
 
 export type MediaConversionNodeState = {
     schemaVersion: 1;
@@ -353,6 +369,7 @@ export type CanvasNodeMetadata = {
     videoWebSearch?: string;
     videoScenePreset?: string;
     audioVoice?: string;
+    audioEmotion?: string;
     audioFormat?: string;
     audioSampleRate?: string;
     audioSpeed?: string;
@@ -360,6 +377,8 @@ export type CanvasNodeMetadata = {
     audioPitch?: string;
     audioVolume?: string;
     audioInstructions?: string;
+    audioRefText?: string;
+    audioLanguage?: string;
     audioMode?: "dubbing" | "stem_separation" | "video_translation";
     videoTranslationTargetLanguage?: string;
     videoTranslationDialogueEnhancement?: string;
@@ -558,6 +577,8 @@ export type CanvasNodeMetadata = {
     versionPrimary?: boolean;
     copiedFromNodeId?: string;
     generationResultPlacement?: "replace-node" | "new-version";
+    /** 标注等画布中间产物仅随画布保存，不自动入素材库/项目资产（手动点击保存到素材库时再入库）。 */
+    skipAutoAssetLibrary?: boolean;
     directorSceneId?: string;
     directorShotId?: string;
     directorPreviewNodeId?: string;
@@ -657,6 +678,8 @@ export type CanvasNodeMetadata = {
     artCritique?: ArtCritiqueNodeState;
     /** 摄像机控制选项，启用后生成时自动追加摄影机/镜头/焦距/光圈提示词。 */
     cameraControl?: CameraControlOptions;
+    /** 视频反推提示词结构化事实 IR 与编译参数缓存，支持零重看、零成本即时切换输出形态与目标模型。 */
+    videoReversePrompt?: CanvasVideoReversePromptState;
     /** 全景节点配置：投影方式、生成方式和比例兜底开关。 */
     panoramaConfig?: {
         projection: "spherical" | "cylindrical";

@@ -27,14 +27,14 @@ test("host_busy is treated as transient and waits for readiness instead of faili
     expect(status.available).toBe(true);
     expect(reads).toBe(3);
 });
-test("default wait budget survives cold startups longer than 10 seconds", async () => {
+test("default wait budget survives cold startups longer than 33 seconds", async () => {
     let reads = 0;
     const status = await waitForAssistant(new AbortController().signal, async () => {
         reads += 1;
-        return reads <= 25 ? { available: false, reason: "host_starting" } : { available: true };
+        return reads <= 70 ? { available: false, reason: "host_starting" } : { available: true };
     }, undefined, 1);
     expect(status.available).toBe(true);
-    expect(reads).toBe(26);
+    expect(reads).toBe(71);
 });
 test("configuration errors fail immediately instead of polling forever", async () => {
     let reads = 0;
@@ -94,9 +94,10 @@ test("host_busy allows history auto-reload and suppresses transient empty-histor
     expect(shouldSuppressAssistantHistoryError({ available: false, reason: "host_starting" }, erroredRun)).toBe(true);
     expect(shouldSuppressAssistantHistoryError({ available: false, reason: "host_unreachable" }, erroredRun)).toBe(false);
 });
-test("cold-start unknown or host_starting status defers history auto-load until host responds", () => {
+test("cold-start unknown, host_starting, or host_start_failed status defers history auto-load until host responds", () => {
     expect(shouldAutoLoadHistory(createCanvasRun(), null)).toBe(false);
     expect(shouldAutoLoadHistory(createCanvasRun(), { available: false, reason: "host_starting" })).toBe(false);
+    expect(shouldAutoLoadHistory(createCanvasRun(), { available: false, reason: "host_start_failed" })).toBe(false);
     expect(shouldAutoLoadHistory(createCanvasRun(), { available: true })).toBe(true);
     expect(shouldAutoLoadHistory(createCanvasRun(), { available: false, reason: "model_not_configured" })).toBe(true);
     expect(shouldAutoLoadHistory(createCanvasRun(), { available: false, reason: "host_unreachable" })).toBe(true);

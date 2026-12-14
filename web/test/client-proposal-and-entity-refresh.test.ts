@@ -153,6 +153,159 @@ describe("Bug 1: assistant proposal catch-up & entity card canonical comparison"
         expect(refreshCalls).toBe(0);
     });
 
+    test("prepareProposalSnapshotWithCanvasCatchup refreshes lagging model config revision once and succeeds without false settings_changed", async () => {
+        const nodes = [makeNode("vid-1", "固定提示词")];
+        const staleConfig = {
+            ...defaultConfig,
+            channels: [{
+                id: "beeftv",
+                name: "BeefTV",
+                pinned: true,
+                apiFormat: "openai" as const,
+                baseUrl: "https://beeftv.cn/v1",
+                apiKey: "",
+                models: ["m"],
+                modelProfiles: [{
+                    model: "m",
+                    capability: "video" as const,
+                    protocol: "openai-videos" as const,
+                    videoPricing: { currency: "CNY" as const, mode: "seconds" as const, rates: { "480p": { output: 0.2, reference_video: 0 } } },
+                }],
+            }],
+        };
+        const freshConfig = {
+            ...staleConfig,
+            channels: [{
+                ...staleConfig.channels[0]!,
+                modelProfiles: [{
+                    model: "m",
+                    capability: "video" as const,
+                    protocol: "openai-videos" as const,
+                    videoPricing: { currency: "CNY" as const, mode: "seconds" as const, rates: { "480p": { output: 0.25, reference_video: 0 } } },
+                }],
+            }],
+        };
+
+        let localModelRev = 1;
+        let localConfig = staleConfig;
+        let modelRefreshCalls = 0;
+
+        const result = await prepareProposalSnapshotWithCanvasCatchup(
+            proposal,
+            "canvas-1",
+            (): ProposalSourceState => ({
+                canvasId: "canvas-1",
+                canvasRevision: 5,
+                modelConfigRevision: localModelRev,
+                canvasHasUnconfirmedEdits: false,
+                modelConfigHasUnconfirmedEdits: false,
+                nodes,
+                connections: [],
+                config: localConfig,
+                assets: [],
+                skills: [],
+            }),
+            async () => ({
+                canvasId: "canvas-1",
+                canvasRevision: 5,
+                modelConfigRevision: 2,
+                nodes,
+                connections: [],
+                config: freshConfig,
+            }),
+            {
+                hasUnconfirmedEdits: () => false,
+                refreshModelConfig: async () => {
+                    modelRefreshCalls += 1;
+                    localModelRev = 2;
+                    localConfig = freshConfig;
+                },
+            },
+        );
+
+        expect(modelRefreshCalls).toBe(1);
+        expect(result.config.channels[0]?.modelProfiles?.[0]?.videoPricing?.rates["480p"]?.output).toBe(0.25);
+
+        // Unsaved local settings must never be overwritten by catch-up.
+        let skippedRefreshCalls = 0;
+        try {
+            await prepareProposalSnapshotWithCanvasCatchup(
+                proposal,
+                "canvas-1",
+                (): ProposalSourceState => ({
+                    canvasId: "canvas-1",
+                    canvasRevision: 5,
+                    modelConfigRevision: 1,
+                    canvasHasUnconfirmedEdits: false,
+                    modelConfigHasUnconfirmedEdits: true,
+                    nodes,
+                    connections: [],
+                    config: staleConfig,
+                    assets: [],
+                    skills: [],
+                }),
+                async () => ({
+                    canvasId: "canvas-1",
+                    canvasRevision: 5,
+                    modelConfigRevision: 2,
+                    nodes,
+                    connections: [],
+                    config: freshConfig,
+                }),
+                {
+                    hasUnconfirmedEdits: () => false,
+                    refreshModelConfig: async () => {
+                        skippedRefreshCalls += 1;
+                    },
+                },
+            );
+            throw new Error("expected settings_unsaved rejection");
+        } catch (error) {
+            expect(error).toBeInstanceOf(AssistantProposalBlockedError);
+            expect((error as AssistantProposalBlockedError).reason).toBe("settings_unsaved");
+        }
+        expect(skippedRefreshCalls).toBe(0);
+
+        // Even after catch-up, if persisted disk revision moved beyond proposal baseline, it must still reject with settings_changed.
+        let newerRev = 1;
+        try {
+            await prepareProposalSnapshotWithCanvasCatchup(
+                proposal,
+                "canvas-1",
+                (): ProposalSourceState => ({
+                    canvasId: "canvas-1",
+                    canvasRevision: 5,
+                    modelConfigRevision: newerRev,
+                    canvasHasUnconfirmedEdits: false,
+                    modelConfigHasUnconfirmedEdits: false,
+                    nodes,
+                    connections: [],
+                    config: freshConfig,
+                    assets: [],
+                    skills: [],
+                }),
+                async () => ({
+                    canvasId: "canvas-1",
+                    canvasRevision: 5,
+                    modelConfigRevision: 3,
+                    nodes,
+                    connections: [],
+                    config: freshConfig,
+                }),
+                {
+                    hasUnconfirmedEdits: () => false,
+                    refreshModelConfig: async () => {
+                        newerRev = 2;
+                    },
+                },
+            );
+            throw new Error("expected settings_changed rejection");
+        } catch (error) {
+            expect(error).toBeInstanceOf(AssistantProposalBlockedError);
+            expect((error as AssistantProposalBlockedError).reason).toBe("settings_changed");
+        }
+    });
+
     test("refreshCanvasEntityReferenceNodes treats relative vs desktop local resource cover URL and null vs {} definition as identical", () => {
         const entity: EntityAsset = {
             id: "entity-s14",

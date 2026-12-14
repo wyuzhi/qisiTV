@@ -180,6 +180,17 @@ func ApplyAppFailureWrappers(err error, failure Failure) Failure {
 		failure.Reason = ""
 		failure.Action = ""
 	}
+	var pollMismatch ProtocolPollMismatchError
+	if errors.As(err, &pollMismatch) {
+		failure = normalizeFailure(Failure{
+			Category:  CategoryMalformedResponse,
+			TaskID:    sanitizeDebugID(pollMismatch.TaskID),
+			Reason:    pollMismatch.Reason,
+			Action:    pollMismatch.Action,
+			Retryable: false,
+		})
+		return failure
+	}
 	var circuit CircuitOpenError
 	if errors.As(err, &circuit) {
 		return CircuitOpenFailure()

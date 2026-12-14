@@ -1,195 +1,83 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 
+import {
+    previewNodesForWorkspaceProject,
+    resolveCanvasProjectDisplayTitle,
+    resolveCanvasWorkspaceProjectTitle,
+} from "@/lib/canvas/canvas-workspace-project";
 import { useCanvasStore, withCanvasStorePersistenceSuppressed } from "@/stores/canvas/use-canvas-store";
-import { readStyleSheet } from "./helpers/app-styles";
-
-const workspaceProject = await import("@/lib/canvas/canvas-workspace-project").catch(() => ({}));
 
 type CanvasRecord = {
     id: string;
     title: string;
+    canvasTitle?: string;
     createdAt: string;
     updatedAt: string;
     workspaceProjectId?: string;
 };
 
-const canvas = (id: string, createdAt: string, workspaceProjectId?: string): CanvasRecord => ({
+const canvas = (id: string, createdAt: string, overrides: Partial<CanvasRecord> = {}): CanvasRecord => ({
     id,
     title: id,
     createdAt,
     updatedAt: createdAt,
-    workspaceProjectId,
+    ...overrides,
 });
 
-describe("canvas workspace project grouping", () => {
-    test("treats every legacy canvas as its own project", () => {
-        expect(typeof workspaceProject.canvasWorkspaceProjectId).toBe("function");
-        expect(typeof workspaceProject.listCanvasWorkspaceProjectRoots).toBe("function");
-        if (!("canvasWorkspaceProjectId" in workspaceProject) || !("listCanvasWorkspaceProjectRoots" in workspaceProject)) return;
-        const legacyA = canvas("legacy-a", "2026-01-01T00:00:00.000Z");
-        const legacyB = canvas("legacy-b", "2026-01-02T00:00:00.000Z");
+describe("single-canvas workspace projects (1 canvas = 1 project)", () => {
+    test("resolves readable titles for standalone, legacy root, and legacy child canvases", () => {
+        const root = canvas("project-a", "2026-01-01T00:00:00.000Z", { title: "雨夜侦探", workspaceProjectId: "project-a" });
+        const legacyChild = canvas("canvas-a2", "2026-01-02T00:00:00.000Z", {
+            title: "未命名画布",
+            canvasTitle: "第 2 集",
+            workspaceProjectId: "project-a",
+        });
+        const legacyUntitledRoot = canvas("project-b", "2026-01-03T00:00:00.000Z", {
+            title: "未命名项目",
+            canvasTitle: "第一幕",
+            workspaceProjectId: "project-b",
+        });
+        const all = [root, legacyChild, legacyUntitledRoot];
 
-        expect(workspaceProject.canvasWorkspaceProjectId(legacyA)).toBe("legacy-a");
-        expect(workspaceProject.listCanvasWorkspaceProjectRoots([legacyA, legacyB]).map((item) => item.id)).toEqual(["legacy-a", "legacy-b"]);
+        expect(resolveCanvasProjectDisplayTitle(root, all)).toBe("雨夜侦探");
+        expect(resolveCanvasProjectDisplayTitle(legacyChild, all)).toBe("雨夜侦探 · 第 2 集");
+        expect(resolveCanvasProjectDisplayTitle(legacyUntitledRoot, all)).toBe("第一幕");
+        expect(resolveCanvasWorkspaceProjectTitle(all, "canvas-a2")).toBe("雨夜侦探 · 第 2 集");
+        expect(resolveCanvasWorkspaceProjectTitle(all, "project-b")).toBe("第一幕");
+        expect(resolveCanvasWorkspaceProjectTitle(all, "missing")).toBe("未命名项目");
     });
 
-    test("lists only canvases belonging to the current project in stable creation order", () => {
-        expect(typeof workspaceProject.listCanvasWorkspaceProjectCanvases).toBe("function");
-        expect(typeof workspaceProject.listCanvasWorkspaceProjectRoots).toBe("function");
-        if (!("listCanvasWorkspaceProjectCanvases" in workspaceProject) || !("listCanvasWorkspaceProjectRoots" in workspaceProject)) return;
-        const root = canvas("project-a", "2026-01-01T00:00:00.000Z", "project-a");
-        const second = canvas("canvas-a2", "2026-01-02T00:00:00.000Z", "project-a");
-        const other = canvas("project-b", "2026-01-03T00:00:00.000Z", "project-b");
+    test("keeps cover preview media scoped strictly to the target canvas id", () => {
+        const root = canvas("project-a", "2026-01-01T00:00:00.000Z", { workspaceProjectId: "project-a" });
+        const legacyChild = canvas("canvas-a2", "2026-01-02T00:00:00.000Z", { workspaceProjectId: "project-a" });
+        const childImage = { type: "image", metadata: { content: "https://example.com/a2.png" } };
 
-        expect(workspaceProject.listCanvasWorkspaceProjectCanvases([second, other, root], second.id).map((item) => item.id)).toEqual(["project-a", "canvas-a2"]);
-        expect(workspaceProject.listCanvasWorkspaceProjectRoots([second, other, root]).map((item) => item.id)).toEqual(["project-a", "project-b"]);
+        expect(previewNodesForWorkspaceProject([
+            { ...root, nodes: [] },
+            { ...legacyChild, nodes: [childImage] },
+        ], root.id)).toEqual([]);
+        expect(previewNodesForWorkspaceProject([
+            { ...root, nodes: [] },
+            { ...legacyChild, nodes: [childImage] },
+        ], legacyChild.id)).toEqual([childImage]);
     });
 
-    test("expands selected project roots to all of their canvas ids", () => {
-        expect(typeof workspaceProject.canvasIdsForWorkspaceProjects).toBe("function");
-        if (!("canvasIdsForWorkspaceProjects" in workspaceProject)) return;
-        const root = canvas("project-a", "2026-01-01T00:00:00.000Z", "project-a");
-        const second = canvas("canvas-a2", "2026-01-02T00:00:00.000Z", "project-a");
-        const other = canvas("project-b", "2026-01-03T00:00:00.000Z", "project-b");
-
-        expect(workspaceProject.canvasIdsForWorkspaceProjects([root, second, other], [root.id])).toEqual(["project-a", "canvas-a2"]);
-        if ("resolveWorkspaceExportCanvasIds" in workspaceProject && typeof workspaceProject.resolveWorkspaceExportCanvasIds === "function") {
-            expect(workspaceProject.resolveWorkspaceExportCanvasIds([root, second, other], [root.id, "missing-id"])).toEqual(["project-a", "canvas-a2", "missing-id"]);
-            expect(workspaceProject.resolveWorkspaceExportCanvasIds([root, second, other], [second.id], { singleCanvasOnly: true })).toEqual(["canvas-a2"]);
-        }
-    });
-
-    test("creates a root canvas for a new project and lets child canvases inherit that project", () => {
+    test("renaming a legacy child canvas updates its own title and clears legacy canvasTitle", () => {
         const previousProjects = useCanvasStore.getState().projects;
         try {
-            let rootId = "";
             let childId = "";
             withCanvasStorePersistenceSuppressed(() => {
                 useCanvasStore.setState({ projects: [] });
-                const createProject = useCanvasStore.getState().createProject as (title?: string, projectId?: string, workspaceProjectId?: string) => string;
-                rootId = createProject("测试项目");
-                childId = createProject("未命名画布", undefined, rootId);
+                const rootId = useCanvasStore.getState().createProject("老剧集");
+                childId = useCanvasStore.getState().createProject("未命名画布", undefined, rootId);
+                useCanvasStore.getState().updateProject(childId, { canvasTitle: "第二集" });
+                useCanvasStore.getState().renameProject(childId, "第二集正式版");
             });
-            const created = useCanvasStore.getState().projects;
-            expect(created.find((item) => item.id === rootId)?.workspaceProjectId).toBe(rootId);
-            expect(created.find((item) => item.id === childId)?.workspaceProjectId).toBe(rootId);
+            const renamed = useCanvasStore.getState().projects.find((item) => item.id === childId);
+            expect(renamed?.title).toBe("第二集正式版");
+            expect(renamed?.canvasTitle).toBeUndefined();
         } finally {
             withCanvasStorePersistenceSuppressed(() => useCanvasStore.setState({ projects: previousProjects }));
         }
-    });
-
-    test("wires the editor menu and project library through the project boundary", () => {
-        const editor = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
-        const lifecycle = readFileSync(new URL("../src/pages/canvas/use-canvas-project-lifecycle.ts", import.meta.url), "utf8");
-        const library = readFileSync(new URL("../src/pages/canvas/index.tsx", import.meta.url), "utf8");
-
-        expect(editor).toContain("listCanvasWorkspaceProjectCanvases(storedCanvasProjects, projectId)");
-        expect(lifecycle).toContain("canvasWorkspaceProjectId(currentProject)");
-        expect(library).toContain("listCanvasWorkspaceProjectRoots(localProjects)");
-        expect(library).toContain("canvasIdsForWorkspaceProjects(localProjects, selectedIds)");
-    });
-
-    test("keeps the workspace title stable while switching between child canvases", () => {
-        const editor = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
-        const lifecycle = readFileSync(new URL("../src/pages/canvas/use-canvas-project-lifecycle.ts", import.meta.url), "utf8");
-        const projectMenu = readFileSync(new URL("../src/pages/canvas/use-canvas-project-menu.ts", import.meta.url), "utf8");
-
-        expect(editor).toContain("const workspaceProject = workspaceCanvases[0] || null");
-        expect(editor).toContain('title={workspaceProject?.title === "未命名项目" || !workspaceProject?.title ? "未命名工作区" : workspaceProject.title}');
-        expect(editor).toContain("workspaceTitle: workspaceProject?.title");
-        expect(projectMenu).toContain('setTitleDraft(workspaceTitle || "未命名工作区")');
-        expect(lifecycle).toContain("renameProject(canvasWorkspaceProjectId(currentProject), title)");
-    });
-
-    test("duplicates the selected canvas name and complete content inside the same workspace project", () => {
-        const previousProjects = useCanvasStore.getState().projects;
-        try {
-            let rootId = "";
-            let copyId = "";
-            withCanvasStorePersistenceSuppressed(() => {
-                useCanvasStore.setState({ projects: [] });
-                rootId = useCanvasStore.getState().createProject("画布 1");
-                useCanvasStore.getState().updateProject(rootId, {
-                    canvasTitle: "分镜画布",
-                    nodes: [{ id: "node-1", type: "text", x: 40, y: 80, width: 320, height: 180, content: "原画布节点" }] as never,
-                    connections: [{ id: "connection-1", sourceNodeId: "node-1", targetNodeId: "node-2" }] as never,
-                    viewport: { x: 120, y: -40, k: 1.25 },
-                    timeline: { id: "timeline-1", tracks: [] } as never,
-                });
-                const root = useCanvasStore.getState().openProject(rootId)!;
-                copyId = useCanvasStore.getState().importProject({ ...root, canvasTitle: "分镜画布 副本" }, rootId);
-            });
-
-            const projectCanvases = workspaceProject.listCanvasWorkspaceProjectCanvases?.(useCanvasStore.getState().projects, copyId) || [];
-            const root = projectCanvases.find((item) => item.id === rootId);
-            const copy = projectCanvases.find((item) => item.id === copyId);
-            expect(projectCanvases.map((item) => item.id)).toEqual([rootId, copyId]);
-            expect(copy?.workspaceProjectId).toBe(rootId);
-            expect(copy?.canvasTitle).toBe("分镜画布 副本");
-            expect(copy?.nodes).toEqual(root?.nodes);
-            expect(copy?.connections).toEqual(root?.connections);
-            expect(copy?.viewport).toEqual(root?.viewport);
-            expect(copy?.timeline).toEqual(root?.timeline);
-            expect(copy?.nodes).not.toBe(root?.nodes);
-            expect(copy?.connections).not.toBe(root?.connections);
-            expect(copy?.timeline).not.toBe(root?.timeline);
-        } finally {
-            withCanvasStorePersistenceSuppressed(() => useCanvasStore.setState({ projects: previousProjects }));
-        }
-    });
-
-    test("duplicates the live editor snapshot when the selected canvas is currently open", () => {
-        const editor = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
-        const projectMenu = readFileSync(new URL("../src/pages/canvas/use-canvas-project-menu.ts", import.meta.url), "utf8");
-
-        expect(projectMenu).toContain("const sourceSnapshot = canvasId === projectId ? { ...source, ...readLiveContent() } : source");
-        expect(editor).toContain("readLiveContent: readLiveCanvasContent");
-        expect(editor).toContain("nodes: nodesRef.current");
-        expect(editor).toContain("connections: connectionsRef.current");
-        expect(editor).toContain("chatSessions: chatSessionsRef.current");
-        expect(editor).toContain("activeChatId: activeChatIdRef.current");
-        expect(editor).toContain("viewport: viewportRef.current");
-    });
-
-    test("exposes the four canvas-level actions from every switcher item", () => {
-        const topBar = readFileSync(new URL("../src/pages/canvas/canvas-project-top-bar.tsx", import.meta.url), "utf8");
-        const editor = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
-
-        expect(topBar).toContain("在新窗口打开");
-        expect(topBar).toContain("重命名画布");
-        expect(topBar).toContain("复制画布");
-        expect(topBar).toContain("删除画布");
-        expect(topBar).toContain("onOpenCanvasInNewWindow");
-        expect(topBar).toContain("onRenameCanvas");
-        expect(topBar).toContain("onDuplicateCanvas");
-        expect(topBar).toContain("onDeleteCanvas");
-        expect(editor).toContain("onOpenCanvasInNewWindow=");
-        expect(editor).toContain("onRenameCanvas=");
-        expect(editor).toContain("onDuplicateCanvas=");
-        expect(editor).toContain("onDeleteCanvas=");
-    });
-
-    test("matches the LibTV canvas switcher hierarchy and hover affordance", () => {
-        const topBar = readFileSync(new URL("../src/pages/canvas/canvas-project-top-bar.tsx", import.meta.url), "utf8");
-        const styles = readStyleSheet("../src/styles/globals.css");
-
-        expect(topBar).not.toContain('label: <Link to="/canvas">画布列表</Link>');
-        expect(topBar).toContain('className="canvas-topbar-project-menu-panel"');
-        expect(topBar).toContain('aria-label="新建画布"');
-        expect(topBar).toContain("canvas-topbar-canvas-menu-check");
-        expect(topBar).toContain("canvas-topbar-canvas-menu-more");
-        expect(styles).toContain(".canvas-topbar-canvas-menu-row:hover .canvas-topbar-canvas-menu-more");
-        expect(styles).toContain(".canvas-topbar-canvas-menu-row:hover .canvas-topbar-canvas-menu-check");
-    });
-
-    test("renames a canvas inline without opening a modal", () => {
-        const topBar = readFileSync(new URL("../src/pages/canvas/canvas-project-top-bar.tsx", import.meta.url), "utf8");
-
-        expect(topBar).not.toContain("<Modal\n                open={Boolean(renameCanvas)}");
-        expect(topBar).toContain('className="canvas-topbar-canvas-menu-rename-input"');
-        expect(topBar).toContain("onBlur={() => void commitCanvasRename()}");
-        expect(topBar).toContain('if (event.key === "Escape") cancelCanvasRename();');
-        expect(topBar).toContain("setProjectMenuOpen(true)");
     });
 });

@@ -17,8 +17,16 @@ import { countCharacterCardVoiceSamples, normalizeEntityCategory } from "@/lib/e
 import type { Asset, EntityCategory } from "@/stores/use-asset-store";
 import { assertCanvasImageReferenceTable, findCanvasImageReferenceTableError, type CanvasImageTableReference } from "@/lib/canvas/canvas-reference-table";
 import { findBoundMediaImageTableError, type BoundMediaMention, type CharacterReferenceBinding } from "@/lib/canvas/generation-reference-contract";
+import {
+    findPendingMediaConversionInput,
+    findPendingUpstreamMediaInput,
+    formatMissingExplicitVideoFrameError,
+    formatPendingMediaConversionError,
+    formatPendingUpstreamMediaError,
+} from "./canvas-node-generation-preflight";
 
 export { compileNodeGenerationReferences, hydrateNodeGenerationContext } from "./canvas-node-generation-hydrate";
+export { findPendingMediaConversionInput, findPendingUpstreamMediaInput };
 
 export type CharacterGenerationReference = {
     nodeId: string;
@@ -117,7 +125,10 @@ export function resolveCanvasNodeGenerationPreview(
         ...context.referenceVideos.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),
         ...context.referenceAudios.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),
     ];
-    let preflightError = formatPendingMediaConversionError(node.id, graphNodes, connections);
+    let preflightError = formatPendingMediaConversionError(node.id, graphNodes, connections) || formatPendingUpstreamMediaError(node.id, graphNodes, connections);
+    if (!preflightError && !skipAssertions) {
+        preflightError = formatMissingExplicitVideoFrameError(sourceNode, context, graphNodes, connections);
+    }
     if (!preflightError && !skipAssertions) {
         if (!preserveMediaBindings && (sourceNode?.type === CanvasNodeType.Image || sourceNode?.type === CanvasNodeType.Video)) {
             preflightError = findCanvasImageReferenceTableError(context.prompt, tableReferences);
@@ -143,7 +154,7 @@ export function buildNodeGenerationContext(
     promptOnly = false,
     options: { preserveMediaBindings?: boolean } = {},
 ): NodeGenerationContext {
-    const pendingError = formatPendingMediaConversionError(nodeId, nodes, connections);
+    const pendingError = formatPendingMediaConversionError(nodeId, nodes, connections) || formatPendingUpstreamMediaError(nodeId, nodes, connections);
     if (pendingError) throw new Error(pendingError);
     const { context, mentionInputs, tableReferences, sourceNode, skipAssertions } = computeNodeGenerationContext(
         nodeId,
@@ -154,7 +165,11 @@ export function buildNodeGenerationContext(
         promptOnly,
         Boolean(options.preserveMediaBindings),
     );
-    if (!skipAssertions) assertResolvableGenerationMentions(prompt, mentionInputs);
+    if (!skipAssertions) {
+        const missingFrameError = formatMissingExplicitVideoFrameError(sourceNode, context, nodes, connections);
+        if (missingFrameError) throw new Error(missingFrameError);
+        assertResolvableGenerationMentions(prompt, mentionInputs);
+    }
     if (!skipAssertions && !options.preserveMediaBindings && (sourceNode?.type === CanvasNodeType.Image || sourceNode?.type === CanvasNodeType.Video)) {
         assertCanvasImageReferenceTable(context.prompt, tableReferences);
     }
@@ -163,14 +178,6 @@ export function buildNodeGenerationContext(
 
 import { mediaConversionSourceFingerprint } from "@/lib/canvas/media-conversion-fingerprint";
 export { mediaConversionSourceFingerprint };
-
-function formatPendingMediaConversionError(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): string {
-    const pendingConversion = findPendingMediaConversionInput(nodeId, nodes, connections);
-    if (!pendingConversion) return "";
-    const status = pendingConversion.metadata?.mediaConversion?.status;
-    const reason = status === "stale" ? "输入或方式已变化" : status === "processing" ? "仍在处理中" : "尚未完成本地转换";
-    return `转换节点「${pendingConversion.title || pendingConversion.id}」${reason}，完成后才能执行下游生成`;
-}
 
 function computeNodeGenerationContext(
     nodeId: string,
@@ -263,40 +270,6 @@ function computeNodeGenerationContext(
         sourceNode,
         skipAssertions: false,
     };
-}
-
-/**
- * 转换节点允许提前连到下游，但只有与当前唯一媒体输入匹配的已物化结果才能进入生成请求。
- * 沿上游链路检查也覆盖“生成节点 -> 配置节点 -> 转换节点”的接法。
- */
-export function findPendingMediaConversionInput(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const nodesById = new Map(nodes.map((node) => [node.id, node]));
-    const queue = connections.filter((connection) => connection.toNodeId === nodeId).map((connection) => connection.fromNodeId);
-    const visited = new Set<string>();
-    while (queue.length) {
-        const sourceId = queue.shift()!;
-        if (visited.has(sourceId)) continue;
-        visited.add(sourceId);
-        const source = nodesById.get(sourceId);
-        if (!source) continue;
-        if (source.type === CanvasNodeType.MediaConversion) {
-            const state = source.metadata?.mediaConversion;
-            const sourceInputs = connections
-                .filter((connection) => connection.toNodeId === source.id)
-                .map((connection) => nodesById.get(connection.fromNodeId))
-                .filter((input): input is CanvasNodeData => Boolean(input && (input.type === CanvasNodeType.Image || input.type === CanvasNodeType.Video)));
-            const sourceInput = sourceInputs[0];
-            const ready = state?.status === "completed"
-                && Boolean(state.resultStorageKey)
-                && sourceInputs.length === 1
-                && Boolean(sourceInput)
-                && state.sourceNodeId === sourceInput?.id
-                && state.sourceFingerprint === mediaConversionSourceFingerprint(sourceInput!);
-            if (!ready) return source;
-        }
-        connections.filter((connection) => connection.toNodeId === sourceId).forEach((connection) => queue.push(connection.fromNodeId));
-    }
-    return null;
 }
 
 function removeTrailingInputBlocks(prompt: string, inputs: NodeGenerationInput[]) {

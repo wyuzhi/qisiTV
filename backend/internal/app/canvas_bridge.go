@@ -158,8 +158,12 @@ func (s *operationSession) UserCanvasProjectsPage(u string, p, sz int, pid, q, s
 func (s *operationSession) UserAssetsPage(u string, p, sz int, f canvas.UserAssetPageFilter) (canvas.UserAssetPage, error) {
 	return s.canvas.UserAssetsPage(u, p, sz, f)
 }
-func (s *operationSession) UserAsset(u, id string) (json.RawMessage, error) { return s.canvas.UserAsset(u, id) }
-func (s *operationSession) UpsertUserAsset(u string, raw json.RawMessage) (canvas.UserDataSummary, error) { return s.canvas.UpsertUserAsset(u, raw) }
+func (s *operationSession) UserAsset(u, id string) (json.RawMessage, error) {
+	return s.canvas.UserAsset(u, id)
+}
+func (s *operationSession) UpsertUserAsset(u string, raw json.RawMessage) (canvas.UserDataSummary, error) {
+	return s.canvas.UpsertUserAsset(u, raw)
+}
 func (s *operationSession) Task(u, id string) (*model.Task, error) { return s.service.Task(u, id) }
 func (s *operationSession) ResolveAssistantGenerationModel(kind, selectedModel string) (operations.AssistantGenerationModel, error) {
 	display, modelKey, revision, kindMismatch, err := s.service.ResolveAssistantGenerationModel(kind, selectedModel)
@@ -215,7 +219,25 @@ func (s *operationSession) BindExistingCanvasNode(userID string, patch canvas.Ta
 		_, finishTrace := s.service.SupportTrace().Start(taskSupportContext(context.Background(), *task), "canvas.bind", fields)
 		defer func() { finishTrace(supportFailureReason(err)) }()
 	}
-	return s.canvas.BindTaskOutputToExistingNode(userID, patch)
+	result, err = s.canvas.BindTaskOutputToExistingNode(userID, patch)
+	if err != nil {
+		return result, err
+	}
+	if patch.OutputIndex == 0 && task != nil && task.ProjectID == patch.CanvasID && localtask.SeedreamOutputRoot(*task) != "" {
+		if outputs, loadErr := operations.GenerationOutputs(s.repo, task.ID); loadErr == nil && len(outputs) >= 2 {
+			expandedResult, expanded, prepErr := operations.PrepareVariableImageOutputNodes(s.repo, s.canvas, *task, outputs)
+			if prepErr != nil {
+				return canvas.TaskOutputBindResult{}, prepErr
+			}
+			if expanded {
+				result.Revision = expandedResult.Revision
+				if expandedResult.Node != nil {
+					result.Node = expandedResult.Node
+				}
+			}
+		}
+	}
+	return result, nil
 }
 func (s *operationSession) UserConversation(u, cid string) (taskbinding.ConversationView, error) {
 	return operations.UserConversation(s.repo, s.tx, u, cid)

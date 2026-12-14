@@ -88,6 +88,24 @@
         },
         "capabilities": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/capability" } },
         "scopes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scope" } },
+        "operations": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "可选：声明该协议支持的专有媒体工具操作（stem_separation、video_dubbing、video_translation、depth_capture、upscale、subtitle_erase、watermark_erase、privacy_protect、transcription），声明后可在画布对应工具节点或弹窗的「处理模型」选择器里被选为自定义渠道。",
+          "items": {
+            "enum": [
+              "stem_separation",
+              "video_dubbing",
+              "video_translation",
+              "depth_capture",
+              "upscale",
+              "subtitle_erase",
+              "watermark_erase",
+              "privacy_protect",
+              "transcription"
+            ]
+          }
+        },
         "baseUrl": { "type": "string", "description": "默认服务地址；用户可在连接里改。" },
         "requiresPublicMediaUrls": { "type": "boolean" },
         "mediaTransport": { "type": "object", "additionalProperties": { "type": "string" } },
@@ -109,7 +127,7 @@
         "passthroughMediaSchemes": {
           "type": "array",
           "uniqueItems": true,
-          "description": "允许直接透传给上游的外部素材自定义协议前缀列表（如 asset、qasset），命中时跳过本地上传和公网 HTTPS 校验；需 beeftv.plugin/v3，禁止 http/https/file/data/resource 等保留协议。",
+          "description": "允许直接透传给上游的外部素材自定义协议前缀列表（如 asset、qasset），命中时跳过本地上传和公网 HTTPS 校验；需 qisitv.plugin/v3，禁止 http/https/file/data/resource 等保留协议。",
           "items": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9+.-]{1,23}$"

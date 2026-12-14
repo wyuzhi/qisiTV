@@ -298,6 +298,10 @@ func RetryableVideoPollError(ctx context.Context, err error) (retry bool, notFou
 	if errors.As(err, &preparation) {
 		return false, false
 	}
+	var pollMismatch ProtocolPollMismatchError
+	if errors.As(err, &pollMismatch) {
+		return false, false
+	}
 	var downloadError VideoDownloadError
 	if errors.As(err, &downloadError) {
 		return false, false

@@ -201,6 +201,7 @@ const LONG_WORKSPACE_OPS = new Set([
     "canvas.video.add_label",
     "canvas.video.extract_frames",
     "canvas.video.separate_audio",
+    "canvas.video.split_shots",
     "canvas.video.smart_erase",
     "canvas.image.split_grid",
     "canvas.media.upscale",
@@ -209,6 +210,7 @@ const LONG_WORKSPACE_OPS = new Set([
     "media.overview",
     "media.inspect",
     "media.review",
+    "media.analyze_facts",
     "media.transcribe",
     "task.wait",
 ]);
@@ -253,11 +255,10 @@ function isCanvasDocumentRead(method: string, url: string) {
 
 function isWorkspaceListRead(method: string, url: string) {
     // Routine SQLite-backed workspace list/status reads can wait behind concurrent autosave
-    // or media writes on the single SQLite connection; give them a dedicated budget instead
-    // of the 4s startup health-probe default.
+    // or media writes; give them a dedicated budget instead of the 4s startup health-probe default.
     return (
         method === "get" &&
-        /^\/(?:canvas-projects|assets|tasks|plugins|agent-clients\/guardrails)\/?(?:[?#]|$)/.test(url)
+        /^\/(?:canvas-projects|assets|tasks(?:\/[^/?#]+(?:\/(?:logs|text-deltas))?|\/by-operation\/[^/?#]+)?|plugins(?:\/[^/?#]+)*|assistant\/(?:continuations|generation-orders|turns(?:\/[^/?#]+)*|mandates(?:\/[^/?#]+)*|skill-context|memory|lessons)|agent-clients\/(?:guardrails|activity))\/?(?:[?#]|$)/.test(url)
     );
 }
 

@@ -336,6 +336,8 @@ func friendlyActivityWriteSummary(opName, rawSummary string) string {
 		return "分离视频音频"
 	case "canvas.video.add_label":
 		return "添加视频合规标识"
+	case "canvas.video.split_shots":
+		return "自动拆解视频分镜"
 	case "canvas.image.split_grid":
 		return "拆分宫格图片"
 	case "canvas.media.upscale":
@@ -407,6 +409,8 @@ func buildReadAgentActivity(opName, turnID string, caller Caller, params json.Ra
 		summary = "查看媒体画面"
 	case "media.check", "media.review":
 		summary = "检查画面与声音"
+	case "media.analyze_facts":
+		summary = "提取视频结构化视听事实"
 	case "media.transcribe":
 		summary = "转写音视频内容"
 	default:
@@ -542,7 +546,7 @@ func registerCanvasUIControlOp(r *Registry) {
 			`"timeMs":{"type":"integer","minimum":0,"description":"open_timeline / seek_timeline 目标时间点（毫秒）"},` +
 			`"play":{"type":"boolean","description":"open_timeline / seek_timeline 跳转后是否开始（true）或暂停（false）预览播放"},` +
 			`"panel":{"type":"string","enum":["preview","info","subtitle","subtitle_erase","frames","mask_edit","crop","annotation","angle","lighting","emotion","image_resize","text_editor","script_editor","director","drawing","history","style_picker","node_search","assistant","workflows","all"],"description":"open_panel / close_panel 目标面板（all 仅用于 close_panel）"},` +
-			`"settingsSection":{"type":"string","enum":["general","storage","channels","prompts","diagnostics","account","models","plugins"],"description":"open_settings 要打开的设置分区（默认 storage）"},` +
+			`"settingsSection":{"type":"string","enum":["general","storage","channels","prompts","diagnostics","account","models","mcp","plugins"],"description":"open_settings 要打开的设置分区（默认 storage）"},` +
 			`"openPromptPanel":{"type":"boolean","description":"focus_node 时是否打开节点提示词面板（默认按前端默认行为）"},` +
 			`"openToolbar":{"type":"boolean","description":"focus_node 时是否显示节点悬浮工具条"}` +
 			`},"required":["canvasId","action"]}`),
@@ -723,7 +727,7 @@ func opCanvasUIControl(ctx *Context, raw json.RawMessage) (any, error) {
 			section = "storage"
 		}
 		switch section {
-		case "general", "storage", "channels", "prompts", "diagnostics", "account", "models", "plugins":
+		case "general", "storage", "channels", "prompts", "diagnostics", "account", "models", "mcp", "plugins":
 		default:
 			return nil, InvalidArg("invalid_params", "不支持打开的设置分区: "+section)
 		}

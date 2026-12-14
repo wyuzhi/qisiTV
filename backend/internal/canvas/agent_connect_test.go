@@ -50,7 +50,7 @@ func TestConnectUserCanvasNodesEnforcesReferenceDirection(t *testing.T) {
 		t.Fatalf("image -> text 应被拒绝，实际 %v", err)
 	}
 
-	// audio -> audio 与 image -> audio 合法：全能音频支持参考音频克隆与看图生音。
+	// audio -> audio、image -> audio 与 video -> audio 合法：全能音频支持参考音频克隆、看图生音及视频配音/译制。
 	summary, err = svc.ConnectUserCanvasNodesAtRevision("owner", canvasID, "aud-ref", "aud", summary.Revision)
 	if err != nil {
 		t.Fatalf("audio -> audio 应被接受，实际 %v", err)
@@ -59,11 +59,12 @@ func TestConnectUserCanvasNodesEnforcesReferenceDirection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("image -> audio 应被接受，实际 %v", err)
 	}
-
-	// video -> audio 与 upscale -> audio 非法：音频不接受视频或超分节点直接输入。
-	if _, err = svc.ConnectUserCanvasNodesAtRevision("owner", canvasID, "vid", "aud", summary.Revision); err == nil {
-		t.Fatal("video -> audio 应被拒绝")
+	summary, err = svc.ConnectUserCanvasNodesAtRevision("owner", canvasID, "vid", "aud", summary.Revision)
+	if err != nil {
+		t.Fatalf("video -> audio 应被接受，实际 %v", err)
 	}
+
+	// upscale -> audio 非法：音频不接受超分节点直接输入。
 	if _, err = svc.ConnectUserCanvasNodesAtRevision("owner", canvasID, "up", "aud", summary.Revision); err == nil {
 		t.Fatal("upscale -> audio 应被拒绝")
 	}

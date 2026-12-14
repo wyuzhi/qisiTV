@@ -101,17 +101,19 @@ func EstimateGenerationCost(domain Domain, targets []EstimateTarget) GenerationE
 			}
 			serverIndices = append(serverIndices, i)
 			serverTargets = append(serverTargets, beeftv.PricingEstimateTarget{
-				Model:           modelKey,
-				Kind:            item.request.Kind,
-				Size:            item.request.Size,
-				Quality:         item.request.Quality,
-				Layers:          item.request.Layers,
-				Count:           max(item.request.Count, 1),
-				ReferenceImages: item.request.ReferenceImages,
-				ReferenceVideos: item.request.ReferenceVideos,
-				Resolution:      item.request.Resolution,
-				Seconds:         item.request.Seconds,
-				Characters:      item.request.Characters,
+				Model:              modelKey,
+				Kind:               item.request.Kind,
+				Size:               item.request.Size,
+				Quality:            item.request.Quality,
+				OutputFormat:       item.request.OutputFormat,
+				Layers:             item.request.Layers,
+				Count:              max(item.request.Count, 1),
+				ReferenceImages:    item.request.ReferenceImages,
+				ReferenceVideos:    item.request.ReferenceVideos,
+				Resolution:         item.request.Resolution,
+				Seconds:            item.request.Seconds,
+				Characters:         item.request.Characters,
+				WeightedCharacters: item.request.WeightedCharacters,
 			})
 		}
 	}
@@ -157,7 +159,13 @@ func prepareEstimateTarget(catalog *modelcatalog.CatalogResponse, target Estimat
 	}
 	params := target.Parameters
 	count, _ := strconv.Atoi(strings.TrimSpace(params["count"]))
-	request := pricing.Target{Kind: target.Kind, Count: count, ReferenceImages: target.ReferenceImages, ReferenceVideos: target.ReferenceVideos}
+	modelKey := shortKey
+	if found && strings.TrimSpace(model.ModelKey) != "" {
+		if _, resolved := splitEstimateModelKey(model.ModelKey); resolved != "" {
+			modelKey = resolved
+		}
+	}
+	request := pricing.Target{Model: modelKey, Kind: target.Kind, Count: count, ReferenceImages: target.ReferenceImages, ReferenceVideos: target.ReferenceVideos}
 	capability := estimateCapability(model.CapabilityConfig)
 	switch target.Kind {
 	case "image":
@@ -166,6 +174,16 @@ func prepareEstimateTarget(catalog *modelcatalog.CatalogResponse, target Estimat
 			image = capability.Image
 		}
 		request.Size, request.Quality = generation.ManagedImageSizeAndQuality(image, params["size"], params["quality"])
+		outputFormat := strings.TrimSpace(params["outputFormat"])
+		if outputFormat == "" {
+			outputFormat = strings.TrimSpace(params["output_format"])
+		}
+		outputFormat = strings.ToLower(outputFormat)
+		if (strings.EqualFold(strings.TrimSpace(params["transparentBackground"]), "true") || strings.EqualFold(strings.TrimSpace(params["background"]), "transparent")) &&
+			(outputFormat == "jpeg" || outputFormat == "jpg" || outputFormat == "svg") {
+			outputFormat = "png"
+		}
+		request.OutputFormat = outputFormat
 		request.Layers = params["seedreamMode"] == "layers"
 		// A group request bills each returned image, up to this many.
 		if outputs := generation.SequentialMaxImages(params["seedreamMaxImages"], target.ReferenceImages); outputs > 1 && (image == nil || image.SequentialGeneration.Supported) {
@@ -184,7 +202,9 @@ func prepareEstimateTarget(catalog *modelcatalog.CatalogResponse, target Estimat
 		request.Resolution = strings.TrimSpace(resolution)
 		request.Seconds = parsePositiveFiniteFloat(seconds)
 	case "audio":
-		request.Characters = utf8.RuneCountInString(strings.TrimSpace(target.Text))
+		trimmedText := strings.TrimSpace(target.Text)
+		request.Characters = utf8.RuneCountInString(trimmedText)
+		request.WeightedCharacters = weightedSpeechCharacters(trimmedText)
 		request.Seconds = parsePositiveFiniteFloat(params["seconds"])
 		request.MultiTrack = hasDeclaredAudioOperation(model.MediaCapabilities, "stem_separation")
 	}
@@ -269,6 +289,20 @@ func hasDeclaredAudioOperation(raw json.RawMessage, operation string) bool {
 		}
 	}
 	return false
+}
+
+// weightedSpeechCharacters matches MiniMax TTS billing rules: non-ASCII
+// characters (e.g. CJK) count as 2 weighted characters, ASCII counts as 1.
+func weightedSpeechCharacters(text string) int {
+	total := 0
+	for _, r := range text {
+		if r > 0x7F {
+			total += 2
+		} else {
+			total++
+		}
+	}
+	return total
 }
 
 func estimateCapability(config map[string]any) *modelcatalog.ModelCapabilityConfig {

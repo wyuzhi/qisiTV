@@ -228,8 +228,14 @@ export const useCanvasStore = create<CanvasStore>()(
             renameProject: (id, title) => set((state) => {
                 const current = state.projects.find((project) => project.id === id);
                 const nextTitle = title.trim() || current?.title;
-                if (!current || current.title === nextTitle) return state;
-                return { projects: state.projects.map((project) => project === current ? { ...project, title: nextTitle!, updatedAt: new Date().toISOString() } : project) };
+                if (!current || (current.title === nextTitle && !current.canvasTitle)) return state;
+                return {
+                    projects: state.projects.map((project) => (
+                        project === current
+                            ? { ...project, title: nextTitle!, canvasTitle: undefined, updatedAt: new Date().toISOString() }
+                            : project
+                    )),
+                };
             }),
             setProjectsArchived: (ids, archivedAt) => set((state) => {
                 const targetIds = new Set(ids.filter(Boolean));

@@ -1,6 +1,6 @@
 ---
 name: beeftv-seedream-prompt
-description: 使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 BeefTV 生成高质量定妆图、改图修瑕、画面精准排版文字、透明底资产与多图层拆分时使用。遵循方舟官方自然语言、引号锁字、单轮单改与参考上限契约。
+description: 当使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 BeefTV 画布中生成定妆图、改图修瑕、精准排版文字、透明底资产或开启图层拆分（seedreamMode="layers"）时使用。不适合视频模型提示词或短剧整套四宫格/九宫格人设编排（走 ai-drama-reference-art）。
 ---
 
 # BeefTV Seedream 5.0 / 5.5 出图、改图与图层拆分提示词
@@ -12,8 +12,8 @@ description: 使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 BeefTV 生成高质�
 提交前先调用 `model.catalog` 核对当前所选 Seedream 型号支持的参数：
 - **参考图上限**：Seedream 5.5 / 5.0 最多 **10 张参考图**，连线后用 `@[node:id]` 标明每张参考图负责锚定什么（身份、服装、构图或色调）。
 - **透明底（`transparentBackground`）**：Seedream 5.5 支持原生透明底输出；Seedream 5.0 Pro / Flash 仅在输入单张带 Alpha 通道的透明源图时保留透明通道，不要在无透明源图的 5.0 任务里误承诺原生抠图。
-- **图层拆分（`seedreamMode: "layers"`）**：传入单张源图拆分图层（5.5 支持最多 **1 张底图 + 99 层**，返回带 `bounding_box`、`z_index` 的独立图层节点，适合后续做 2.5D 动效与后期合成）。
-- **关联组图（`seedreamMaxImages`）**：仅对 `model.catalog` 明确声明支持组图的型号启用，不要凭记忆硬填。
+- **图层拆分（`seedreamMode: "layers"`）**：Seedream 5.5 / 5.0 Pro / 5.0 Flash 均支持图层拆分；直接在 `canvas.node.configure` 传 `seedreamMode: "layers"`、`transparentBackground: "false"`，且 `size` 只传档位或 `"auto"`（不要传显式像素尺寸），并连入单张源图即可配好拆层参数（返回独立图层节点，适合后续做 2.5D 动效与后期合成）。
+- **关联组图**：当前 `canvas.node.configure` 以单节点 `count` 为准，不要传未开放的组图字段。
 
 ## 2. 官方五条核心写作规则
 
@@ -23,7 +23,15 @@ description: 使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 BeefTV 生成高质�
 4. **改图一轮只改一件事**：不要在一次改图里同时要求“换旗袍 + 换雨夜背景 + 改手里怀表 + 加霓虹招牌”。拆成单目标微调，成功率与脸部一致性高得多。
 5. **人物定妆与三视图按用途分流**：要做多集短剧角色三视图/场景视觉圣经，可配合 `ai-drama-reference-art` 定人设；若产出了 2×2 / 3×3 宫格拼图或多视图角色卡，需要把单格单独喂给视频首帧/尾帧模型时，直接用 `canvas_image_split_grid` 免费无损拆成独立图片节点（支持按 `cells` 只拆指定格、用 `trimBorderPx` 裁掉拼图白边），严禁把整张多宫格原图直接连进视频首帧。具体到 Seedream 节点的文字、改图、透明底资产与图层拆分参数，一律按本技能硬规则执行。
 
-## 3. 常见场景模板
+## 3. 角色定妆派生四件套（从母图派生关键帧，拒绝反复文生图换脸）
+
+已有合格角色定妆母图后，按具体派生目标优先复用下列高一致工具链，而不是重新文生图抽卡：
+1. **快速真透明抠图换底**：用 `birefnet-beeftv` 抠出带真 Alpha 通道的 RGBA PNG（核验以 `media_overview` 的 `hasTransparentPixels` 为准），适合海报拼装与换场景底图；
+2. **前后景可编辑分层**：用 `Seedream 5.5` 的 `seedreamMode: "layers"` 拆出独立前景/主体/背景层，适合 2.5D 视差动效或分元素替换；
+3. **表情 / 打光 / 3D 多角度单变量微调**：以定妆母图作唯一一手参考，用 `Seedream 5.0 Pro`（或画布图片工具栏的表情/打光/多角度工具）一轮只改一个变量并写明其余严格不变，不把上一镜视频截帧当母图链式传代；
+4. **指定部位局部换装与低清图提清**：需严格锁脸只换指定服装/道具区域时，优先配 `GPT Image 2.6` 蒙版局部重绘；低分辨率参考图或裁切局部图用 `canvas.media.upscale`（默认自部署 `SeedVR2` 2×）无损提清后再进视频首帧。
+
+## 4. 常见场景模板
 
 ### 场景 A：带精准文字的电影感场景/海报
 ```text
@@ -40,7 +48,7 @@ description: 使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 BeefTV 生成高质�
 单个完整主体居中展示，透明背景，边缘干净利落无白边无投影溢出：一枚复古裂纹黄铜怀表，表盖半开露出泛黄罗马数字表盘与氧化铜锈细节，顶部连着一小段做旧细铜链，柔和棚拍漫射光，写实材质质感。
 ```
 
-## 4. 交付前必检
+## 5. 交付前必检
 
 - 画面要显示的文字是否全部放进了双引号且无错别字？
 - 参考图数量是否 `≤ 10`，且每张 `@[node:id]` 都写明了用途？

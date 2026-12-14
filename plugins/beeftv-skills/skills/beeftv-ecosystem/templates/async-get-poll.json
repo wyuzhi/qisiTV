@@ -1,0 +1,80 @@
+{
+  "apiVersion": "beeftv.plugin/v3",
+  "id": "custom-vendor-async-get",
+  "name": "Vendor Async GET Poll API",
+  "version": "1.0.0",
+  "description": "第三方异步 GET 轮询生视频声明式协议模板",
+  "permissions": ["generation.run"],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "custom-vendor-async-video",
+        "label": "Vendor Async Video (GET Poll)",
+        "capabilities": ["video"],
+        "scopes": ["user.custom-channel", "canvas", "creation", "agent"],
+        "baseUrl": "https://api.vendor.example/v1",
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "create": {
+          "method": "POST",
+          "path": "/videos/tasks",
+          "body": {
+            "model": { "$ref": "request.model" },
+            "prompt": { "$ref": "request.prompt" },
+            "duration": { "$coalesce": [{ "$ref": "request.duration" }, 5] },
+            "aspect_ratio": { "$omitEmpty": { "$ref": "request.aspectRatio" } }
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/videos/tasks/{{taskId}}"
+        },
+        "response": {
+          "taskId": {
+            "$coalesce": [
+              { "$ref": "response.data.task_id" },
+              { "$ref": "response.task_id" },
+              { "$ref": "response.id" },
+              { "$ref": "taskId" }
+            ]
+          },
+          "status": {
+            "$coalesce": [
+              { "$ref": "response.data.status" },
+              { "$ref": "response.status" }
+            ]
+          },
+          "videos": {
+            "$coalesce": [
+              { "$ref": "response.data.video_url" },
+              { "$ref": "response.data.videos" },
+              { "$ref": "response.video_url" }
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              { "$ref": "response.error.message" },
+              { "$ref": "response.message" },
+              { "$ref": "response.msg" }
+            ]
+          },
+          "errorPaths": ["error.code", "error.message", "code"],
+          "successCodes": [0, 200],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  }
+}

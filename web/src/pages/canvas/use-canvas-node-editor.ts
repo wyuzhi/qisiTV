@@ -192,7 +192,7 @@ export function useCanvasNodeEditor({
 
     const setBatchPrimary = useCallback((child: CanvasNodeData) => {
         const rootId = child.metadata?.batchRootId;
-        if (!rootId || !child.metadata?.content) return;
+        if (!rootId || (!child.metadata?.content && !child.metadata?.storageKey)) return;
         setNodes((current) =>
             current.map((node) =>
                 node.id === rootId
@@ -260,6 +260,9 @@ export function useCanvasNodeEditor({
         void persistOwnedEditorNode(updatedNode, patch.assetCategory).then(({ guard, result }) => {
             if (!guard.alive()) return;
             if (result.applied) {
+                if (updatedNode.metadata?.skipAutoAssetLibrary) {
+                    setNodes((current) => current.map((item) => (item.id === nodeId ? { ...item, metadata: { ...item.metadata, skipAutoAssetLibrary: undefined } } : item)));
+                }
                 if (result.confirmed) message.success("资产分类已更新");
                 else message.warning("文件目前只在这台设备上");
                 return;
@@ -286,13 +289,16 @@ export function useCanvasNodeEditor({
         const { guard, result } = await persistOwnedEditorNode(node);
         if (!guard.alive()) return;
         if (result.applied) {
+            if (node.metadata?.skipAutoAssetLibrary) {
+                setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, skipAutoAssetLibrary: undefined } } : item)));
+            }
             if (!result.confirmed) message.warning("文件目前只在这台设备上");
             else message.success(result.linkedToProject ? "已加入项目资产" : "已加入我的素材");
             return;
         }
         if (result.error === undefined) return;
         message.error(result.error instanceof Error ? result.error.message : "素材保存失败");
-    }, [message, persistOwnedEditorNode]);
+    }, [message, persistOwnedEditorNode, setNodes]);
 
     const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
         setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, fontSize } } : node)));

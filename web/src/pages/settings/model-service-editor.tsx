@@ -234,9 +234,33 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             if (protocols.some((item) => item.value === profile.protocol && item.module)) return profile;
             const previous = existingByModel.get(profile.model);
             const metadata = enriched.find((item) => item.model === profile.model);
-            if (!metadata?.capabilityConfig) return profile;
-            if (previous && (hasUserModelCapability(previous) || previous.capabilityConfig) && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return profile;
-            return { ...profile, capabilityConfig: metadata.capabilityConfig };
+            if (!metadata) return profile;
+            const mediaFields = {
+                mediaCapabilities: metadata.mediaCapabilities,
+                mediaCapabilitiesVersion: metadata.mediaCapabilitiesVersion,
+                mediaProtocolVersion: metadata.mediaProtocolVersion,
+            };
+            const capabilityMeta = {
+                ...(metadata.inputModalities?.length && !previous?.inputModalities?.length ? { inputModalities: metadata.inputModalities } : {}),
+                ...(metadata.reasoningEfforts?.length && !previous?.reasoningEfforts?.length ? { reasoningEfforts: metadata.reasoningEfforts } : {}),
+                ...(metadata.supportedEndpointTypes?.length && !previous?.supportedEndpointTypes?.length ? { supportedEndpointTypes: metadata.supportedEndpointTypes } : {}),
+            };
+            const isTranscriptionOnly = !metadata.capability && Boolean(metadata.supportedEndpointTypes?.some((ep) => {
+                const n = ep.trim().toLowerCase();
+                return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+            }));
+            if (isTranscriptionOnly) {
+                return { ...profile, capability: metadata.capability, protocol: undefined, ...capabilityMeta };
+            }
+            if (!metadata.capability && metadata.mediaCapabilities) {
+                return { ...profile, capability: metadata.capability, protocol: undefined, ...mediaFields, ...capabilityMeta };
+            }
+            const nextProfile = metadata.mediaProtocolVersion === "managed-media-v1" || metadata.mediaCapabilities
+                ? { ...profile, ...mediaFields, ...capabilityMeta }
+                : { ...profile, ...capabilityMeta };
+            if (!metadata.capabilityConfig) return nextProfile;
+            if (previous && (hasUserModelCapability(previous) || previous.capabilityConfig) && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return nextProfile;
+            return { ...nextProfile, capabilityConfig: metadata.capabilityConfig };
         }) }));
         setCatalog(next);
         setCatalogRead(true);
@@ -395,8 +419,45 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         const cleaned = sanitizeDraftConnection(draft);
         if (!validateConnection(true, cleaned)) { setStep(0); return; }
         if (!cleaned.models.length) { setError("请至少选择或添加一个模型"); return; }
-        const profiles = isTopazUpscaleChannel(cleaned) ? cleaned.modelProfiles || [] : cleaned.models.map((id) => withSiblingProtocol(cleaned, serviceModelProfile(cleaned, catalog.find((item) => item.id === id) || { id }, protocols)));
-        const missing = profiles.find((profile) => !profile.protocol);
+        const isTranscriptionOnlyProfile = (profile?: NonNullable<ModelChannel["modelProfiles"]>[number]) =>
+            Boolean(profile && !profile.capability && profile.supportedEndpointTypes?.some((ep: string) => {
+                const n = ep.trim().toLowerCase();
+                return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+            }));
+        const selectedProfiles = isTopazUpscaleChannel(cleaned)
+            ? cleaned.modelProfiles || []
+            : cleaned.models.map((id) => {
+                  const existingProfile = cleaned.modelProfiles?.find((item) => item.model === id);
+                  if (existingProfile?.mediaProtocolVersion === "managed-media-v1" && !existingProfile.capability) {
+                      return existingProfile;
+                  }
+                  if (isTranscriptionOnlyProfile(existingProfile)) {
+                      return existingProfile!;
+                  }
+                  const resolved = withSiblingProtocol(cleaned, serviceModelProfile(cleaned, catalog.find((item) => item.id === id) || { id }, protocols));
+                  const preserved = {
+                      ...resolved,
+                      ...(existingProfile?.inputModalities?.length && !resolved.inputModalities?.length ? { inputModalities: existingProfile.inputModalities } : {}),
+                      ...(existingProfile?.reasoningEfforts?.length && !resolved.reasoningEfforts?.length ? { reasoningEfforts: existingProfile.reasoningEfforts } : {}),
+                      ...(existingProfile?.supportedEndpointTypes?.length && !resolved.supportedEndpointTypes?.length ? { supportedEndpointTypes: existingProfile.supportedEndpointTypes } : {}),
+                  };
+                  return existingProfile?.mediaProtocolVersion === "managed-media-v1"
+                      ? {
+                            ...preserved,
+                            mediaCapabilities: existingProfile.mediaCapabilities,
+                            mediaCapabilitiesVersion: existingProfile.mediaCapabilitiesVersion,
+                            mediaProtocolVersion: existingProfile.mediaProtocolVersion,
+                        }
+                      : preserved;
+              });
+        const selectedIds = new Set(selectedProfiles.map((profile) => profile.model));
+        const preservedDedicatedTools = isTopazUpscaleChannel(cleaned)
+            ? []
+            : (cleaned.modelProfiles || []).filter(
+                  (profile) => !selectedIds.has(profile.model) && !profile.capability && profile.mediaProtocolVersion === "managed-media-v1" && Boolean(profile.mediaCapabilitiesVersion?.trim()),
+              );
+        const profiles = [...selectedProfiles, ...preservedDedicatedTools];
+        const missing = profiles.find((profile) => !profile.protocol && profile.mediaProtocolVersion !== "managed-media-v1" && !isTranscriptionOnlyProfile(profile));
         if (missing) {
             setError(`${missing.model} 还需要选择接口格式，请打开高级模型设置`);
             openModelProtocolConfig(missing.model);
@@ -418,7 +479,15 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     };
     const missingProtocolModels = isTopazUpscaleChannel(draft)
         ? []
-        : draft.models.filter((id) => !withSiblingProtocol(draft, serviceModelProfile(draft, catalog.find((item) => item.id === id) || { id }, protocols)).protocol);
+        : draft.models.filter((id) => {
+              const existingProfile = draft.modelProfiles?.find((item) => item.model === id);
+              if (existingProfile?.mediaProtocolVersion === "managed-media-v1") return false;
+              if (existingProfile && !existingProfile.capability && existingProfile.supportedEndpointTypes?.some((ep) => {
+                  const n = ep.trim().toLowerCase();
+                  return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+              })) return false;
+              return !withSiblingProtocol(draft, serviceModelProfile(draft, catalog.find((item) => item.id === id) || { id }, protocols)).protocol;
+          });
     const missingProtocolIds = new Set(missingProtocolModels);
     const suggestedName = suggestChannelNameFromBaseUrl(draft.baseUrl);
     const channelDisplayName = draft.name.trim() || suggestedName || "我的模型服务";

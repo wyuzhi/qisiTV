@@ -63,7 +63,7 @@ func newBuiltinRegistry() *Registry {
 			CreateMetadata: func(string) map[string]any { return map[string]any{"status": "idle"} },
 		},
 		generatedMediaDescriptor("audio", "3", "音频", 340, 120, "audio", ConnectionPolicy{
-			CanSource: true, CanTarget: true, CanReference: true, AcceptedInputKinds: []string{"text", "image", "audio"},
+			CanSource: true, CanTarget: true, CanReference: true, AcceptedInputKinds: []string{"text", "image", "video", "audio"},
 		}),
 		{
 			Type: "frame", Version: "1", Label: "背板", DefaultWidth: 760, DefaultHeight: 520,
@@ -146,7 +146,7 @@ func generatedDraftFields(kind string) map[string]PatchField {
 	names := []string{"model"}
 	switch kind {
 	case "image":
-		names = append(names, "size", "quality", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark")
+		names = append(names, "size", "quality", "transparentBackground", "seedreamMode", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark")
 		fields["count"] = PatchField{Path: "metadata.count", Kind: patchKindNumber, Label: "生成数量", Order: 30}
 	case "video":
 		names = append(names, "size", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "videoEditOperation", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId")
@@ -166,13 +166,31 @@ func generatedDraftFields(kind string) map[string]PatchField {
 			Path: "metadata.videoMiddleFrameTime", Kind: patchKindNumber, Label: "中间帧时间", Order: 73,
 			Description: "中间关键帧时间点（秒）", Clearable: true,
 		}
+		fields["videoTranslationTargetLanguage"] = PatchField{
+			Path: "metadata.videoTranslationTargetLanguage", Kind: patchKindString, Label: "翻译目标语言", Order: 74,
+			Description: "视频翻译目标语种代码（如 en、ja、ko、es）", MaxRunes: 32, Clearable: true,
+		}
+		fields["videoTranslationDialogueEnhancement"] = PatchField{
+			Path: "metadata.videoTranslationDialogueEnhancement", Kind: patchKindString, Label: "对白增强", Order: 75,
+			Description: "视频翻译人声对白增强档位", MaxRunes: 32, Clearable: true,
+		}
+		fields["videoTranslationSubtitleText"] = PatchField{
+			Path: "metadata.videoTranslationSubtitleText", Kind: patchKindString, Label: "目标字幕 SRT", Order: 76,
+			Description: "视频翻译外挂 SRT 字幕正文（与术语表互斥）", MaxRunes: 65536, Clearable: true,
+		}
+		fields["videoTranslationGlossaries"] = PatchField{
+			Path: "metadata.videoTranslationGlossaries", Kind: patchKindArray, Label: "翻译术语表", Order: 77,
+			Description: "视频翻译专有名词术语表（[{source,target}]，最多 20 组，与外挂字幕互斥）", Clearable: true,
+		}
 	case "audio":
-		names = append(names, "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions")
+		names = append(names, "audioVoice", "audioEmotion", "audioFormat", "audioSampleRate", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioRefText", "audioLanguage", "audioOperation")
 	}
 	for index, name := range names {
 		max := 256
 		if name == "audioInstructions" {
 			max = 4096
+		} else if name == "audioRefText" {
+			max = 500
 		}
 		fields[name] = PatchField{Path: "metadata." + name, Kind: patchKindString, Label: name, Order: 40 + index,
 			Description: "草稿参数", MaxRunes: max}

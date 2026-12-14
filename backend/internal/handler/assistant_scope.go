@@ -162,6 +162,26 @@ func assistantTurnInput(selected []string, references []assistantReference) app.
 	return input
 }
 
+// assistantTurnInputWithAttachments 在引用之外合并已通过 ValidateAssistantAttachments 校验的媒体附件 ResourceID，
+// 确保 /assistant/chat 与 /assistant/steer 对直接按 resourceId 读取本轮附件的授权口径一致。
+func assistantTurnInputWithAttachments(selected []string, references []assistantReference, attachments []app.AssistantAttachment) app.AssistantTurnInput {
+	input := assistantTurnInput(selected, references)
+	if len(attachments) == 0 {
+		return input
+	}
+	seen := make(map[string]bool, len(input.ResourceIDs)+len(attachments))
+	for _, rid := range input.ResourceIDs {
+		seen[rid] = true
+	}
+	for _, attachment := range attachments {
+		if rid := strings.TrimSpace(attachment.ResourceID); rid != "" && !seen[rid] {
+			input.ResourceIDs = append(input.ResourceIDs, rid)
+			seen[rid] = true
+		}
+	}
+	return input
+}
+
 // assistantScopeForRequest 只在调用方是已鉴权内置宿主且出示了后端签发的 turnId 时
 // 返回受限范围。其他调用方（已登记客户端、owner 直连）返回 nil，保持原有工作区能力不变。
 func assistantScopeForRequest(c *gin.Context, svc assistantScopeService, userID string, hostCall bool) (*agentops.AssistantScope, string, error) {

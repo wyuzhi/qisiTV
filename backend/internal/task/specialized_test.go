@@ -437,3 +437,10 @@ func mustTask(t *testing.T, store *memStore, id string) model.Task {
 	}
 	return *task
 }
+
+func TestClassifyLocalTaskFailureNoAudioStream(t *testing.T) {
+	stage, code := classifyLocalTaskFailure(model.TaskTypeTimelineTranscription, "转写失败", "该视频不含音轨，无法识别语音字幕")
+	if stage != "prepare" || code != "no_audio_stream" {
+		t.Fatalf("classifyLocalTaskFailure(no audio) = (%q, %q), want (prepare, no_audio_stream)", stage, code)
+	}
+}

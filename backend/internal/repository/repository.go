@@ -342,7 +342,7 @@ func (r *Repository) Delete(value any, query any, args ...any) error {
 
 func (r *Repository) SystemChannels(includeDisabled bool) ([]model.ModelChannel, error) {
 	var channels []model.ModelChannel
-	query := r.db.Order("sort_order asc, created_at asc, id asc").Where("scope = ?", model.ChannelScopeSystem)
+	query := r.reader().Order("sort_order asc, created_at asc, id asc").Where("scope = ?", model.ChannelScopeSystem)
 	if !includeDisabled {
 		query = query.Where("enabled = ?", true)
 	}
@@ -352,7 +352,7 @@ func (r *Repository) SystemChannels(includeDisabled bool) ([]model.ModelChannel,
 
 func (r *Repository) SystemChannel(id string) (*model.ModelChannel, error) {
 	var channel model.ModelChannel
-	if err := r.db.First(&channel, "id = ? AND scope = ? AND enabled = ?", id, model.ChannelScopeSystem, true).Error; err != nil {
+	if err := r.reader().First(&channel, "id = ? AND scope = ? AND enabled = ?", id, model.ChannelScopeSystem, true).Error; err != nil {
 		return nil, err
 	}
 	return &channel, nil
@@ -360,7 +360,7 @@ func (r *Repository) SystemChannel(id string) (*model.ModelChannel, error) {
 
 func (r *Repository) SystemSetting(key string) (*model.SystemSetting, error) {
 	var setting model.SystemSetting
-	if err := r.db.First(&setting, "key = ?", key).Error; err != nil {
+	if err := r.reader().First(&setting, "key = ?", key).Error; err != nil {
 		return nil, err
 	}
 	return &setting, nil
@@ -383,7 +383,7 @@ func (r *Repository) SaveSystemSettings(settings ...*model.SystemSetting) error 
 
 func (r *Repository) ArkPrivateAssetBinding(resourceID string, projectName string) (*model.ArkPrivateAssetBinding, error) {
 	var binding model.ArkPrivateAssetBinding
-	if err := r.db.Where("resource_id = ? AND project_name = ?", resourceID, projectName).First(&binding).Error; err != nil {
+	if err := r.reader().Where("resource_id = ? AND project_name = ?", resourceID, projectName).First(&binding).Error; err != nil {
 		return nil, err
 	}
 	return &binding, nil

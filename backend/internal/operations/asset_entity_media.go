@@ -1,7 +1,6 @@
 package operations
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,11 +10,17 @@ import (
 )
 
 type entityMediaRefLimits struct {
-	maxImages           int
-	maxAudios           int
-	imageCapDeclared    bool
-	audioCapDeclared    bool
-	allowAudioReference bool
+	maxImages            int
+	maxAudios            int
+	imageCapDeclared     bool
+	audioCapDeclared     bool
+	allowAudioReference  bool
+	supportsVoice        bool
+	supportsInstructions bool
+	supportsAutoVoice    bool
+	voiceRequired        bool
+	defaultVoice         string
+	allowedVoices        []string
 }
 
 func resolveEntityMediaRefLimits(domain Domain, target GenerationTarget) entityMediaRefLimits {
@@ -23,9 +28,11 @@ func resolveEntityMediaRefLimits(domain Domain, target GenerationTarget) entityM
 	// inject at most 1 preferred cover image per entity, and never inject voice audio into video models
 	// unless the model explicitly declares audio reference support.
 	defaults := entityMediaRefLimits{
-		maxImages:           1,
-		maxAudios:           0,
-		allowAudioReference: target.Kind == "audio",
+		maxImages:            1,
+		maxAudios:            0,
+		allowAudioReference:  target.Kind == "audio",
+		supportsVoice:        target.Kind == "audio",
+		supportsInstructions: target.Kind == "audio",
 	}
 	if target.Kind == "audio" {
 		defaults.maxAudios = 6
@@ -107,36 +114,34 @@ func resolveEntityMediaRefLimits(domain Domain, target GenerationTarget) entityM
 			}
 		}
 	case "audio":
-		if len(foundModel.MediaCapabilities) > 0 {
-			var parsed struct {
-				Audio *struct {
-					ReferenceKinds []string `json:"referenceKinds"`
-					Controls       map[string]struct {
-						Max *int `json:"max"`
-					} `json:"controls"`
-				} `json:"audio"`
+		if audioCap, ok := parseAudioCapabilityJSON(foundModel.MediaCapabilities); ok {
+			allowAudio := slices.Contains(audioCap.ReferenceKinds, "audio")
+			allowImage := slices.Contains(audioCap.ReferenceKinds, "image")
+			maxAudios := 0
+			if allowAudio {
+				maxAudios = 6
+				if ctrl, ok := audioCap.Controls["audio_urls"]; ok && ctrl.Max != nil && *ctrl.Max >= 0 {
+					maxAudios = *ctrl.Max
+				}
 			}
-			if json.Unmarshal(foundModel.MediaCapabilities, &parsed) == nil && parsed.Audio != nil {
-				allowAudio := slices.Contains(parsed.Audio.ReferenceKinds, "audio")
-				allowImage := slices.Contains(parsed.Audio.ReferenceKinds, "image")
-				maxAudios := 0
-				if allowAudio {
-					maxAudios = 6
-					if ctrl, ok := parsed.Audio.Controls["audio_urls"]; ok && ctrl.Max != nil && *ctrl.Max >= 0 {
-						maxAudios = *ctrl.Max
-					}
-				}
-				maxImages := 0
-				if allowImage {
-					maxImages = 1
-				}
-				return entityMediaRefLimits{
-					maxImages:           maxImages,
-					maxAudios:           maxAudios,
-					imageCapDeclared:    true,
-					audioCapDeclared:    true,
-					allowAudioReference: allowAudio,
-				}
+			maxImages := 0
+			if allowImage {
+				maxImages = 1
+			}
+			allowedVoices := audioCap.enumValues("voice")
+			_, supportsAutoVoice := matchEnumCaseInsensitive("auto", allowedVoices)
+			return entityMediaRefLimits{
+				maxImages:            maxImages,
+				maxAudios:            maxAudios,
+				imageCapDeclared:     true,
+				audioCapDeclared:     true,
+				allowAudioReference:  allowAudio,
+				supportsVoice:        audioCap.supportsOption("voice"),
+				supportsInstructions: audioCap.supportsOption("instructions"),
+				supportsAutoVoice:    supportsAutoVoice,
+				voiceRequired:        audioCap.voiceRequired(),
+				defaultVoice:         audioCap.defaultVoice(),
+				allowedVoices:        allowedVoices,
 			}
 		}
 	}
@@ -279,22 +284,37 @@ func appendEntityCardProductionReferenceMedia(
 
 	if target.Kind == "audio" {
 		// Audio mode MUST NOT inject visual character appearance descriptions into the
-		// spoken prompt. Bind voice sample slots or apply single-character voiceKey/instructions.
+		// spoken prompt. Only emit multi-speaker `@角色N -> @音频N` binding notes when
+		// multiple characters are synthesized on a multi-audio-ref model; single-speaker
+		// or single-ref models (like qwen3-tts-beeftv) receive the audio ref directly
+		// so `@角色1` is never spoken aloud.
 		if injectedVoiceSlot > 0 {
-			label := entityName
-			if label == "" {
-				label = fmt.Sprintf("角色%d", roleIndex)
+			if cfg, ok := input["config"].(map[string]any); ok && cfg != nil && limits.supportsAutoVoice {
+				cfg["audioVoice"] = "auto"
 			}
-			bindingLine := fmt.Sprintf("@角色%d（「%s」）音色参考 @音频%d。", roleIndex, label, injectedVoiceSlot)
-			if audioBindingLines != nil {
-				*audioBindingLines = append(*audioBindingLines, bindingLine)
-			}
-		} else if totalCharacterRefs == 1 && (voiceKey != "" || voiceInstructions != "") {
-			if cfg, ok := input["config"].(map[string]any); ok && cfg != nil {
-				if voiceKey != "" {
-					cfg["audioVoice"] = voiceKey
+			if totalCharacterRefs > 1 && limits.maxAudios > 1 && audioBindingLines != nil {
+				label := entityName
+				if label == "" {
+					label = fmt.Sprintf("角色%d", roleIndex)
 				}
-				if voiceInstructions != "" {
+				*audioBindingLines = append(*audioBindingLines, fmt.Sprintf("@角色%d（「%s」）音色参考 @音频%d。", roleIndex, label, injectedVoiceSlot))
+			}
+		} else if totalCharacterRefs == 1 {
+			if cfg, ok := input["config"].(map[string]any); ok && cfg != nil {
+				if voiceKey != "" && limits.supportsVoice {
+					if canonical, matched := matchEnumCaseInsensitive(voiceKey, limits.allowedVoices); matched {
+						cfg["audioVoice"] = canonical
+					} else if len(limits.allowedVoices) == 0 || !isKnownCrossFamilyPresetVoice(voiceKey, limits.allowedVoices) {
+						cfg["audioVoice"] = voiceKey
+					} else if cur, _ := cfg["audioVoice"].(string); strings.TrimSpace(cur) == "" && limits.voiceRequired && limits.defaultVoice != "" {
+						cfg["audioVoice"] = limits.defaultVoice
+					}
+				} else if limits.voiceRequired && limits.defaultVoice != "" {
+					if cur, _ := cfg["audioVoice"].(string); strings.TrimSpace(cur) == "" {
+						cfg["audioVoice"] = limits.defaultVoice
+					}
+				}
+				if voiceInstructions != "" && limits.supportsInstructions {
 					if prev, _ := cfg["audioInstructions"].(string); strings.TrimSpace(prev) != "" {
 						cfg["audioInstructions"] = voiceInstructions + "；" + strings.TrimSpace(prev)
 					} else {

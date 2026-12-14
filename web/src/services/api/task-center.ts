@@ -5,6 +5,7 @@ import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progres
 import { triggerSoundForCompletedTask } from "@/lib/task-completion-sound";
 import { isBrowserRetrievalPaused, normalizeTaskOutcome, taskOutcomeCopy, type TaskOutcome } from "@/lib/task-outcome";
 import { ApiError, http, apiBaseURL, type BackendEnvelope, type HttpRequestConfig } from "@/services/api/request";
+import { createGenerationTaskSubscriptionService } from "@/services/api/task-subscription";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { getDiagnosticTraceId, recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
@@ -13,6 +14,7 @@ import { clearGenerationTaskTelemetry, publishGenerationTaskTelemetry } from "@/
 import { beginTaskReferenceObservation, publishTaskReferenceProgress } from "@/services/task-reference-progress";
 
 export type { BackendEnvelope } from "@/services/api/request";
+export { createGenerationTaskSubscriptionService, type GenerationTaskSubscriptionDependencies } from "@/services/api/task-subscription";
 
 export type TaskStatus = "queued" | "running" | "text_replay" | "succeeded" | "failed" | "cancelled";
 export type ProviderCancelStatus = "requested" | "confirmed" | "uncertain";
@@ -36,7 +38,7 @@ export type GenerationTaskDeliveryProgress = {
     state: "downloading" | "retrying" | "waiting";
 };
 
-export type GenerationTask = {
+export type GenerationTask = import("@/lib/qisi-video").BrowserVideoReceipt & {
     failureDiagnostics?: import("@/lib/generation-error").GenerationFailureDiagnostics;
     outcome?: import("@/lib/task-outcome").TaskOutcome;
     id: string;
@@ -54,7 +56,6 @@ export type GenerationTask = {
     provider?: string;
     model?: string;
     providerRequestId?: string;
-    videoBilling?: import("@/lib/qisi-video").QisiVideoBilling;
     providerCancelStatus?: ProviderCancelStatus;
     providerCancelError?: string;
     providerCancelAttempts?: number;
@@ -65,7 +66,7 @@ export type GenerationTask = {
     officialStatus?: "pending" | "processing" | "completed" | "failed" | "cancelled";
     receiptRecorded?: boolean;
     previewUrl?: string;
-    previewKind?: "image" | "video";
+    previewKind?: "image" | "video" | "audio";
     previewPosterUrl?: string;
     inputJson?: string;
     resultJson?: string;
@@ -256,6 +257,8 @@ async function collectGenerationTaskPages<T>(readPage: (request: GenerationTaskP
     return items.slice(0, limit);
 }
 
+const MAX_BATCH_TASK_QUERY_IDS = 50;
+
 export function queryGenerationTask(id: string, options?: { signal?: AbortSignal }) {
     const observationRequest = beginTaskReferenceObservation();
     return (isBrowserWorkspace() ? browserLikeAITasks().query(id, options?.signal) : http.get<GenerationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: options?.signal })).then(task => {
@@ -266,177 +269,35 @@ export function queryGenerationTask(id: string, options?: { signal?: AbortSignal
     });
 }
 
-function isTerminalTaskStatus(status?: TaskStatus) {
-    return status === "succeeded" || status === "failed" || status === "cancelled";
-}
-
-type GenerationTaskSubscriptionDependencies = {
-    queryTask(id: string, options?: { signal?: AbortSignal }): Promise<GenerationTask>;
-    waitTask(
-        id: string,
-        options?: { initialTask?: GenerationTask; onTaskUpdate?: (task: GenerationTask) => void; signal?: AbortSignal },
-    ): Promise<GenerationTask>;
-    notifyTaskChanged?: (task: GenerationTask) => void;
-    baseRetryDelayMs?: number;
-    maxRetryDelayMs?: number;
-    setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
-    clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
-};
-
-export function createGenerationTaskSubscriptionService(dependencies: GenerationTaskSubscriptionDependencies) {
-    type Entry = {
-        listeners: Set<(task: GenerationTask) => void>;
-        latest?: GenerationTask;
-        observation?: Promise<void>;
-        controller?: AbortController;
-        retryTimer?: ReturnType<typeof setTimeout>;
-        consecutiveErrors: number;
-    };
-    const baseRetryDelayMs = Math.max(0, dependencies.baseRetryDelayMs ?? 1000);
-    const maxRetryDelayMs = Math.max(baseRetryDelayMs, dependencies.maxRetryDelayMs ?? 10_000);
-    const scheduleTimer = dependencies.setTimer ?? ((cb: () => void, delayMs: number) => setTimeout(cb, delayMs));
-    const cancelTimer = dependencies.clearTimer ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
-    const entries = new Map<string, Entry>();
-    const clearEntryRetry = (entry: Entry) => {
-        if (entry.retryTimer !== undefined) {
-            cancelTimer(entry.retryTimer);
-            entry.retryTimer = undefined;
+export async function queryGenerationTasksBatch(ids: readonly string[], options?: { signal?: AbortSignal }) {
+    const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
+    const observationRequest = beginTaskReferenceObservation();
+    if (isBrowserWorkspace()) return Promise.all(uniqueIds.map(id => queryGenerationTask(id, options)));
+    const collected: GenerationTask[] = [];
+    for (let offset = 0; offset < uniqueIds.length; offset += MAX_BATCH_TASK_QUERY_IDS) {
+        if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        const chunk = uniqueIds.slice(offset, offset + MAX_BATCH_TASK_QUERY_IDS);
+        const rows = await http.get<GenerationTask[]>("/tasks", {
+            params: { ids: chunk.join(",") },
+            signal: options?.signal,
+        });
+        if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        for (const task of rows) {
+            publishTaskReferenceProgress(task, observationRequest);
+            publishGenerationTaskTelemetry(task);
+            collected.push(task);
         }
-    };
-    const needsObservation = (entry: Entry) =>
-        entry.listeners.size > 0
-        && !isBrowserRetrievalPaused(entry.latest)
-        && !isTerminalTaskStatus(entry.latest?.status)
-        && entry.latest?.status !== "text_replay";
-    const taskMadeProgress = (previous: GenerationTask | undefined, next: GenerationTask) => {
-        if (isTerminalTaskStatus(next.status) || next.status === "text_replay") return true;
-        if (!previous) return false;
-        return previous.status !== next.status
-            || previous.stage !== next.stage
-            || previous.progress !== next.progress
-            || Boolean(next.updatedAt && next.updatedAt !== previous.updatedAt);
-    };
-    const publish = (entry: Entry, task: GenerationTask) => {
-        if (taskMadeProgress(entry.latest, task)) entry.consecutiveErrors = 0;
-        entry.latest = task;
-        for (const listener of entry.listeners) listener(task);
-        // Auxiliary broadcast failures must never prevent direct subscribers
-        // from receiving a durable task update.
-        try {
-            if (dependencies.notifyTaskChanged) dependencies.notifyTaskChanged(task);
-            else if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-                window.dispatchEvent(new CustomEvent("canvas:task-updated", { detail: { task } }));
-            }
-        } catch (error) {
-            console.warn("生成任务的辅助通知失败，本地订阅者已正常更新", { taskId: task.id, error });
-        }
-    };
-    const scheduleRetry = (id: string, entry: Entry) => {
-        if (!needsObservation(entry) || entry.observation || entry.retryTimer !== undefined) return;
-        const exponent = Math.max(0, Math.min(entry.consecutiveErrors - 1, 6));
-        const delayMs = Math.min(maxRetryDelayMs, baseRetryDelayMs * (2 ** exponent));
-        entry.retryTimer = scheduleTimer(() => {
-            entry.retryTimer = undefined;
-            if (!needsObservation(entry)) {
-                if (entry.listeners.size === 0 && !entry.observation) entries.delete(id);
-                return;
-            }
-            entries.set(id, entry);
-            observe(id, entry);
-        }, delayMs);
-    };
-    const observe = (id: string, entry: Entry) => {
-        if (entry.observation && !entry.controller?.signal.aborted) return entry.observation;
-        clearEntryRetry(entry);
-        const controller = new AbortController();
-        entry.controller = controller;
-        let failed = false;
-        let observation!: Promise<void>;
-        observation = (async () => {
-            const initial = await dependencies.queryTask(id, { signal: controller.signal });
-            if (controller.signal.aborted) return;
-            publish(entry, initial);
-            // text_replay 是前端自管的本地存档容器，后台没有 worker 推进；直接原样发布服务端状态与 outcome。
-            if (isTerminalTaskStatus(initial.status) || initial.status === "text_replay" || isBrowserRetrievalPaused(initial)) return;
-            const terminal = await dependencies.waitTask(id, {
-                initialTask: initial,
-                onTaskUpdate: (task) => publish(entry, task),
-                signal: controller.signal,
-            });
-            if (controller.signal.aborted) return;
-            publish(entry, terminal);
-        })()
-            .catch((error) => {
-                if (controller.signal.aborted || isBrowserRetrievalPaused(entry.latest)) return;
-                failed = true;
-                entry.consecutiveErrors += 1;
-                console.warn("生成任务观察中断，将按退避策略重新建立连接", { taskId: id, attempt: entry.consecutiveErrors, error });
-            })
-            .finally(() => {
-                // 观察结束或中断都不能永久占住 entry；仅清理当前轮次，避免覆盖新订阅者刚建立的观察。
-                if (entry.observation === observation) {
-                    entry.observation = undefined;
-                    entry.controller = undefined;
-                }
-                if (entry.listeners.size === 0 && !entry.observation) {
-                    clearEntryRetry(entry);
-                    entries.delete(id);
-                    return;
-                }
-                if (needsObservation(entry) && !entry.observation) {
-                    if (failed) {
-                        scheduleRetry(id, entry);
-                    } else if (!controller.signal.aborted) {
-                        entry.consecutiveErrors = Math.max(1, entry.consecutiveErrors + 1);
-                        scheduleRetry(id, entry);
-                    } else {
-                        entries.set(id, entry);
-                        observe(id, entry);
-                    }
-                }
-            });
-        entry.observation = observation;
-        return observation;
-    };
-    return {
-        subscribe(ids: readonly string[], listener: (task: GenerationTask) => void) {
-            const uniqueIds = [...new Set(ids)];
-            for (const id of uniqueIds) {
-                const entry = entries.get(id) ?? { listeners: new Set<(task: GenerationTask) => void>(), consecutiveErrors: 0 };
-                entries.set(id, entry);
-                entry.listeners.add(listener);
-                if (entry.latest) listener(entry.latest);
-                if (entry.retryTimer !== undefined) {
-                    clearEntryRetry(entry);
-                    entry.consecutiveErrors = 0;
-                }
-                if (!isTerminalTaskStatus(entry.latest?.status) && entry.latest?.status !== "text_replay") {
-                    observe(id, entry);
-                }
-            }
-            return () => {
-                for (const id of uniqueIds) {
-                    const entry = entries.get(id);
-                    if (!entry) continue;
-                    entry.listeners.delete(listener);
-                    if (entry.listeners.size === 0) {
-                        // 留出一个微任务窗口，让同一轮页面切换/刷新的无缝重连复用在途观察；真卸载时立即中止后台轮询。
-                        queueMicrotask(() => {
-                            if (entry.listeners.size > 0) return;
-                            clearEntryRetry(entry);
-                            entry.controller?.abort();
-                            if (!entry.observation) entries.delete(id);
-                        });
-                    }
-                }
-            };
-        },
-    };
+    }
+    return collected;
 }
 
 const generationTaskSubscriptionService = createGenerationTaskSubscriptionService({
     queryTask: (id, options) => queryGenerationTask(id, options),
+    queryTasksBatch: isBrowserWorkspace() ? undefined : queryGenerationTasksBatch,
     waitTask: (id, options) => waitForGenerationTask(id, options),
+    publishDeliveryProgress: (taskId, progress) => publishGenerationDeliveryProgress(taskId, progress),
+    onTaskCompleted: (task) => triggerSoundForCompletedTask(task.id),
 });
 
 export function subscribeGenerationTasks(ids: readonly string[], listener: (task: GenerationTask) => void) {

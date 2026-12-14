@@ -1,7 +1,21 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button, Input, InputNumber, Progress, Select } from "antd";
+import type { TextAreaRef } from "antd/es/input/TextArea";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2 } from "lucide-react";
+import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2, X } from "lucide-react";
+
+export type TimelineInlineFeedback = {
+    tone: "info" | "success" | "warning" | "error";
+    text: string;
+};
+
+function msToSec(ms: number): number {
+    return Math.round(ms / 10) / 100;
+}
+
+function secToMs(sec: number): number {
+    return Math.round(sec * 1000);
+}
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import {
@@ -15,6 +29,7 @@ import { TIMELINE_SUBTITLE_PRESETS, resolveTimelineSubtitleStyle } from "@/lib/t
 import { MIN_CLIP_DURATION_MS, formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId, TimelineTransitionType } from "@/types/timeline";
+import { SubtitleTimeInput } from "./subtitle-time-input";
 
 const SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 const DEFAULT_TRANSITION_MS = 500;
@@ -34,6 +49,10 @@ export type CanvasTimelineInspectorProps = {
     selectedCount?: number;
     selectedSubtitleClip: TimelineClip | null;
     selectedMediaClip: TimelineClip | null;
+    autoFocusSubtitleClipId?: string | null;
+    onConsumeAutoFocusSubtitle?: () => void;
+    inlineFeedback?: TimelineInlineFeedback | null;
+    onDismissFeedback?: () => void;
     subtitleStyle?: TimelineSubtitleOutputStyle;
     onChangeSubtitleStyle?: (patch: Partial<TimelineSubtitleOutputStyle>) => void;
     onOpenSubtitleDialog?: (nodeId: string) => void;
@@ -41,6 +60,7 @@ export type CanvasTimelineInspectorProps = {
     onUpdateSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
     onPreviewSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
     onCommitMediaNumberGesture: () => void;
+    onSnapAndCrossfade?: (clipId: string) => void;
     onSplitClipAtPlayhead: () => void;
     onSplitSubtitleClip?: (clipId: string) => void;
     onDeleteSelected?: () => void;
@@ -70,6 +90,10 @@ export function CanvasTimelineInspector({
     selectedCount = 0,
     selectedSubtitleClip,
     selectedMediaClip,
+    autoFocusSubtitleClipId,
+    onConsumeAutoFocusSubtitle,
+    inlineFeedback,
+    onDismissFeedback,
     subtitleStyle,
     onChangeSubtitleStyle,
     onOpenSubtitleDialog,
@@ -77,6 +101,7 @@ export function CanvasTimelineInspector({
     onUpdateSelectedMediaNumbers,
     onPreviewSelectedMediaNumbers,
     onCommitMediaNumberGesture,
+    onSnapAndCrossfade,
     onSplitClipAtPlayhead,
     onSplitSubtitleClip,
     onDeleteSelected,
@@ -90,6 +115,16 @@ export function CanvasTimelineInspector({
     onClose,
     onSave,
 }: CanvasTimelineInspectorProps) {
+    const subtitleInputRef = useRef<TextAreaRef>(null);
+    useEffect(() => {
+        if (!autoFocusSubtitleClipId || selectedSubtitleClip?.id !== autoFocusSubtitleClipId) return;
+        const timer = window.setTimeout(() => {
+            subtitleInputRef.current?.focus({ cursor: "all" });
+            onConsumeAutoFocusSubtitle?.();
+        }, 30);
+        return () => window.clearTimeout(timer);
+    }, [autoFocusSubtitleClipId, onConsumeAutoFocusSubtitle, selectedSubtitleClip?.id]);
+
     const resolvedSubtitleStyle = resolveTimelineSubtitleStyle(subtitleStyle);
     const isMultiSelected = selectedCount > 1;
     const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
@@ -127,6 +162,24 @@ export function CanvasTimelineInspector({
     const adjacentPrevVisual = selectedMediaClip && isVisualClip
         ? findAdjacentVisualNeighbors(draft.clips, draft.tracks, selectedMediaClip.id, draft.output?.fps ?? 30).prev
         : null;
+    const precedingGapVisual = selectedMediaClip && isVisualClip && !adjacentPrevVisual
+        ? draft.clips
+            .filter(
+                (other) =>
+                    other.id !== selectedMediaClip.id
+                    && other.trackId === selectedMediaClip.trackId
+                    && (other.kind === "video" || other.kind === "image")
+                    && other.startMs + other.durationMs < selectedMediaClip.startMs,
+            )
+            .sort((a, b) => (b.startMs + b.durationMs) - (a.startMs + a.durationMs))[0] ?? null
+        : null;
+    const hasPrecedingGapVisual = Boolean(precedingGapVisual);
+    const canCrossfadeAfterSnap = Boolean(
+        precedingGapVisual
+        && selectedMediaClip
+        && maxAllowedTransitionDurationMs("crossfade", selectedMediaClip.durationMs, precedingGapVisual) >= MIN_CLIP_DURATION_MS,
+    );
+    const isDarkTheme = theme.accent.onPrimary === "#131313";
 
     const transitionType: "none" | TimelineTransitionType = selectedMediaClip?.transitionIn?.type ?? "none";
     const maxCrossfadeMs = selectedMediaClip && isVisualClip
@@ -266,103 +319,121 @@ export function CanvasTimelineInspector({
                     </div>
                     <div className="flex items-start gap-3">
                         <Input.TextArea
+                            ref={subtitleInputRef}
                             autoSize={{ minRows: 1, maxRows: 3 }}
                             value={selectedSubtitleClip.text || ""}
-                            placeholder="字幕文本"
+                            placeholder="输入字幕文字（实时预览在画面中）"
                             className="flex-1"
                             onChange={(event) => onUpdateClip(selectedSubtitleClip.id, { text: event.target.value })}
                         />
                         <div className="flex shrink-0 items-center gap-1.5 text-xs leading-[18px] tabular-nums">
-                            <InputNumber
-                                size="small"
-                                min={0}
-                                step={100}
-                                aria-label="字幕起点"
-                                value={selectedSubtitleClip.startMs}
-                                onChange={(startMs) => onUpdateClip(selectedSubtitleClip.id, { startMs: startMs ?? 0 })}
-                                className="w-24"
+                            <SubtitleTimeInput
+                                targetKey={`${selectedSubtitleClip.id}:start`}
+                                value={msToSec(selectedSubtitleClip.startMs)}
+                                precision={2}
+                                step={0.1}
+                                suffix="s"
+                                ariaLabel="字幕起点"
+                                className="w-[82px]"
+                                onCommit={(startSec) => {
+                                    const nextStartMs = Math.max(0, secToMs(startSec));
+                                    const oldEndMs = selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs;
+                                    if (nextStartMs <= oldEndMs - MIN_CLIP_DURATION_MS) {
+                                        const nextDurationMs = oldEndMs - nextStartMs;
+                                        if (nextStartMs === selectedSubtitleClip.startMs && nextDurationMs === selectedSubtitleClip.durationMs) return;
+                                        onUpdateClip(selectedSubtitleClip.id, { startMs: nextStartMs, durationMs: nextDurationMs });
+                                        return;
+                                    }
+                                    if (nextStartMs === selectedSubtitleClip.startMs) return;
+                                    onUpdateClip(selectedSubtitleClip.id, { startMs: nextStartMs });
+                                }}
                             />
                             <span style={{ color: theme.node.muted }}>→</span>
-                            <InputNumber
-                                size="small"
-                                min={0}
-                                step={100}
-                                aria-label="字幕终点"
-                                value={selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs}
-                                onChange={(endMs) => onUpdateClip(selectedSubtitleClip.id, { durationMs: Math.max(MIN_CLIP_DURATION_MS, (endMs ?? 0) - selectedSubtitleClip.startMs) })}
-                                className="w-24"
+                            <SubtitleTimeInput
+                                targetKey={`${selectedSubtitleClip.id}:end`}
+                                value={msToSec(selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs)}
+                                precision={2}
+                                step={0.1}
+                                suffix="s"
+                                ariaLabel="字幕终点"
+                                className="w-[82px]"
+                                onCommit={(endSec) => {
+                                    const nextDurationMs = Math.max(MIN_CLIP_DURATION_MS, secToMs(endSec) - selectedSubtitleClip.startMs);
+                                    if (nextDurationMs === selectedSubtitleClip.durationMs) return;
+                                    onUpdateClip(selectedSubtitleClip.id, { durationMs: nextDurationMs });
+                                }}
                             />
-                            <span style={{ color: theme.node.muted }}>毫秒</span>
                         </div>
                     </div>
                 </div>
             ) : null}
 
             {!isMultiSelected && selectedMediaClip ? (
-                <div className="border-t px-4 py-1.5" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                    <div className="mb-1 flex items-center gap-2 text-xs leading-[18px]">
+                <div className="border-t px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
+                    <div className="mb-1.5 flex items-center gap-2 text-xs leading-[18px]">
                         <span className="font-medium" style={{ color: theme.accent.primary }}>
                             {isImageClip ? "图片片段" : selectedMediaClip.kind === "audio" ? "音频片段" : "视频片段"}
                         </span>
                         <span className="min-w-0 flex-1 truncate" style={{ color: theme.node.muted }}>
                             {getTimelineClipTitle(selectedMediaClip, nodes) || trackLabel(selectedMediaClip.trackId)}
                         </span>
+                        {supportsAudioControls ? (
+                            <span className="canvas-timeline-source-range shrink-0 rounded px-1.5 py-0.5 text-[11px] tabular-nums" style={{ background: theme.node.fill, color: theme.node.muted }}>
+                                素材 {formatTimelineTime(selectedMediaClip.sourceStartMs || 0)}–{formatTimelineTime((selectedMediaClip.sourceStartMs || 0) + requiredSourceDurationMs(selectedMediaClip.durationMs, effectiveSpeed))}
+                            </span>
+                        ) : null}
                         <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onSplitClipAtPlayhead}>
                             在播放头分割
                         </Button>
                     </div>
-                    <div className="canvas-timeline-inspector-controls thin-scrollbar flex items-center gap-2 overflow-x-auto whitespace-nowrap text-xs leading-[18px]">
-                        <span className="font-medium" style={{ color: theme.node.muted }}>起点</span>
-                        <InputNumber
-                            size="small"
-                            min={selectedMediaMinStartMs}
-                            max={selectedMediaMaxStartMs}
-                            step={100}
-                            aria-label="片段起点"
-                            className="w-[72px] shrink-0"
-                            value={selectedMediaClip.startMs}
-                            onChange={(value) => onUpdateSelectedMediaNumbers({ startMs: Math.max(selectedMediaMinStartMs, Math.min(selectedMediaMaxStartMs, value ?? selectedMediaClip.startMs)) })}
-                        />
-                        <span className="font-medium" style={{ color: theme.node.muted }}>时长</span>
-                        <InputNumber
-                            size="small"
-                            min={MIN_CLIP_DURATION_MS}
-                            max={selectedMediaMaxDurationMs}
-                            step={100}
-                            aria-label="片段时长"
-                            className="w-[72px] shrink-0"
-                            value={selectedMediaClip.durationMs}
-                            onChange={handleChangeDuration}
-                        />
+                    <div className="canvas-timeline-inspector-controls text-xs leading-[18px]">
+                        <span className="inline-flex shrink-0 items-center gap-1.5">
+                            <span className="font-medium" style={{ color: theme.node.muted }}>起点</span>
+                            <InputNumber
+                                size="small"
+                                min={msToSec(selectedMediaMinStartMs)}
+                                max={msToSec(selectedMediaMaxStartMs)}
+                                step={0.1}
+                                precision={2}
+                                suffix="s"
+                                aria-label="片段起点"
+                                className="w-[82px]"
+                                value={msToSec(selectedMediaClip.startMs)}
+                                onChange={(value) => {
+                                    const nextMs = value === null ? selectedMediaClip.startMs : secToMs(value);
+                                    onUpdateSelectedMediaNumbers({ startMs: Math.max(selectedMediaMinStartMs, Math.min(selectedMediaMaxStartMs, nextMs)) });
+                                }}
+                            />
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1.5">
+                            <span className="font-medium" style={{ color: theme.node.muted }}>时长</span>
+                            <InputNumber
+                                size="small"
+                                min={msToSec(MIN_CLIP_DURATION_MS)}
+                                max={msToSec(selectedMediaMaxDurationMs)}
+                                step={0.1}
+                                precision={2}
+                                suffix="s"
+                                aria-label="片段时长"
+                                className="w-[82px]"
+                                value={msToSec(selectedMediaClip.durationMs)}
+                                onChange={(value) => handleChangeDuration(value === null ? null : secToMs(value))}
+                            />
+                        </span>
                         {supportsAudioControls ? (
                             <>
-                                <span className="font-medium" style={{ color: theme.node.muted }}>源内起点</span>
-                                <InputNumber
-                                    size="small"
-                                    min={0}
-                                    max={selectedMediaMaxSourceStartMs}
-                                    step={100}
-                                    aria-label="源内起点"
-                                    className="w-[72px] shrink-0"
-                                    value={selectedMediaClip.sourceStartMs ?? 0}
-                                    onChange={(value) => onUpdateSelectedMediaNumbers({ sourceStartMs: Math.max(0, Math.min(selectedMediaMaxSourceStartMs, value ?? (selectedMediaClip.sourceStartMs || 0))) })}
-                                />
-                                <span className="font-medium" style={{ color: theme.node.muted }}>源内结束</span>
-                                <span className="tabular-nums" style={{ color: theme.accent.primary }}>
-                                    {formatTimelineTime((selectedMediaClip.sourceStartMs || 0) + requiredSourceDurationMs(selectedMediaClip.durationMs, effectiveSpeed))}
-                                </span>
-                                <span className="inline-flex shrink-0 items-center gap-1">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
                                     <span className="font-medium" style={{ color: theme.node.muted }}>倍速</span>
                                     <Select
                                         size="small"
                                         aria-label="片段倍速"
-                                        className="w-[72px]"
+                                        className="w-[70px]"
                                         value={effectiveSpeed}
                                         options={speedOptions}
                                         onChange={handleChangeSpeed}
                                     />
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
                                     <Volume2 className="size-3.5 shrink-0" style={{ color: theme.node.muted }} aria-hidden="true" />
                                     <span className="font-medium" style={{ color: theme.node.muted }}>音量</span>
                                     <input
@@ -385,56 +456,62 @@ export function CanvasTimelineInspector({
                                         step={5}
                                         aria-label="片段音量"
                                         suffix="%"
-                                        className="w-[72px]"
+                                        className="w-[70px]"
                                         value={volumePercent}
                                         onChange={(val) => onUpdateSelectedMediaNumbers({ volume: Math.max(0, Math.min(2, (val ?? 100) / 100)) })}
                                     />
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
                                     <span className="font-medium" style={{ color: theme.node.muted }}>淡入</span>
                                     <InputNumber
                                         size="small"
                                         min={0}
-                                        max={3000}
-                                        step={100}
+                                        max={3}
+                                        step={0.1}
+                                        precision={2}
                                         aria-label="淡入时长"
-                                        suffix="ms"
-                                        className="w-[82px]"
-                                        value={fadeInMs}
-                                        onChange={(val) => onUpdateSelectedMediaNumbers({ fadeInMs: Math.max(0, Math.min(3000, Math.round(val ?? 0))) })}
+                                        suffix="s"
+                                        className="w-[76px]"
+                                        value={msToSec(fadeInMs)}
+                                        onChange={(val) => onUpdateSelectedMediaNumbers({ fadeInMs: Math.max(0, Math.min(3000, secToMs(val ?? 0))) })}
                                     />
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1">
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
                                     <span className="font-medium" style={{ color: theme.node.muted }}>淡出</span>
                                     <InputNumber
                                         size="small"
                                         min={0}
-                                        max={3000}
-                                        step={100}
+                                        max={3}
+                                        step={0.1}
+                                        precision={2}
                                         aria-label="淡出时长"
-                                        suffix="ms"
-                                        className="w-[82px]"
-                                        value={fadeOutMs}
-                                        onChange={(val) => onUpdateSelectedMediaNumbers({ fadeOutMs: Math.max(0, Math.min(3000, Math.round(val ?? 0))) })}
+                                        suffix="s"
+                                        className="w-[76px]"
+                                        value={msToSec(fadeOutMs)}
+                                        onChange={(val) => onUpdateSelectedMediaNumbers({ fadeOutMs: Math.max(0, Math.min(3000, secToMs(val ?? 0))) })}
                                     />
                                 </span>
                             </>
                         ) : (
                             <span style={{ color: theme.node.muted }}>
-                                可拖动边缘或输入毫秒时长，自由调整静帧展示时间
+                                可拖动左右边缘或输入秒数调整图片展示时长
                             </span>
                         )}
                         {isVisualClip ? (
-                            <span className="inline-flex shrink-0 items-center gap-1">
+                            <span className="inline-flex shrink-0 items-center gap-1.5">
                                 <span className="font-medium" style={{ color: theme.node.muted }}>入场转场</span>
                                 <Select
                                     size="small"
                                     aria-label="入场转场"
-                                    className="w-[88px]"
+                                    className="w-[96px]"
                                     value={transitionType}
                                     options={[
                                         { value: "none", label: "无" },
-                                        { value: "crossfade", label: "叠化", disabled: maxCrossfadeMs < MIN_CLIP_DURATION_MS },
+                                        {
+                                            value: "crossfade",
+                                            label: maxCrossfadeMs < MIN_CLIP_DURATION_MS ? "叠化（需衔接）" : "叠化",
+                                            disabled: maxCrossfadeMs < MIN_CLIP_DURATION_MS,
+                                        },
                                         { value: "dip_to_black", label: "黑场过渡", disabled: maxDipMs < 1 },
                                     ]}
                                     onChange={handleChangeTransitionType}
@@ -442,18 +519,28 @@ export function CanvasTimelineInspector({
                                 {transitionType !== "none" && maxTransitionMs > 0 ? (
                                     <InputNumber
                                         size="small"
-                                        min={minTransitionInputMs}
-                                        max={maxTransitionMs}
-                                        step={100}
+                                        min={msToSec(minTransitionInputMs)}
+                                        max={msToSec(maxTransitionMs)}
+                                        step={0.1}
+                                        precision={2}
                                         aria-label="转场时长"
-                                        suffix="ms"
-                                        className="w-[84px]"
-                                        value={transitionDurationMs}
+                                        suffix="s"
+                                        className="w-[76px]"
+                                        value={msToSec(transitionDurationMs)}
                                         onChange={(val) => {
-                                            const nextDur = Math.max(minTransitionInputMs, Math.min(maxTransitionMs, Math.round(val ?? DEFAULT_TRANSITION_MS)));
+                                            const nextDur = Math.max(minTransitionInputMs, Math.min(maxTransitionMs, val === null ? DEFAULT_TRANSITION_MS : secToMs(val)));
                                             onUpdateSelectedMediaNumbers({ transitionIn: { type: transitionType, durationMs: nextDur } });
                                         }}
                                     />
+                                ) : hasPrecedingGapVisual && onSnapAndCrossfade ? (
+                                    <button
+                                        type="button"
+                                        className="rounded px-1.5 py-0.5 text-[11px] font-medium transition hover:opacity-85"
+                                        style={{ background: theme.accent.primarySoft, color: theme.accent.primary }}
+                                        onClick={() => onSnapAndCrossfade(selectedMediaClip.id)}
+                                    >
+                                        {canCrossfadeAfterSnap ? "贴紧前段以启用叠化" : "贴紧前一片段"}
+                                    </button>
                                 ) : null}
                             </span>
                         ) : null}
@@ -465,6 +552,43 @@ export function CanvasTimelineInspector({
                 <span className="text-xs leading-[18px] tabular-nums" style={{ color: theme.node.muted }}>
                     总时长 {formatTimelineTime(durationMs)} · {draft.clips.length} 个片段 · {draft.tracks.length} 条轨道
                 </span>
+                {inlineFeedback ? (
+                    <div
+                        role={inlineFeedback.tone === "error" || inlineFeedback.tone === "warning" ? "alert" : "status"}
+                        data-timeline-inline-feedback={inlineFeedback.tone}
+                        title={inlineFeedback.text}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs leading-[18px]"
+                        style={{
+                            borderColor: inlineFeedback.tone === "error"
+                                ? (isDarkTheme ? "rgba(248, 113, 113, 0.45)" : "rgba(185, 28, 28, 0.35)")
+                                : inlineFeedback.tone === "warning"
+                                    ? (isDarkTheme ? "rgba(252, 211, 77, 0.4)" : "rgba(146, 64, 14, 0.3)")
+                                    : theme.toolbar.border,
+                            background: inlineFeedback.tone === "error"
+                                ? (isDarkTheme ? "rgba(239, 68, 68, 0.16)" : "rgba(220, 38, 38, 0.08)")
+                                : inlineFeedback.tone === "warning"
+                                    ? theme.accent.warningSoft
+                                    : theme.node.fill,
+                            color: inlineFeedback.tone === "error"
+                                ? (isDarkTheme ? "#fca5a5" : "#b91c1c")
+                                : inlineFeedback.tone === "warning"
+                                    ? theme.accent.warningText
+                                    : theme.node.text,
+                        }}
+                    >
+                        <span className="break-words">{inlineFeedback.text}</span>
+                        {onDismissFeedback ? (
+                            <button
+                                type="button"
+                                aria-label="关闭提示"
+                                className="shrink-0 opacity-70 transition hover:opacity-100"
+                                onClick={onDismissFeedback}
+                            >
+                                <X className="size-3" />
+                            </button>
+                        ) : null}
+                    </div>
+                ) : null}
                 <div className="ml-auto flex items-center gap-2">
                     <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExport}>
                         导出成片
@@ -478,15 +602,19 @@ export function CanvasTimelineInspector({
                             </Button>
                         </Tooltip>
                     ) : null}
-                    <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
-                        生成新片段
-                    </Button>
+                    <Tooltip title="将当前时间线渲染为新视频节点放到画布（保留原视频素材）">
+                        <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
+                            生成新片段
+                        </Button>
+                    </Tooltip>
                     <Button size="small" disabled={saving || finalizingExport} onClick={onClose}>
                         取消
                     </Button>
-                    <Button size="small" type="primary" loading={saving} disabled={saving || exporting || !draft.clips.length} onClick={onSave}>
-                        保存
-                    </Button>
+                    <Tooltip title="保存时间线并同步字幕与样式到对应画布视频节点；画面裁剪/拼接等请点「生成新片段」输出到画布">
+                        <Button size="small" type="primary" loading={saving} disabled={saving || exporting || !draft.clips.length} onClick={onSave}>
+                            保存
+                        </Button>
+                    </Tooltip>
                 </div>
             </div>
         </>

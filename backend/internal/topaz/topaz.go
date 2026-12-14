@@ -219,6 +219,30 @@ func ResolveModelID(r Request, kind string, modes []Mode) (string, error) {
 	return "", errors.New("此素材的模式或模型不受支持")
 }
 
+func ValidateCustomRequest(r Request, kind string) error {
+	if strings.TrimSpace(r.ResourceID) == "" || strings.TrimSpace(r.ChannelID) == "" || math.IsNaN(r.Scale) || math.IsInf(r.Scale, 0) || r.Scale < 1 || r.Scale > 4 || r.Scale != math.Trunc(r.Scale) {
+		return errors.New("请选择素材、模型渠道及 1–4 倍整数倍率")
+	}
+	if strings.TrimSpace(r.Model) == "" {
+		return errors.New("请选择超分模型")
+	}
+	if kind != "image" && kind != "video" {
+		return errors.New("超分仅支持图片或视频素材")
+	}
+	if r.TargetShortEdge != 0 && (kind != "video" || r.TargetShortEdge < 240 || r.TargetShortEdge > 4320) {
+		return errors.New("目标输出清晰度参数无效")
+	}
+	if r.OutputFormat != "" {
+		if kind == "image" && r.OutputFormat != "png" && r.OutputFormat != "jpeg" {
+			return errors.New("图片输出格式须为 PNG 或 JPEG")
+		}
+		if kind == "video" && r.OutputFormat != "mp4" {
+			return errors.New("视频输出格式仅支持 MP4")
+		}
+	}
+	return nil
+}
+
 func supportsVideoTargetShortEdge(billingMode string) bool {
 	return billingMode == "mps_video_seconds" || billingMode == "selfhosted_fixed_cny"
 }

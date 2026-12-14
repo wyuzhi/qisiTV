@@ -181,15 +181,14 @@
 }
 .canvas-timeline-dialog .canvas-timeline-preview {
     border: 0;
-    padding: 16px 20px;
+    padding: 14px 20px;
     background: var(--editor-bg) !important;
 }
 .canvas-timeline-dialog .canvas-timeline-inspector-controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    overflow-x: auto;
-    white-space: nowrap;
+    gap: 8px 12px;
 }
 .canvas-timeline-dialog [data-timeline-clip-id] {
     background: #303339 !important;
@@ -251,12 +250,27 @@
     .canvas-timeline-dialog .canvas-timeline-preview {
         flex-direction: column;
         align-items: stretch;
-        gap: 6px;
-        padding: 8px 12px;
+        gap: 4px;
+        padding: 6px 12px;
     }
     .canvas-timeline-dialog .canvas-timeline-preview-monitor {
         --timeline-preview-w: 100%;
-        --timeline-preview-h: 96px;
+        --timeline-preview-h: 72px;
+    }
+    .canvas-timeline-dialog .canvas-timeline-output-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        white-space: nowrap;
+        padding: 4px 8px;
+        gap: 6px;
+    }
+    .canvas-timeline-dialog .canvas-timeline-source-range {
+        display: none;
+    }
+    .canvas-timeline-dialog .canvas-timeline-inspector-controls {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        white-space: nowrap;
     }
 }
 
@@ -271,7 +285,9 @@
     flex: 1 1 128px;
     min-width: 0;
 }
-.subtitle-editor-timing .ant-input-number {
+.subtitle-editor-timing .ant-input-number,
+.subtitle-editor-timing .ant-input,
+.subtitle-editor-timing .ant-input-affix-wrapper {
     width: 100%;
     min-width: 0;
 }

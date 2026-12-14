@@ -49,6 +49,29 @@ func (s gormStore) DB() *gorm.DB {
 	return s.repo.DB()
 }
 
+func (s gormStore) ReadDB() *gorm.DB {
+	if s.repo == nil {
+		return nil
+	}
+	return s.repo.ReadDB()
+}
+
+type readDBStore interface {
+	ReadDB() *gorm.DB
+}
+
+func (s *Service) readDB() *gorm.DB {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	if reader, ok := s.store.(readDBStore); ok {
+		if db := reader.ReadDB(); db != nil {
+			return db
+		}
+	}
+	return s.store.DB()
+}
+
 func (s gormStore) Get(tx *gorm.DB, turnID string) (*model.AssistantTurn, error) {
 	return s.repo.AssistantTurnByID(tx, turnID)
 }

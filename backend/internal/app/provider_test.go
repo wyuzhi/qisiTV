@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/protocol"
@@ -89,13 +90,13 @@ func TestProviderMediaHydrationPolicyPrefersObjectURLs(t *testing.T) {
 	if masked.RequireURL || masked.PreferURL {
 		t.Fatalf("openai mask policy = %#v", masked)
 	}
-	if resourceUsesObjectStorage(&model.Resource{Provider: "aliyun"}) != true {
+	if !(generation.ResourceInfo{Provider: "aliyun"}).UsesObjectStorage() {
 		t.Fatal("aliyun should use object storage URLs")
 	}
-	if resourceUsesObjectStorage(&model.Resource{Provider: "tencent"}) != true || resourceUsesObjectStorage(&model.Resource{Provider: "qiniu"}) != true || resourceUsesObjectStorage(&model.Resource{Provider: "s3"}) != true {
+	if !(generation.ResourceInfo{Provider: "tencent"}).UsesObjectStorage() || !(generation.ResourceInfo{Provider: "qiniu"}).UsesObjectStorage() || !(generation.ResourceInfo{Provider: "s3"}).UsesObjectStorage() {
 		t.Fatal("cos/kodo/s3 should use object storage URLs")
 	}
-	if resourceUsesObjectStorage(&model.Resource{Provider: "local"}) {
+	if (generation.ResourceInfo{Provider: "local"}).UsesObjectStorage() {
 		t.Fatal("local resources should fall back to protocol-compatible bytes")
 	}
 }
@@ -239,15 +240,15 @@ func TestRunVideoTaskUsesDeclarativeAgnesJSONProtocol(t *testing.T) {
 			}
 			want := map[string]any{
 				"model": "agnes-video-2.5", "prompt": "make it move", "mode": "keyframe",
-				"seconds": "5", "size": "720P", "aspect_ratio": "16:9", "n": float64(1),
+				"seconds": "5", "size": "720P", "n": float64(1),
 				"first_frame": server.URL + "/reference.png",
 			}
 			if !reflect.DeepEqual(body, want) {
 				t.Errorf("create body = %#v, want %#v", body, want)
 			}
-			for _, legacy := range []string{"input_reference", "input_reference[]", "preset", "resolution_name"} {
-				if _, exists := body[legacy]; exists {
-					t.Errorf("create body contains legacy field %q: %#v", legacy, body)
+			for _, forbidden := range []string{"aspect_ratio", "input_reference", "input_reference[]", "preset", "resolution_name"} {
+				if _, exists := body[forbidden]; exists {
+					t.Errorf("create body contains forbidden field %q: %#v", forbidden, body)
 				}
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -342,8 +343,8 @@ func TestSystemChannelIDFromBaseURLSupportsShortAndLegacyProxyPaths(t *testing.T
 		{base: "https://open.bigmodel.cn/api/paas", want: ""},
 		{base: "https://ark.cn-beijing.volces.com/api/v3", want: ""},
 	} {
-		if got := systemChannelIDFromBaseURL(test.base); got != test.want {
-			t.Fatalf("systemChannelIDFromBaseURL(%q) = %q, want %q", test.base, got, test.want)
+		if got := modelcatalog.SystemChannelIDFromBaseURL(test.base); got != test.want {
+			t.Fatalf("modelcatalog.SystemChannelIDFromBaseURL(%q) = %q, want %q", test.base, got, test.want)
 		}
 	}
 }
@@ -2242,8 +2243,8 @@ func TestSeedanceVideosBodyAllowsVideoOnlyWithoutImage(t *testing.T) {
 
 func TestArkPlanConfigStaysSeparateFromSeedanceVideosEndpoint(t *testing.T) {
 	config := providerConfig{BaseURL: "https://ark.cn-beijing.volces.com/api/plan/v3", Model: "seedance-2.0-pro"}
-	if !isArkPlanVideoConfig(config) {
-		t.Fatal("isArkPlanVideoConfig() = false, want true")
+	if !generation.IsArkPlanVideoConfig(config) {
+		t.Fatal("generation.IsArkPlanVideoConfig() = false, want true")
 	}
 	if !isSeedanceVideoConfig(config) {
 		t.Fatal("isSeedanceVideoConfig() = false, want true")
@@ -2256,8 +2257,8 @@ func TestArkPlanImageConfigDoesNotUseVideoAssetPath(t *testing.T) {
 		BaseURL:       "https://ark.cn-beijing.volces.com/api/plan/v3",
 		Model:         "doubao-seedream-4-0-250828",
 	}
-	if isArkPlanVideoConfig(imageConfig) {
-		t.Fatal("agent plan image must not match isArkPlanVideoConfig")
+	if generation.IsArkPlanVideoConfig(imageConfig) {
+		t.Fatal("agent plan image must not match generation.IsArkPlanVideoConfig")
 	}
 	if isArkPrivateAssetVideoConfig(imageConfig) {
 		t.Fatal("agent plan image must not trigger ark private asset sync")
@@ -2271,7 +2272,7 @@ func TestArkPlanImageConfigDoesNotUseVideoAssetPath(t *testing.T) {
 		BaseURL:       "https://ark.cn-beijing.volces.com/api/plan/v3",
 		Model:         "doubao-seedance-1-5-pro-251215",
 	}
-	if !isArkPlanVideoConfig(videoConfig) || !isArkPrivateAssetVideoConfig(videoConfig) {
+	if !generation.IsArkPlanVideoConfig(videoConfig) || !isArkPrivateAssetVideoConfig(videoConfig) {
 		t.Fatal("agent plan video should keep video/asset path")
 	}
 }
@@ -2867,20 +2868,20 @@ func TestNewAPIChannel2PluginSendsAllReferenceImages(t *testing.T) {
 }
 
 func TestValidateGenerationInterfaceRejectsMismatchedType(t *testing.T) {
-	if err := validateGenerationInterface("video", "chat-completion"); err == nil {
-		t.Fatal("validateGenerationInterface() error = nil")
+	if err := generation.ValidateGenerationInterface("video", "chat-completion"); err == nil {
+		t.Fatal("generation.ValidateGenerationInterface() error = nil")
 	}
-	if err := validateGenerationInterface("video", "newapi-channel-1"); err != nil {
-		t.Fatalf("validateGenerationInterface() error = %v", err)
+	if err := generation.ValidateGenerationInterface("video", "newapi-channel-1"); err != nil {
+		t.Fatalf("generation.ValidateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("video", "newapi-channel-2"); err != nil {
-		t.Fatalf("validateGenerationInterface() error = %v", err)
+	if err := generation.ValidateGenerationInterface("video", "newapi-channel-2"); err != nil {
+		t.Fatalf("generation.ValidateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("video", "xai-video"); err != nil {
-		t.Fatalf("validateGenerationInterface() error = %v", err)
+	if err := generation.ValidateGenerationInterface("video", "xai-video"); err != nil {
+		t.Fatalf("generation.ValidateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("image", "grok-image"); err != nil {
-		t.Fatalf("validateGenerationInterface() error = %v", err)
+	if err := generation.ValidateGenerationInterface("image", "grok-image"); err != nil {
+		t.Fatalf("generation.ValidateGenerationInterface() error = %v", err)
 	}
 }
 
@@ -2908,12 +2909,12 @@ func TestResolveGenerationStyleExecutionUsesValidatedPromptAssets(t *testing.T) 
 			{ID: "lora-1", Kind: "lora", Title: "东方角色 LoRA", Provider: "liblib", Enabled: &enabled, Status: "validated", SourceID: "model-1"},
 		},
 	}
-	prompt, status, warnings := resolveGenerationStyleExecution(profile, "image-model", "openai-image")
+	prompt, status, warnings := generation.ResolveGenerationStyleExecution(profile, "image-model", "openai-image")
 	if prompt != "base style\nmuted palette\nsoft light" {
-		t.Fatalf("resolveGenerationStyleExecution() prompt = %q", prompt)
+		t.Fatalf("generation.ResolveGenerationStyleExecution() prompt = %q", prompt)
 	}
 	if status != "degraded" || len(warnings) != 1 || !strings.Contains(warnings[0], "LoRA") {
-		t.Fatalf("resolveGenerationStyleExecution() status = %q, warnings = %#v", status, warnings)
+		t.Fatalf("generation.ResolveGenerationStyleExecution() status = %q, warnings = %#v", status, warnings)
 	}
 }
 
@@ -2923,9 +2924,9 @@ func TestResolveGenerationStyleExecutionStrictPolicyBlocksUnsupportedAsset(t *te
 		ExecutionPolicy: "strict-assets",
 		Assets:          []styleProfileAsset{{ID: "reference-1", Kind: "reference", Title: "项目参考图", Provider: "project", Status: "validated", ReferenceResourceIDs: []string{"resource-1"}}},
 	}
-	_, status, warnings := resolveGenerationStyleExecution(profile, "image-model", "openai-image")
+	_, status, warnings := generation.ResolveGenerationStyleExecution(profile, "image-model", "openai-image")
 	if status != "blocked" || len(warnings) != 1 {
-		t.Fatalf("resolveGenerationStyleExecution() status = %q, warnings = %#v", status, warnings)
+		t.Fatalf("generation.ResolveGenerationStyleExecution() status = %q, warnings = %#v", status, warnings)
 	}
 }
 
@@ -2938,9 +2939,9 @@ func TestResolveGenerationStyleExecutionSkipsPromptAssetForOtherModel(t *testing
 			BaseModels: []string{"supported-model"}, PromptFragment: "must not be injected",
 		}},
 	}
-	prompt, status, warnings := resolveGenerationStyleExecution(profile, "other-model", "openai-image")
+	prompt, status, warnings := generation.ResolveGenerationStyleExecution(profile, "other-model", "openai-image")
 	if prompt != "base style" || status != "degraded" || len(warnings) != 1 {
-		t.Fatalf("resolveGenerationStyleExecution() prompt = %q, status = %q, warnings = %#v", prompt, status, warnings)
+		t.Fatalf("generation.ResolveGenerationStyleExecution() prompt = %q, status = %q, warnings = %#v", prompt, status, warnings)
 	}
 }
 
@@ -2959,7 +2960,7 @@ func TestApplyGenerationStyleProfileRebuildsStaleClientPlanForResolvedModel(t *t
 			BaseModels: []string{"client-model"}, PromptFragment: "client-only fragment",
 		}},
 	}
-	clientPrompt, clientStatus, _ := resolveGenerationStyleExecution(profile, "client-model", "openai-image")
+	clientPrompt, clientStatus, _ := generation.ResolveGenerationStyleExecution(profile, "client-model", "openai-image")
 	profileJSON, err := json.Marshal(profile)
 	if err != nil {
 		t.Fatalf("marshal profile: %v", err)
@@ -2986,9 +2987,9 @@ func TestApplyGenerationStyleProfileRebuildsStaleClientPlanForResolvedModel(t *t
 }
 
 func TestEquivalentStyleProfileJSONIgnoresObjectKeyOrder(t *testing.T) {
-	equal, err := equivalentStyleProfileJSON(`{"schemaVersion":1,"presetId":"style-1","assets":[]}`, `{"assets":[],"presetId":"style-1","schemaVersion":1}`)
+	equal, err := generation.EquivalentStyleProfileJSON(`{"schemaVersion":1,"presetId":"style-1","assets":[]}`, `{"assets":[],"presetId":"style-1","schemaVersion":1}`)
 	if err != nil || !equal {
-		t.Fatalf("equivalentStyleProfileJSON() equal = %v, err = %v", equal, err)
+		t.Fatalf("generation.EquivalentStyleProfileJSON() equal = %v, err = %v", equal, err)
 	}
 }
 

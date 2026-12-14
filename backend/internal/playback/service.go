@@ -27,8 +27,22 @@ type Service struct {
 	recoveryErr    error
 	lookPath       func(file string) (string, error)
 	transcode      func(ctx context.Context, src string, dst string) error
+	renameFile     func(oldpath, newpath string) error
+	removeFile     func(name string) error
 	slots          chan struct{}
 	cacheMu        sync.Mutex
+	orphanChecker  OrphanChecker
+}
+
+// SetOrphanChecker registers an explicit OrphanChecker when Store is wrapped by
+// a narrow adapter that does not implement ExistingResourceIDs directly.
+func (s *Service) SetOrphanChecker(checker OrphanChecker) {
+	if s == nil {
+		return
+	}
+	s.cacheMu.Lock()
+	s.orphanChecker = checker
+	s.cacheMu.Unlock()
 }
 
 func New(deps Deps) *Service {
@@ -52,6 +66,8 @@ func New(deps Deps) *Service {
 		runtimeContext: deps.RuntimeContext,
 		lookPath:       lookPath,
 		transcode:      transcode,
+		renameFile:     os.Rename,
+		removeFile:     os.Remove,
 		slots:          make(chan struct{}, 1),
 	}
 }

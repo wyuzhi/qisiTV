@@ -157,6 +157,8 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 
 	// 助手行为设置改变脚本确认方式，写入必须与助手入口共用同一套身份与只读校验。
 	RegisterAssistantSettingsRoutes(r, svc, guard)
+	// 助手个性化说明（AGENTS.md）与快捷指令模板（prompts/*.md），仅限工作区数据目录内读写。
+	RegisterAssistantPersonalizationRoutes(r, svc, guard)
 	// 内置助手直连的外部 MCP 服务配置（经 @earendil-works/pi-mcp 接入）。
 	RegisterAssistantMCPRoutes(r, svc, host, func(c *gin.Context) bool {
 		if !guard(c, false) {
@@ -204,6 +206,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 						ok(c, gin.H{"available": false, "reason": "host_busy", "model": gin.H{"id": health.Model}})
 						return
 					}
+					if len(health.SupportedThinkingLevels) > 0 {
+						modelInfo["supportedThinkingLevels"] = health.SupportedThinkingLevels
+					}
 					ok(c, gin.H{"available": true, "model": modelInfo})
 					return
 				}
@@ -213,6 +218,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 				}
 				ok(c, gin.H{"available": false, "reason": "host_starting", "model": modelInfo})
 				return
+			}
+			if len(health.SupportedThinkingLevels) > 0 {
+				modelInfo["supportedThinkingLevels"] = health.SupportedThinkingLevels
 			}
 			ok(c, gin.H{"available": true, "model": modelInfo})
 			return
@@ -350,6 +358,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 							turn["change"] = state.Change
 							turn["permissionMode"] = state.PermissionMode
 							pins = state.SkillPins
+						} else if assistantTurnHasProposals(turn) {
+							// Proposals without a local receipt cannot be run.
+							turn["proposalsInvalidated"] = true
 						}
 						if scriptProposals, spErr := operations.ListTurnSkillScriptProposals(svc.Database(), c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID); spErr == nil && len(scriptProposals) > 0 {
 							turn["scriptProposals"] = scriptProposals
@@ -539,12 +550,14 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		sessions := make([]activeSessionSummary, 0)
 		approvals := make([]operations.ToolApprovalRecord, 0)
 		activeTasks := make([]operations.ActiveCanvasTaskCount, 0)
+		conversationCanvasIDs := make([]string, 0)
 		canvasSvc := svc.CanvasService()
 		if canvasSvc == nil {
 			ok(c, gin.H{
-				"sessions":         sessions,
-				"pendingApprovals": approvals,
-				"activeTasks":      activeTasks,
+				"sessions":              sessions,
+				"pendingApprovals":      approvals,
+				"activeTasks":           activeTasks,
+				"conversationCanvasIds": conversationCanvasIDs,
 			})
 			return
 		}
@@ -665,13 +678,17 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 			if fp, err := operations.CanvasProjectsFingerprintInTx(db, userID); err == nil {
 				projectsFingerprint = fp
 			}
+			if convIDs, err := operations.ListConversationCanvasIDsInTx(db, userID); err == nil && len(convIDs) > 0 {
+				conversationCanvasIDs = append(conversationCanvasIDs, convIDs...)
+			}
 		}
 		ok(c, gin.H{
-			"sessions":            sessions,
-			"pendingApprovals":    approvals,
-			"activeTasks":         activeTasks,
-			"hostReachable":       hostReachable,
-			"projectsFingerprint": projectsFingerprint,
+			"sessions":              sessions,
+			"pendingApprovals":      approvals,
+			"activeTasks":           activeTasks,
+			"conversationCanvasIds": conversationCanvasIDs,
+			"hostReachable":         hostReachable,
+			"projectsFingerprint":   projectsFingerprint,
 		})
 	})
 
@@ -753,4 +770,13 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 	})
 
 	registerAgentProxyTurnRoutes(r, svc, host, client, guard, hostJSON, requireOwnedCanvas, hostOpsURL, launchToken)
+}
+
+func assistantTurnHasProposals(turn map[string]any) bool {
+	for _, key := range []string{"proposals", "scriptProposals"} {
+		if items, ok := turn[key].([]any); ok && len(items) > 0 {
+			return true
+		}
+	}
+	return false
 }

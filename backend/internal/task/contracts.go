@@ -99,11 +99,14 @@ const (
 	UnsupportedLocalExecutorTypeMessageFmt = "不支持的本地执行任务类型：%s"
 )
 
+const MaxBatchTaskIDs = 100
+
 type ListOptions struct {
 	Limit      int
 	ProjectID  string
 	ActiveOnly bool
 	AllActive  bool
+	IDs        []string
 }
 
 // Summary is the stable local read model. It deliberately excludes protected
@@ -111,6 +114,7 @@ type ListOptions struct {
 type Summary struct {
 	ID                        string                        `json:"id"`
 	ProjectID                 string                        `json:"projectId,omitempty"`
+	ClientOperationID         *string                       `json:"clientOperationId,omitempty"`
 	Type                      string                        `json:"type"`
 	Status                    model.TaskStatus              `json:"status"`
 	Stage                     string                        `json:"stage"`

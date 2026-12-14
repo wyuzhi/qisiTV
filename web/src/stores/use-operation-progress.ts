@@ -12,10 +12,22 @@ export const useOperationProgress = create<ProgressStore>((set) => ({
     }),
 }));
 
-export function startOperation(title: string, options: { detail?: string; totalBytes?: number; totalFiles?: number; target?: CanvasOperationTarget } = {}) {
+export function startOperation(
+    title: string,
+    options: {
+        detail?: string;
+        transferDetail?: string;
+        completeDetail?: string;
+        totalBytes?: number;
+        totalFiles?: number;
+        target?: CanvasOperationTarget;
+    } = {},
+) {
     const id = nanoid();
     const startedAt = Date.now();
     const sample = createTransferSampler(startedAt);
+    const transferDetail = options.transferDetail || "正在传输文件";
+    const completeDetail = options.completeDetail || "文件已传输，正在确认与保存";
     let finished = false;
     let lastReport = 0;
     const update = (patch: Partial<OperationProgress>) => {
@@ -41,7 +53,7 @@ export function startOperation(title: string, options: { detail?: string; totalB
             const complete = total !== undefined && total > 0 && loaded >= total;
             if (!complete && Date.now() - lastReport < 150) return;
             lastReport = Date.now();
-            update({ ...next, phase: complete ? "processing" : "transferring", detail: complete ? "文件已传输，正在确认与保存" : "正在传输文件" });
+            update({ ...next, phase: complete ? "processing" : "transferring", detail: complete ? completeDetail : transferDetail });
         },
         done: (detail = "处理完成") => settle("done", detail),
         fail: (detail = "处理没有完成，请重试") => settle("error", detail),

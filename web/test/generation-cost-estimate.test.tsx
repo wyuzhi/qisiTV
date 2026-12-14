@@ -251,4 +251,35 @@ describe("generation cost targets", () => {
         });
         expect(fallback).toBe("预计费用：暂时算不出，按所选渠道实际计费");
     });
+
+    test("图片估算透传 outputFormat（含 SVG），开启透明背景时按实际提交规范为 PNG", () => {
+        const baseImage = buildGenerationConfig(fixtureConfig, createCanvasNode(CanvasNodeType.Image, { x: 0, y: 0 }), "image");
+        expect(
+            canvasNodeCostTarget({
+                mode: "image",
+                config: { ...baseImage, model: "beeftv::nano-banana-3", size: "1024x1024", outputFormat: "svg", transparentBackground: "false" },
+                referenceImages: 0,
+                referenceVideos: 0,
+            }),
+        ).toEqual({
+            modelKey: "beeftv::nano-banana-3",
+            kind: "image",
+            parameters: { size: "1024x1024", quality: "auto", outputFormat: "svg", count: "1" },
+            referenceImages: 0,
+        });
+
+        expect(
+            canvasNodeCostTarget({
+                mode: "image",
+                config: { ...baseImage, model: "beeftv::nano-banana-3", size: "1024x1024", outputFormat: "svg", transparentBackground: "true" },
+                referenceImages: 0,
+                referenceVideos: 0,
+            }),
+        ).toEqual({
+            modelKey: "beeftv::nano-banana-3",
+            kind: "image",
+            parameters: { size: "1024x1024", quality: "auto", outputFormat: "png", count: "1" },
+            referenceImages: 0,
+        });
+    });
 });

@@ -11,6 +11,8 @@ export const isQisiVideoOrder = (value: unknown): value is string => typeof valu
 export const qisiVideoEndpoint = "/api-service/qisi/video";
 export const qisiVideoRatios = ["adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"];
 
+export type BrowserVideoReceipt = { videoBilling?: QisiVideoBilling };
+
 export type QisiVideoBilling = {
     state: "reserved" | "charged" | "refunded" | "unconfirmed";
     quoted: number;

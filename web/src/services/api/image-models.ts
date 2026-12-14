@@ -23,6 +23,10 @@ type OpenAIModelRecord = {
     display_name?: string;
     model_type?: string;
     supported_endpoint_types?: string[];
+    input_modalities?: string[];
+    inputModalities?: string[];
+    reasoning_efforts?: unknown;
+    reasoningEfforts?: unknown;
     video_capabilities?: unknown;
     image_capabilities?: unknown;
     image_capabilities_version?: string;
@@ -31,17 +35,28 @@ type OpenAIModelRecord = {
     media_capabilities?: unknown;
     media_capabilities_version?: string;
 };
-type OpenAIModelPayload = { data?: OpenAIModelRecord[]; error?: { message?: string } };
+type OpenAIModelPayload = { data?: OpenAIModelRecord[]; media_protocol?: { version?: string; supported_media_types?: string[] }; error?: { message?: string } };
 
 async function fetchOpenAIModelCatalog(config: Pick<ModelChannel, "baseUrl" | "apiKey" | "apiFormat" | "headers" | "credentialRef">) {
     const payload = await createChannelTransport(config, "image").get<OpenAIModelPayload>(buildApiUrl(config.baseUrl, "/models"));
+    const mediaProtocolVersion = payload.media_protocol?.version?.trim() === "managed-media-v1" ? "managed-media-v1" : undefined;
+    const supportsManagedImage = Boolean(mediaProtocolVersion && payload.media_protocol?.supported_media_types?.includes("image"));
     return (payload.data || [])
-        .map((model) =>
-            sanitizeChannelModelCatalogItem({
+        .map((model) => {
+            const hasManagedMedia = Boolean(
+                mediaProtocolVersion && (
+                    model.media_capabilities ||
+                    model.media_capabilities_version ||
+                    (supportsManagedImage && (model.model_type === "image" || model.image_capabilities || model.image_capabilities_version))
+                ),
+            );
+            return sanitizeChannelModelCatalogItem({
                 id: model.id || model.name,
                 displayName: model.display_name || model.name,
                 modelType: model.model_type,
                 supportedEndpointTypes: model.supported_endpoint_types,
+                inputModalities: model.input_modalities ?? model.inputModalities,
+                reasoningEfforts: model.reasoning_efforts ?? model.reasoningEfforts,
                 imageCapabilities: model.image_capabilities,
                 imageCapabilitiesVersion: model.image_capabilities_version,
                 videoCapabilities: model.video_capabilities,
@@ -49,8 +64,9 @@ async function fetchOpenAIModelCatalog(config: Pick<ModelChannel, "baseUrl" | "a
                 videoPricing: model.video_pricing,
                 mediaCapabilities: model.media_capabilities,
                 mediaCapabilitiesVersion: model.media_capabilities_version,
-            }),
-        )
+                ...(hasManagedMedia ? { mediaProtocolVersion } : {}),
+            });
+        })
         .filter((item): item is ChannelModelCatalogItem => Boolean(item));
 }
 

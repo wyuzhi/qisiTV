@@ -250,3 +250,23 @@ func TestProviderCatalogProjectsOpenAIVideosLegacyAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderCatalogProjectsOperations(t *testing.T) {
+	runtime, err := NewRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(runtime, nil)
+	raw := []byte(`{"apiVersion":"beeftv.plugin/v2","id":"byok-tools-plugin","version":"1.0.0","name":"BYOK Tools","author":"Community","documentation":"# tools","contributes":{"providers":[{"id":"byok-audio-tools","label":"BYOK Audio Tools","capabilities":["audio"],"scopes":["user.custom-channel","canvas"],"operations":["stem_separation","video_dubbing"],"create":{"method":"POST","path":"/v1/audio/tools","fields":{"prompt":"request.prompt"}},"response":{"resultKind":"audio","resultPaths":["$.url"]}}]}}`)
+	if _, err := svc.Install(testPluginPackage(t, raw), "byok-tools-plugin.beeftv-plugin"); err != nil {
+		t.Fatal(err)
+	}
+	item := findProvider(svc.ProviderCatalog(string(protocol.SurfaceUserCustomChannel), string(protocol.CapabilityAudio), false), "byok-audio-tools")
+	if item == nil {
+		t.Fatal("byok-audio-tools missing from ProviderCatalog")
+	}
+	want := []string{"stem_separation", "video_dubbing"}
+	if !slices.Equal(item.Operations, want) {
+		t.Fatalf("ProviderCatalog operations = %#v, want %#v", item.Operations, want)
+	}
+}

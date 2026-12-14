@@ -51,20 +51,27 @@ beforeAll(async () => {
     if (!build.success) throw new Error(build.logs.join("\n"));
     const script = await build.outputs[0].text();
     server = Bun.serve({ port: 0, async fetch(request) {
-        const path = new URL(request.url).pathname;
+        const url = new URL(request.url);
+        const path = url.pathname;
         if (path === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
         if (!path.startsWith("/api/")) return new Response('<div id="root"></div><script type="module" src="/harness.js"></script>', { headers: { "Content-Type": "text/html" } });
         requests.push(`${request.method} ${path}`);
-        const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
-        if (taskMatch && request.method === "GET") {
-            const id = decodeURIComponent(taskMatch[1]);
+        const mockTaskById = (id: string) => {
             const reads = (taskReads.get(id) ?? 0) + 1;
             taskReads.set(id, reads);
-            if (id === "late-task") return Response.json({ code: 0, data: reads === 1 ? runningTask(id) : succeededTask(id) });
-            if (id === "late-done") return Response.json({ code: 0, data: succeededTask(id) });
-            if (id === "late-failed" || id === "cont-task") return Response.json({ code: 0, data: { ...runningTask(id), status: "failed", error: "上游生成失败" } });
-            if (id.startsWith("slow-task")) return Response.json({ code: 0, data: slowDone ? succeededTask(id) : runningTask(id) });
-            return Response.json({ code: 0, data: { ...runningTask(id), type: "canvas_image" } });
+            if (id === "late-task") return reads === 1 ? runningTask(id) : succeededTask(id);
+            if (id === "late-done") return succeededTask(id);
+            if (id === "late-failed" || id === "cont-task") return { ...runningTask(id), status: "failed", error: "上游生成失败" };
+            if (id.startsWith("slow-task")) return slowDone ? succeededTask(id) : runningTask(id);
+            return { ...runningTask(id), type: "canvas_image" };
+        };
+        if (path === "/api/tasks" && request.method === "GET" && url.searchParams.has("ids")) {
+            const ids = (url.searchParams.get("ids") ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+            return Response.json({ code: 0, data: ids.map(mockTaskById) });
+        }
+        const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
+        if (taskMatch && request.method === "GET") {
+            return Response.json({ code: 0, data: mockTaskById(decodeURIComponent(taskMatch[1])) });
         }
         const assetMatch = /^\/api\/assets\/asset-([^/]+)$/.exec(path);
         if (assetMatch) return Response.json({ code: 0, data: { asset: assetFor(assetMatch[1]) } });

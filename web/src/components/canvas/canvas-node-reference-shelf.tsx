@@ -7,6 +7,7 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { CanvasNodeType, type CanvasNodeMetadata } from "@/types/canvas";
 import { canonicalizeCanvasSlotLabel, canvasResourceDisplayName, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { imageSupportsTransparency } from "@/lib/media-transparency";
 import { buildVideoFrameChangePatch, type VideoReferenceModeState } from "@/lib/canvas/video-reference-mode";
 import { isProtectedResourceFileUrl } from "@/services/api/resources";
 
@@ -335,13 +336,31 @@ export function ConnectedReferenceShelf({
             swapStartAndEndFrames();
             return;
         }
-        // 单图或仅剩尾帧时点击尾帧恢复为首帧；已为单首帧时 badge 本身保持不翻转（清除由右侧清除按钮处理）。
+        // 单图或仅剩尾帧时点击尾帧切回首帧；仅单图且模型声明支持单尾帧时，点击首帧直接切换为尾帧。
         if (isEnd && !videoModeState.startFrameNodeId) {
-            onVideoMetadataChange({
-                videoEditOperation: "image_to_video",
-                videoStartFrameNodeId: reference.nodeId,
-                videoEndFrameNodeId: undefined,
-            });
+            onVideoMetadataChange(
+                buildVideoFrameChangePatch({
+                    slot: "start",
+                    nextNodeId: reference.nodeId,
+                    currentStartFrameNodeId: videoModeState.startFrameNodeId,
+                    currentEndFrameNodeId: videoModeState.endFrameNodeId,
+                    canSelectAll: videoModeState.canSelectAll,
+                    clearMiddleFrameOnUnset: true,
+                }),
+            );
+            return;
+        }
+        if (imageReferences.length === 1 && isStart && !videoModeState.endFrameNodeId && videoModeState.lastFrameOnlySupported) {
+            onVideoMetadataChange(
+                buildVideoFrameChangePatch({
+                    slot: "end",
+                    nextNodeId: reference.nodeId,
+                    currentStartFrameNodeId: videoModeState.startFrameNodeId,
+                    currentEndFrameNodeId: videoModeState.endFrameNodeId,
+                    canSelectAll: videoModeState.canSelectAll,
+                    clearMiddleFrameOnUnset: true,
+                }),
+            );
         }
     };
 
@@ -391,12 +410,14 @@ export function ConnectedReferenceShelf({
             const assignAsEnd = !isStart && !isEnd && Boolean(videoModeState.startFrameNodeId) && videoModeState.endFrameSupported;
             const badgeLabel = isStart ? "首帧" : isEnd ? "尾帧" : assignAsEnd ? "设为尾帧" : "设为首帧";
             const bothAssigned = Boolean(videoModeState.startFrameNodeId && videoModeState.endFrameNodeId);
+            const canToggleSingleStartToEnd = Boolean(imageReferences.length === 1 && isStart && !videoModeState.endFrameNodeId && videoModeState.lastFrameOnlySupported);
             const interactive = Boolean(
                 onVideoMetadataChange
                 && (
                     (!isStart && !isEnd)
                     || (imageReferences.length === 2 && videoModeState.endFrameSupported && bothAssigned)
                     || (isEnd && !videoModeState.startFrameNodeId)
+                    || canToggleSingleStartToEnd
                 ),
             );
             const canClearRole = Boolean(
@@ -411,7 +432,7 @@ export function ConnectedReferenceShelf({
                     ? "取消尾帧（仅保留首帧）"
                     : "取消尾帧（切换为全能参考）")
                 : videoModeState.endFrameNodeId
-                  ? "取消首帧"
+                  ? (videoModeState.lastFrameOnlySupported ? "取消首帧（仅保留尾帧）" : "取消首帧")
                   : "取消首帧（切换为全能参考）";
             const tooltipText =
                 !isStart && !isEnd
@@ -419,8 +440,10 @@ export function ConnectedReferenceShelf({
                     : imageReferences.length === 2 && videoModeState.endFrameSupported && bothAssigned
                       ? `当前为${badgeLabel}（点击互换首尾帧）`
                       : isEnd && !videoModeState.startFrameNodeId
-                        ? "当前为尾帧（点击恢复为首帧）"
-                        : `当前作为视频${badgeLabel}`;
+                        ? (videoModeState.lastFrameOnlySupported ? "当前为尾帧（点击切换为首帧）" : "当前为尾帧（点击恢复为首帧）")
+                        : canToggleSingleStartToEnd
+                          ? "当前为首帧（点击切换为尾帧）"
+                          : `当前作为视频${badgeLabel}`;
             return (
                 <span className="mr-1.5 inline-flex shrink-0 items-center gap-0.5 self-center">
                     <Tooltip title={tooltipText}>
@@ -706,7 +729,7 @@ function ReferenceTileInsert({ reference, theme, order, previewEnabled, reorderA
                     storageKey={previewStorageKey}
                     previewSize={512}
                     alt={displayName}
-                    className="canvas-node-reference-hover-image"
+                    className={`canvas-node-reference-hover-image ${reference.kind === "image" && (reference.transparentCapable ?? imageSupportsTransparency({ url: reference.previewUrl })) ? "media-alpha-checker" : ""}`}
                     fallback={<span className="px-2 py-1 text-xs text-foreground/65">预览暂不可用</span>}
                     loadingFallback={<span className="px-2 py-1 text-xs text-foreground/65">正在加载预览</span>}
                 />
@@ -720,7 +743,8 @@ function ReferenceTileInsert({ reference, theme, order, previewEnabled, reorderA
 function ReferenceThumbnail({ reference }: { reference: CanvasResourceReference }) {
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
     const previewUrl = reference.previewUrl && !isProtectedResourceFileUrl(reference.previewUrl) && reference.previewUrl !== failedUrl ? reference.previewUrl : "";
-    if (reference.kind === "image" && previewUrl) return <img src={previewUrl} alt="" draggable={false} className="size-full object-cover" onError={() => setFailedUrl(previewUrl)} />;
+    const showAlphaChecker = reference.kind === "image" && (reference.transparentCapable ?? imageSupportsTransparency({ url: previewUrl }));
+    if (reference.kind === "image" && previewUrl) return <img src={previewUrl} alt="" draggable={false} className={`size-full object-cover ${showAlphaChecker ? "media-alpha-checker media-alpha-checker-sm" : ""}`} onError={() => setFailedUrl(previewUrl)} />;
     if (reference.kind === "video" && previewUrl) return <img src={previewUrl} alt="" className="size-full bg-black object-cover" loading="lazy" decoding="async" onError={() => setFailedUrl(previewUrl)} />;
     if (reference.kind === "character" && previewUrl) return <img src={previewUrl} alt="" className="size-full bg-black/5 object-contain" onError={() => setFailedUrl(previewUrl)} />;
 

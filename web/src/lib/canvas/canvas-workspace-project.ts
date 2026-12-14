@@ -3,98 +3,109 @@ export type CanvasWorkspaceProjectRecord = {
     createdAt: string;
     updatedAt: string;
     workspaceProjectId?: string;
+    folderId?: string;
+    title?: string;
+    canvasTitle?: string;
 };
 
-/**
- * Legacy canvas documents predate project grouping. Treating a missing owner
- * as the canvas itself prevents unrelated historical canvases from collapsing
- * into one project during hydration.
- */
-export function canvasWorkspaceProjectId(canvas: Pick<CanvasWorkspaceProjectRecord, "id" | "workspaceProjectId">) {
-    return canvas.workspaceProjectId?.trim() || canvas.id;
+/** Use separate namespaces for library folders and legacy canvas owners. */
+export function localCanvasProjectGroup(row: Pick<CanvasWorkspaceProjectRecord, "id" | "folderId" | "workspaceProjectId">) {
+    const folder = row.folderId?.trim();
+    return folder ? "folder:" + folder : "canvas:" + (row.workspaceProjectId?.trim() || row.id);
 }
 
-export function listCanvasWorkspaceProjectCanvases<T extends CanvasWorkspaceProjectRecord>(canvases: readonly T[], currentCanvasId: string): T[] {
-    const current = canvases.find((canvas) => canvas.id === currentCanvasId);
-    if (!current) return [];
-    const workspaceProjectId = canvasWorkspaceProjectId(current);
-    return canvases
-        .filter((canvas) => canvasWorkspaceProjectId(canvas) === workspaceProjectId)
-        .slice()
-        .sort((left, right) => {
-            if (left.id === workspaceProjectId) return -1;
-            if (right.id === workspaceProjectId) return 1;
-            return compareCanvasCreationOrder(left, right);
-        });
-}
-
-export function listCanvasWorkspaceProjectRoots<T extends CanvasWorkspaceProjectRecord>(canvases: readonly T[]): T[] {
-    const groups = new Map<string, T[]>();
-    for (const canvas of canvases) {
-        const workspaceProjectId = canvasWorkspaceProjectId(canvas);
-        const group = groups.get(workspaceProjectId);
-        if (group) group.push(canvas);
-        else groups.set(workspaceProjectId, [canvas]);
+/** Open the most recently edited canvas in each active project. */
+export function recentWorkspaceProjects<T extends CanvasWorkspaceProjectRecord & { archivedAt?: string }>(projects: readonly T[]) {
+    const latest = new Map<string, T>();
+    for (const project of projects) {
+        if (project.archivedAt) continue;
+        const key = localCanvasProjectGroup(project);
+        const previous = latest.get(key);
+        if (!previous || Date.parse(project.updatedAt) > Date.parse(previous.updatedAt)) latest.set(key, project);
     }
-    return [...groups.entries()].map(([workspaceProjectId, group]) =>
-        group.find((canvas) => canvas.id === workspaceProjectId)
-        || group.slice().sort(compareCanvasCreationOrder)[0],
-    );
+    return [...latest.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
-/** Collect media across every canvas in the workspace, before choosing a cover. */
+const PLACEHOLDER_PROJECT_TITLES = new Set(["未命名项目", "未命名画布", "未命名工作区"]);
+
+function isMeaningfulTitle(value: string | undefined): value is string {
+    const trimmed = value?.trim();
+    return Boolean(trimmed && !PLACEHOLDER_PROJECT_TITLES.has(trimmed));
+}
+
+/** Collect media nodes from a single canvas project before choosing a cover. */
 export function previewNodesForWorkspaceProject<T extends CanvasWorkspaceProjectRecord & { nodes: Array<{ type: string; metadata?: { storageKey?: string; content?: string; previewContent?: string; videoPreview?: { content?: string; storageKey?: string } } }> }>(canvases: readonly T[], projectId: string): T["nodes"] {
-    return canvases
-        .filter((canvas) => canvasWorkspaceProjectId(canvas) === projectId)
-        .flatMap((canvas) => canvas.nodes)
-        .filter((node) => (node.type === "image" || node.type === "video") && Boolean(node.metadata?.storageKey || node.metadata?.content || node.metadata?.previewContent || node.metadata?.videoPreview?.content || node.metadata?.videoPreview?.storageKey)) as T["nodes"];
+    const target = canvases.find((canvas) => canvas.id === projectId);
+    if (!target) return [];
+    return target.nodes.filter((node) => (
+        (node.type === "image" || node.type === "video")
+        && Boolean(node.metadata?.storageKey || node.metadata?.content || node.metadata?.previewContent || node.metadata?.videoPreview?.content || node.metadata?.videoPreview?.storageKey)
+    )) as T["nodes"];
 }
 
-export function canvasIdsForWorkspaceProjects<T extends CanvasWorkspaceProjectRecord>(canvases: readonly T[], selectedCanvasIds: readonly string[]): string[] {
-    const selectedWorkspaceProjectIds = new Set(selectedCanvasIds.flatMap((id) => {
-        const canvas = canvases.find((item) => item.id === id);
-        return canvas ? [canvasWorkspaceProjectId(canvas)] : [];
-    }));
-    return canvases
-        .filter((canvas) => selectedWorkspaceProjectIds.has(canvasWorkspaceProjectId(canvas)))
-        .slice()
-        .sort((left, right) => {
-            const leftProject = canvasWorkspaceProjectId(left);
-            const rightProject = canvasWorkspaceProjectId(right);
-            if (leftProject === rightProject) {
-                if (left.id === leftProject) return -1;
-                if (right.id === rightProject) return 1;
-            }
-            return compareCanvasCreationOrder(left, right);
-        })
-        .map((canvas) => canvas.id);
+/**
+ * Resolve a readable display title for any canvas project, including legacy
+ * multi-canvas records whose `title` was left as a placeholder while the
+ * specific name lived in `canvasTitle` or on the legacy root canvas.
+ */
+export function resolveCanvasProjectDisplayTitle<T extends Pick<CanvasWorkspaceProjectRecord, "id" | "workspaceProjectId" | "title" | "canvasTitle">>(
+    canvas: T | null | undefined,
+    allCanvases?: readonly T[],
+    fallback = "未命名项目",
+): string {
+    if (!canvas) return fallback;
+    const ownTitle = canvas.title?.trim() || "";
+    const explicitCanvasTitle = canvas.canvasTitle?.trim() || "";
+    const legacyGroupId = canvas.workspaceProjectId?.trim();
+    const isLegacyChild = Boolean(legacyGroupId && legacyGroupId !== canvas.id);
+    if (!isLegacyChild) {
+        if (isMeaningfulTitle(ownTitle)) return ownTitle;
+        if (explicitCanvasTitle) return explicitCanvasTitle;
+        return ownTitle || fallback;
+    }
+    if (isMeaningfulTitle(ownTitle)) {
+        return ownTitle;
+    }
+    const rootTitle = allCanvases?.find((item) => item.id === legacyGroupId)?.title?.trim() || "";
+    if (explicitCanvasTitle) {
+        if (isMeaningfulTitle(rootTitle) && !explicitCanvasTitle.includes(rootTitle)) {
+            return `${rootTitle} · ${explicitCanvasTitle}`;
+        }
+        return explicitCanvasTitle;
+    }
+    if (isMeaningfulTitle(rootTitle)) {
+        return `${rootTitle} · 画布`;
+    }
+    return ownTitle || fallback;
 }
 
-export function resolveWorkspaceExportCanvasIds<T extends CanvasWorkspaceProjectRecord>(
-    canvases: readonly T[],
-    canvasIds: readonly string[],
-    options: { singleCanvasOnly?: boolean } = {},
-): string[] {
-    const validIds = [...new Set(canvasIds.filter(Boolean))];
-    if (options.singleCanvasOnly) return validIds;
-    const knownIds = new Set(canvases.map((canvas) => canvas.id));
-    const resolved = canvasIdsForWorkspaceProjects(canvases, validIds);
-    const unresolved = validIds.filter((id) => !knownIds.has(id));
-    return [...new Set([...resolved, ...unresolved])];
-}
-
-export function resolveCanvasWorkspaceProjectTitle<T extends CanvasWorkspaceProjectRecord & { title?: string }>(
+export function resolveCanvasWorkspaceProjectTitle<T extends Pick<CanvasWorkspaceProjectRecord, "id" | "workspaceProjectId" | "title" | "canvasTitle">>(
     canvases: readonly T[],
     canvasId: string,
     fallback = "未命名项目",
 ): string {
     const current = canvases.find((canvas) => canvas.id === canvasId);
-    if (!current) return fallback;
-    const root = listCanvasWorkspaceProjectCanvases(canvases, canvasId)[0] || current;
-    return root.title?.trim() || current.title?.trim() || fallback;
+    return resolveCanvasProjectDisplayTitle(current, canvases, fallback);
 }
 
-function compareCanvasCreationOrder(left: CanvasWorkspaceProjectRecord, right: CanvasWorkspaceProjectRecord) {
-    const created = left.createdAt.localeCompare(right.createdAt);
-    return created || left.id.localeCompare(right.id);
+/** Legacy groups keep their archive boundary. A library folder alone
+ * does not implicitly archive neighbouring canvases. */
+export function canvasIdsForWorkspaceProjects<T extends CanvasWorkspaceProjectRecord>(canvases: readonly T[], ids: readonly string[]): string[] {
+    const selected = new Set(ids);
+    const owner = (row: T) => row.workspaceProjectId?.trim() || row.id;
+    const groups = new Set(canvases.filter(row => selected.has(row.id)).map(owner));
+    return canvases.filter(row => groups.has(owner(row))).sort((a, b) => {
+        if (owner(a) === owner(b)) {
+            if (a.id === owner(a)) return -1;
+            if (b.id === owner(b)) return 1;
+        }
+        return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+    }).map(row => row.id);
+}
+
+export function resolveWorkspaceExportCanvasIds<T extends CanvasWorkspaceProjectRecord & { folderId?: string }>(canvases: readonly T[], ids: readonly string[]): string[] {
+    const selected = new Set(ids);
+    const folders = new Set(canvases.filter(row => selected.has(row.id) && row.folderId).map(row => row.folderId));
+    const siblings = canvases.filter(row => row.folderId && folders.has(row.folderId));
+    return [...new Set([...canvasIdsForWorkspaceProjects(canvases, [...ids, ...siblings.map(row => row.id)]), ...ids.filter(Boolean)])];
 }

@@ -34,6 +34,7 @@ type ImageTable struct {
 	Reference           *float64                      `json:"reference,omitempty"`
 	FreeReferenceImages *int                          `json:"free_reference_images,omitempty"`
 	LowTierMaxPixels    int64                         `json:"low_tier_max_pixels,omitempty"`
+	TierMode            string                        `json:"tier_mode,omitempty"`
 	DefaultQuality      string                        `json:"default_quality,omitempty"`
 	DefaultSize         string                        `json:"default_size,omitempty"`
 	AutoQuality         string                        `json:"auto_quality,omitempty"`
@@ -154,6 +155,7 @@ func (image ImageTable) normalized() (*ImageTable, bool) {
 		return nil, false
 	}
 	image.Output = output
+	image.TierMode = strings.ToLower(strings.TrimSpace(image.TierMode))
 	image.DefaultQuality = strings.ToLower(strings.TrimSpace(image.DefaultQuality))
 	image.AutoQuality = strings.ToLower(strings.TrimSpace(image.AutoQuality))
 	image.DefaultSize = strings.TrimSpace(image.DefaultSize)
@@ -189,7 +191,23 @@ func FromVideoQuote(quote map[string]any) *Table {
 		table.Mode = "per_request"
 		table.PerSecond = map[string]float64{}
 		for resolution, rate := range value.Rates {
+			if !finite(rate.ReferenceVideo) || rate.ReferenceVideo < 0 {
+				return nil
+			}
 			table.PerSecond[resolution] = rate.Output
+		}
+	case "kling_v4_seconds":
+		table.Mode = "per_request"
+		table.PerSecond = map[string]float64{}
+		table.VideoInputPerSecond = map[string]float64{}
+		for resolution, rate := range value.Rates {
+			if !finite(rate.ReferenceVideo) || rate.ReferenceVideo < 0 {
+				return nil
+			}
+			table.PerSecond[resolution] = rate.Output
+			if rate.ReferenceVideo > 0 {
+				table.VideoInputPerSecond[resolution] = rate.ReferenceVideo
+			}
 		}
 	case "tokens":
 		table.Mode = "video_tokens"
