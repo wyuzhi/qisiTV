@@ -4,6 +4,12 @@ title: 本地后端代码地图
 
 # 本地后端代码地图
 
+## 网站版与本机工作区的边界
+
+- `web/src/services/browser-project-folder.ts` 管理目录授权、修订和旧版画布。分组布局、按需读取视频和整库备份分别在 `browser-project-layout.ts`、`browser-folder-media.ts` 和 `browser-project-backup.ts`。
+- `web/src/services/browser-task-folder-receipts.ts` 按原任务身份合并本机回执。`browser-qisi-video.ts` 和 `web/src/lib/qisi-video.ts` 处理视频报价和原订单查询。付费请求先经过 `qisi-video-confirmation.tsx`，上游密钥由独立服务管理。
+- `web/src/lib/agent-setup.ts` 提供网页 MCP 配置。网页工作区由浏览器写入项目文件夹，已迁移的引擎工作区通过 `backend/internal/projectfolder` 管理。
+
 BeefTV 是单用户、本地优先的桌面应用。项目、画布、素材、任务与内置助手会话落到本地 SQLite 与工作区目录；模型生成仍可通过 Provider/Protocol 适配器访问外部 API。旧 `/agent/*` 路径已从产品运行面退场（历史数据只读保留），当前统一采用 `agent-host/` 钉选的官方 Pi SDK 1.6.0 Durable 运行时，由 Go 本地后端掌握所有写操作、回合授权与任务状态权威。
 
 ## 运行链路

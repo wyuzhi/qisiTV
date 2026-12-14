@@ -61,11 +61,11 @@ qisiTV 同时提供项目库、个人资产库、异步任务、模型渠道和�
 
 ## 开始使用
 
-网站版无需注册，打开即可使用基础画布，不需要先下载程序。可直接新建、导入图片、添加文本、连线、下载，以及通过已配置的 qisi API / LikeAI 生成。未选择文件夹时标明“浏览器草稿”；授权本机项目目录后，画布、素材和生成结果自动写入真实独立文件夹。浏览器草稿不是最终文件夹持久化。
+网站版无需注册，打开即可使用基础画布，不需要先下载程序。可直接新建、导入图片、添加文本、连线、下载，以及通过已配置的 qisi API / LikeAI 生成。未选择文件夹时标明“浏览器草稿”；授权本机项目目录后，画布、素材和生成结果自动写入真实独立文件夹。换电脑前在「本机项目文件夹」点「备份到新文件夹」，将整个备份带到另一台电脑后选择备份根目录。已删除画布也随备份保留，分享前请核对内容。详见[网站版与外部 Agent](docs/content/docs/backend/browser-workspace.mdx)。
 
 需要创作助手、工作流或原生媒体处理时，再从「本机引擎」连接；安装包按需下载。网页与引擎工作区分别保存，切换会重新加载，失联不自动切换写入者。引擎项目需连接引擎后打开；完整备份同时保留项目目录和引擎数据目录。网页版本 `VERSION` 与可选引擎安装包版本 `ENGINE_VERSION` 独立，网页更新不要求重装未改变的引擎。
 
-需要外部 Agent 时，在网页的「Agent」页选择 Codex、WorkBuddy、Claude Desktop / Code、OpenClaw、Hermes、CodeBuddy、Cursor、VS Code 或通用 MCP，生成独立授权的 `qisitv` 配置并合并到客户端原配置。Agent 与引擎必须运行在同一台电脑。`qisitv-connect open` 可独立启动和配对，不要求先安装 MCP。旧 `qisitv-web` 在新版引擎模式只负责启动、配对和会话发现；旧画布工具会要求改用原生 `qisitv`，不会写入另一份浏览器项目。
+需要外部 Agent 时，在网页的「Agent」页选择 Codex、WorkBuddy、Claude Desktop / Code、OpenClaw、Hermes、Antigravity、CodeBuddy、Cursor、VS Code 或通用 MCP，生成独立授权的 `qisitv` 配置并合并到客户端原配置。Agent 与引擎必须运行在同一台电脑。`qisitv-connect open` 可独立启动和配对，不要求先安装 MCP。旧 `qisitv-web` 在新版引擎模式只负责启动、配对和会话发现；旧画布工具会要求改用原生 `qisitv`，不会写入另一份浏览器项目。
 
 <details>
 <summary>用过旧版 qisitv-web？查看升级步骤</summary>
