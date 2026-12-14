@@ -1,4 +1,4 @@
-import { restoreDeletedBrowserCanvas, setBrowserProjectArchived } from "@/services/browser-canvas-repository";
+import { persistBrowserCanvas, restoreDeletedBrowserCanvas, setBrowserProjectArchived } from "@/services/browser-canvas-repository";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { deleteCanvasLibraryFolder } from "@/lib/canvas/canvas-folder-storage";
 import { suggestNextCanvasTitleInProject } from "@/lib/canvas/canvas-project-groups";
@@ -119,6 +119,7 @@ export async function moveWorkspaceCanvasesToFolder(
         loadedIds.push(id);
     }
     if (loadedIds.length === 0) return [];
+    if (isBrowserWorkspace()) return moveBrowserCanvases(loadedIds, targetFolderId);
     useCanvasStore.getState().moveProjectsToFolder(loadedIds, targetFolderId);
     await flushCanvasStorePersistence();
     const afterProjects = useCanvasStore.getState().projects;
@@ -134,6 +135,38 @@ export async function moveWorkspaceCanvasesToFolder(
         }
     }
     return loadedIds;
+}
+
+// Existing directories remain stable. Reorganize copies on explicit backup
+// so a failed move cannot orphan media or create two writable manifests.
+async function moveBrowserCanvases(ids: string[], target?: string) {
+    const previous = new Map<string, string | undefined>();
+    const { getProjectFolderState } = await import("@/services/browser-project-folder");
+    const selection = getProjectFolderState().selectionVersion;
+    const current = () => isBrowserWorkspace() && getProjectFolderState().selectionVersion === selection;
+    try {
+        for (const id of ids) {
+            if (!current()) throw new DOMException("项目根目录已切换", "AbortError");
+            const canvas = useCanvasStore.getState().openProject(id);
+            if (!canvas) throw new Error("画布已不存在，无法移动");
+            previous.set(id, canvas.folderId);
+            useCanvasStore.getState().moveProjectsToFolder([id], target);
+            await persistBrowserCanvas(id);
+        }
+        return ids;
+    } catch (error) {
+        const failures: unknown[] = [];
+        // Only compensate our own moves, keeping unrelated live edits.
+        for (const [id, before] of previous) {
+            if (!current()) break;
+            const canvas = useCanvasStore.getState().openProject(id);
+            if (!canvas || canvas.folderId !== target) continue;
+            useCanvasStore.getState().moveProjectsToFolder([id], before);
+            try { await persistBrowserCanvas(id); } catch (rollback) { failures.push(rollback); }
+        }
+        if (failures.length) throw new AggregateError([error, ...failures], "部分画布分组尚未保存，请检查项目文件夹后重试。");
+        throw error;
+    }
 }
 
 export async function deleteWorkspaceCanvasProjects(ids: readonly string[]) {

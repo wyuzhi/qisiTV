@@ -1,3 +1,4 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCanvasHydrationHealth, subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { useNavigate, useSearchParams } from "react-router";
@@ -29,7 +30,7 @@ import {
     type ProjectCanvasSortMode,
 } from "@/lib/canvas/canvas-project-groups";
 import { createCanvasLibraryFolder, hydrateCanvasLibraryFolders, persistCanvasFolderCover, renameCanvasLibraryFolder } from "@/lib/canvas/canvas-folder-storage";
-import { isWailsNativeShell } from "@/services/desktop-media-save";
+import { mediaSaveNotice } from "@/services/desktop-media-save";
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { beginLocalCanvasProject, hydrateLocalCanvasProjectsFromBackend } from "@/services/local-workspace-repository";
@@ -86,6 +87,8 @@ export default function CanvasPage() {
             return updated;
         }, { replace: true });
     }, [setSearchParams]);
+    const [savingFolder, setSavingFolder] = useState(false);
+    const [creatingCanvas, setCreatingCanvas] = useState(false);
     const [folderDialogOpen, setFolderDialogOpen] = useState(false);
     const [folderName, setFolderName] = useState("");
     const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
@@ -106,7 +109,9 @@ export default function CanvasPage() {
     const localProjects = useCanvasStore((state) => state.projects);
     const folders = useCanvasStore((state) => state.folders);
     useEffect(() => {
-        if (!hydrated) return;
+        // The browser already hydrated at startup. Opening a new canvas must
+        // not rescan every existing project and replace live URL handles.
+        if (!hydrated || isBrowserWorkspace()) return;
         void hydrateLocalCanvasProjectsFromBackend();
         void hydrateCanvasLibraryFolders().catch((error) => {
             message.error(error instanceof Error ? error.message : "项目列表读取失败");
@@ -176,27 +181,25 @@ export default function CanvasPage() {
         if (!hydrated || archivedView || folderFilter === "all" || activeFolder) return;
         setFolderFilter("all");
     }, [activeFolder, archivedView, folderFilter, hydrated]);
-    const createAndEnter = () => {
+    const createAndEnter = async () => {
+        if (creatingCanvas) return;
+        setCreatingCanvas(true);
         setCreationError(false);
-        if (activeFolder) {
-            void createCanvasInProjectFolder(activeFolder.id)
-                .then((created) => {
-                    if (searchParams.get("stay") !== "1") enterProject(created.id, searchParams.get("assetPicker") === "1");
-                })
-                .catch((error) => {
-                    setCreationError(true);
-                    message.error(error instanceof Error ? error.message : "创建画布失败，请重试");
-                });
-            return;
-        }
-        const { id, saved } = beginLocalCanvasProject("未命名画布");
-        void saved.then(() => {
-            // Only enter after the desktop repository has accepted the new canvas.
+        try {
+            let id: string;
+            if (activeFolder) id = (await createCanvasInProjectFolder(activeFolder.id)).id;
+            else {
+                const pending = beginLocalCanvasProject("未命名画布");
+                await pending.saved;
+                id = pending.id;
+            }
             if (searchParams.get("stay") !== "1") enterProject(id, searchParams.get("assetPicker") === "1");
-        }).catch((error) => {
+        } catch (error) {
             setCreationError(true);
-            message.error(error instanceof Error ? error.message : "创建项目失败，请重试");
-        });
+            message.error(error instanceof Error ? error.message : "创建画布失败，请重试");
+        } finally {
+            setCreatingCanvas(false);
+        }
     };
     const duplicateCanvasProject = useCallback(async (project: CanvasLibrarySummary) => {
         try {
@@ -299,16 +302,21 @@ export default function CanvasPage() {
             moveCanvasIdsIntoFolder(selectedCanvasIds, targetFolderId, createNewProject),
         [moveCanvasIdsIntoFolder, selectedCanvasIds],
     );
-    const saveFolderRename = () => {
+    const saveFolderName = async () => {
+        if (savingFolder) return;
         const nextName = folderName.trim() || "未命名项目";
-        const id = editingFolderId;
-        setFolderName("");
-        setEditingFolderId(null);
-        setFolderDialogOpen(false);
-        if (!id) return;
-        void renameCanvasLibraryFolder(id, nextName).catch((error) => {
+        setSavingFolder(true);
+        try {
+            if (editingFolderId) await renameCanvasLibraryFolder(editingFolderId, nextName);
+            else await createCanvasLibraryFolder(nextName);
+            setFolderName("");
+            setEditingFolderId(null);
+            setFolderDialogOpen(false);
+        } catch (error) {
             message.error(error instanceof Error ? error.message : "项目没有保存成功");
-        });
+        } finally {
+            setSavingFolder(false);
+        }
     };
     useEffect(() => {
         setLoadedProjectCount(50);
@@ -353,7 +361,7 @@ export default function CanvasPage() {
             );
             if (saved !== "cancelled") {
                 if (skippedCount > 0) message.warning(`已导出备份，已自动跳过 ${skippedCount} 个缺失或无法读取的素材`);
-                else if (saved === "saved" && isWailsNativeShell()) message.success("已保存到所选位置");
+                else message.success(mediaSaveNotice(saved, "已保存到所选位置"));
             }
         } catch (error) {
             if (controller.signal.aborted) {
@@ -508,13 +516,9 @@ export default function CanvasPage() {
                     ) : null}
                     {!archivedView && !activeFolder ? (
                         <Button icon={<FolderPlus />} disabled={!hydrated} onClick={() => {
-                            void createCanvasLibraryFolder("未命名项目").then((newId) => {
-                                setFolderName("未命名项目");
-                                setEditingFolderId(newId);
-                                setFolderDialogOpen(true);
-                            }).catch((error) => {
-                                message.error(error instanceof Error ? error.message : "项目没有保存成功");
-                            });
+                            setFolderName("");
+                            setEditingFolderId(null);
+                            setFolderDialogOpen(true);
                         }}>新建项目</Button>
                     ) : null}
                     </div>
@@ -611,13 +615,13 @@ export default function CanvasPage() {
                 ) : visibleProjects.length || (!archivedView && !keyword) ? (
                     <CollectionGrid className="canvas-collection-grid">
                         {!archivedView ? (
-                            <div className="libtv-create-project-entry">
-                                <article className="libtv-create-project-card" role="button" tabIndex={0} onClick={createAndEnter} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); createAndEnter(); } }}>
-                                    <div className="libtv-create-project-icon"><Plus /></div>
-                                    <strong>{activeFolder ? "新建画布" : "开始创作"}</strong>
-                                </article>
-                                <p className="libtv-create-project-subtitle">{activeFolder ? "在此项目新建画布" : "创建新的空白画布"}</p>
-                            </div>
+                            <button type="button" className="libtv-create-project-entry" disabled={creatingCanvas} aria-busy={creatingCanvas} onClick={createAndEnter} aria-label={activeFolder ? "新建画布" : "开始创作"}>
+                                <span className="libtv-create-project-card">
+                                    <span className="libtv-create-project-icon"><Plus /></span>
+                                    <strong>{creatingCanvas ? "正在创建…" : activeFolder ? "新建画布" : "开始创作"}</strong>
+                                </span>
+                                <span className="libtv-create-project-subtitle">{activeFolder ? "在此项目新建画布" : "创建新的空白画布"}</span>
+                            </button>
                         ) : null}
                         {visibleFolders.map((folder) => <CanvasLibraryFolderTile key={folder.id} folder={folder} canvasCount={folderCanvasCount.get(folder.id) ?? 0} onOpen={() => setFolderFilter(folder.id)} onRename={() => { setFolderName(folder.name); setEditingFolderId(folder.id); setFolderDialogOpen(true); } } onExport={() => void exportFolderProjects(folder)} onDelete={() => setDeletingFolder({ id: folder.id, name: folder.name })}
                             onDropCanvases={(ids) => { void moveCanvasIdsIntoFolder(ids, folder.id); }}
@@ -697,10 +701,11 @@ export default function CanvasPage() {
                 okText="保存"
                 okButtonProps={{ type: "default" }}
                 cancelText="取消"
-                onCancel={() => { setFolderDialogOpen(false); setEditingFolderId(null); setFolderName(""); }}
-                onOk={saveFolderRename}
+                confirmLoading={savingFolder}
+                onCancel={() => { if (savingFolder) return; setFolderDialogOpen(false); setEditingFolderId(null); setFolderName(""); }}
+                onOk={saveFolderName}
             >
-                <Input autoFocus value={folderName} placeholder="例如：霸总短剧 / 品牌广告系列" onFocus={(event) => event.currentTarget.select()} onChange={(event) => setFolderName(event.target.value)} onPressEnter={saveFolderRename} />
+                <Input autoFocus value={folderName} placeholder="例如：霸总短剧 / 品牌广告系列" onFocus={(event) => event.currentTarget.select()} onChange={(event) => setFolderName(event.target.value)} disabled={savingFolder} onPressEnter={event => { if (!event.nativeEvent.isComposing) void saveFolderName(); }} />
             </AppModal>
             <RecycleBinDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
             {activeFolder ? (

@@ -1,7 +1,7 @@
 import { isQisiVideoOrder, qisiVideoEndpoint, qisiVideoModel, parseVideoBilling, type confirmQisiVideo } from "@/lib/qisi-video";
 import { prepareQisiVideoOrder, queryQisiVideo } from "@/services/browser-qisi-video";
 import { deliveryPendingTaskOutcome, isBrowserRetrievalPaused, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
-import localforage from "localforage";
+import { browserTaskStore } from "./browser-workspace-stores";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { CreateTaskInput, GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
@@ -471,7 +471,7 @@ const taskStores = new Map<string, BrowserLikeAITaskStore>();
 function taskStore(scope: string): BrowserLikeAITaskStore {
     let repository = taskStores.get(scope);
     if (!repository) {
-        const store = localforage.createInstance({ name: "qisitv-browser", storeName: "likeai_tasks" });
+        const store = browserTaskStore();
         const prefix = `${scope}:`;
         const cacheWrite = <T>(id: string, write: () => Promise<T>) => globalThis.navigator?.locks
             ? navigator.locks.request(`qisitv:${scope}:receipt-cache:${id}`, write) : write();

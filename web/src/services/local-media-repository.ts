@@ -1,3 +1,4 @@
+import { folderMediaUrl, forgetFolderMedia, readFolderMedia } from "./browser-folder-media";
 import { MEDIA_FILES_STORE_NAME, localForageInstance } from "@/lib/localforage-storage";
 import { bumpMediaReferenceEpoch, withMediaKeyLock } from "@/lib/media-gc-epoch";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -9,13 +10,14 @@ const objectUrls = new Map<string, string>();
 export async function saveLocalMedia(storageKey: string, blob: Blob, previewUrl?: string) {
     bumpMediaReferenceEpoch();
     await withMediaKeyLock(storageKey, () => store.setItem(storageKey, blob));
+    forgetFolderMedia(storageKey);
     const url = previewUrl || URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     return url;
 }
 
 export async function resolveLocalMediaUrl(storageKey: string, fallback = "") {
-    const cached = objectUrls.get(storageKey);
+    const cached = folderMediaUrl(storageKey) || objectUrls.get(storageKey);
     if (cached) return cached;
     const blob = await store.getItem<Blob>(storageKey);
     if (!blob) return fallback;
@@ -25,7 +27,7 @@ export async function resolveLocalMediaUrl(storageKey: string, fallback = "") {
 }
 
 export function getLocalMediaBlob(storageKey: string) {
-    return store.getItem<Blob>(storageKey);
+    return readFolderMedia(storageKey) ?? store.getItem<Blob>(storageKey);
 }
 
 export async function setLocalMediaBlob(storageKey: string, blob: Blob) {
@@ -35,6 +37,7 @@ export async function setLocalMediaBlob(storageKey: string, blob: Blob) {
 export async function deleteLocalMedia(keys: Iterable<string>) {
     await Promise.all(
         Array.from(new Set(keys)).map(async (key) => {
+            forgetFolderMedia(key);
             const url = objectUrls.get(key);
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(key);
@@ -57,6 +60,7 @@ export async function cleanupLocalMedia(
         if (options?.shouldAbort?.()) return false;
         const deleted = await withMediaKeyLock(key, async () => {
             if (options?.shouldAbort?.()) return false;
+            if (folderMediaUrl(key)) return true;
             const url = objectUrls.get(key);
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(key);

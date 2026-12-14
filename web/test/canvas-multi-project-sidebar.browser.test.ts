@@ -321,7 +321,7 @@ test("switching between empty projects keeps the animated prompt mounted", async
         });
         await page.getByRole("button", { name: "分镜脚本草稿", exact: true }).click();
         await page.locator("[data-first-fade-paused]").waitFor({ timeout: 5000 });
-        expect(await panel.locator("h1").textContent()).toContain("BeefTV Agent");
+        expect(await panel.locator("h1").textContent()).toContain("qisiTV Agent");
         await page.getByRole("button", { name: "赛博雨夜分镜批量生成", exact: true }).click();
         await page.getByRole("heading", { name: "赛博雨夜分镜批量生成", exact: true, level: 1 }).waitFor({ timeout: 5000 });
         for (const name of ["分镜脚本草稿", "赛博雨夜分镜批量生成", "分镜脚本草稿", "赛博雨夜分镜批量生成"]) {
@@ -382,7 +382,7 @@ test("Agent workspace keeps a clear project header as the conversation scrolls u
             })),
         })));
         await page.goto(`${server.url}?route=${encodeURIComponent("/?canvasId=proj-gpu")}&agentSwitchFixture&theme=dark&macTitlebar`);
-        const agentPage = page.getByRole("region", { name: "BeefTV Agent", exact: true });
+        const agentPage = page.getByRole("region", { name: "qisiTV Agent", exact: true });
         const header = agentPage.locator(".canvas-assistant-header");
         const conversation = agentPage.getByRole("region", { name: "对话消息" });
         await conversation.getByText("项目讨论 1", { exact: true }).waitFor();
@@ -642,7 +642,7 @@ test("mac workspace and canvas share a stationary sidebar toggle without a full-
         const projectToolbar = page.locator(".canvas-topbar-project-cluster");
         const toolbarPosition = await projectToolbar.boundingBox();
         expect(toolbarPosition!.x).toBeGreaterThan(position!.x + position!.width);
-        const canvasBrand = projectToolbar.getByRole("link", { name: "BeefTV首页" });
+        const canvasBrand = projectToolbar.getByRole("link", { name: "qisiTV首页" });
         await canvasBrand.waitFor({ timeout: 3000 });
         const canvasBrandPosition = await canvasBrand.boundingBox();
         expect(canvasBrandPosition!.x).toBeGreaterThan(position!.x + position!.width);
@@ -657,7 +657,7 @@ test("mac workspace and canvas share a stationary sidebar toggle without a full-
         expect(await page.locator(".app-workspace-sidebar-collapse-button").isVisible()).toBe(false);
         expect(await control!.evaluate((button) => button.isConnected)).toBe(true);
 
-        await page.getByRole("link", { name: "BeefTV首页" }).click();
+        await page.getByRole("link", { name: "qisiTV首页" }).click();
         await page.getByTestId("studio-route").waitFor();
         expect(await toggle.boundingBox()).toEqual(position);
         expect(await brand.boundingBox()).toEqual(brandPosition);
@@ -701,7 +701,8 @@ test("canvas route supports pinnable multi-project left sidebar, displays GPU ge
         await saveErrBtn.waitFor({ state: "visible" });
         await saveErrBtn.click();
         await page.getByRole("button", { name: "重试保存" }).waitFor({ state: "visible" });
-        await page.getByRole("button", { name: "导出备份" }).waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "下载当前内容" }).waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "导出整个项目" }).waitFor({ state: "visible" });
         await page.evaluate(() => {
             (window as unknown as { __setSyncProgress?: (id: string, patch: Record<string, unknown> | null) => void })
                 .__setSyncProgress?.("proj-agent", { phase: "done", message: "画布已保存" });

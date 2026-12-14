@@ -57,7 +57,7 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[] 
     const groups: WorkspaceNavGroup[] = [
         {
             items: [
-                { id: "new", title: isBrowserWorkspace() ? "新建项目" : "开始创作", icon: Plus, to: isBrowserWorkspace() ? "/canvas?mode=new" : "/" },
+                { id: "new", title: isBrowserWorkspace() ? "新建画布" : "开始创作", icon: Plus, to: isBrowserWorkspace() ? "/canvas?mode=new" : "/" },
             ],
         },
         {

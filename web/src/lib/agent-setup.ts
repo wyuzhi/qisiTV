@@ -1,4 +1,4 @@
-export type AgentClientId = "codex" | "workbuddy" | "claude-desktop" | "claude-code" | "openclaw" | "hermes" | "codebuddy" | "cursor" | "vscode" | "other";
+export type AgentClientId = "codex" | "workbuddy" | "claude-desktop" | "claude-code" | "openclaw" | "hermes" | "antigravity" | "codebuddy" | "cursor" | "vscode" | "other";
 
 type AgentClient = {
     id: AgentClientId;
@@ -86,6 +86,17 @@ export const AGENT_CLIENTS: readonly AgentClient[] = [
         docs: "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp/",
     },
     {
+        id: "antigravity", label: "Antigravity", method: "MCP",
+        description: "通过 Antigravity CLI 或本机 MCP 设置连接画布。",
+        configure: [
+            "如果有 agy 命令，先用 agy mcp list 检查已有服务。备份配置，使用 agy mcp add qisitv-web -- <程序绝对路径> mcp，把准备器返回的 command 作为一个参数传入，路径包含空格时加引号。",
+            '没有 CLI 时，在 Antigravity 的 MCP 设置中打开当前配置，备份后将准备器给出的 command 和 args 合并到 mcpServers["qisitv-web"]，保留已有服务和注释。不要把配置写入项目仓库。',
+        ],
+        verify: "在 /mcp 或 MCP 设置里刷新服务，确认 qisitv-web 已启用，并检查 qisitv_pair 工具可用。不要输出其他服务的参数或密钥。",
+        nextStep: "在 Antigravity 重新载入 MCP 工具，获取连接链接",
+        docs: "https://antigravity.google/docs/cli/mcp/",
+    },
+    {
         id: "codebuddy", label: "CodeBuddy", method: "MCP",
         description: "支持 CodeBuddy CLI，以及 IDE 中的自定义本地 MCP。",
         configure: [
@@ -147,7 +158,7 @@ export function buildAgentInstallationPrompt(id: AgentClientId): string {
     ];
     return [
         `请帮我在本机 ${agent.label} 接入 qisiTV，服务名为 qisitv-web。`,
-        "本次只安装和连接，不要调用任何收费生成接口，不要读取或发送我的 LikeAI API Key。",
+        "本次只安装和连接，不要调用任何收费生成接口，不要读取或发送我的模型服务密钥。",
         ...[...preparation, ...agent.configure, agent.verify].map((line, i) => `${i + 1}. ${line}`),
         `完成后：${agent.nextStep}。调用 qisitv_pair，将真实返回的 pairingUrl 作为可点击的连接链接展示，配对码保留为备用；安装成功不等于已经配对。`,
         "使用期间保持网页打开。本机服务随 MCP 自动管理，不需要另开 start 窗口。保留系统权限确认，不关闭安全保护。",

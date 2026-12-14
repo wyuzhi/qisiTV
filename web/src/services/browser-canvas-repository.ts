@@ -1,8 +1,9 @@
+import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { canvasIdsForWorkspaceProjects } from "@/lib/canvas/canvas-workspace-project";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { assertBrowserManifestWritable } from "@/services/browser-engine-migration";
-import { getProjectFolderState, initializeProjectFolder, persistProjectToFolder, restoreDeletedProjectFromFolder, restoreFolderProjects } from "@/services/browser-project-folder";
+import { ensureFolderReady, getProjectFolderState, initializeProjectFolder, persistProjectToFolder, restoreDeletedProjectFromFolder, restoreFolderProjects } from "@/services/browser-project-folder";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasHistoryStore, type DeletedCanvasHistoryItem } from "@/stores/canvas/use-canvas-history-store";
 import { projectSyncProgress, useSyncProgressStore } from "@/stores/use-sync-progress-store";
@@ -37,7 +38,7 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
     const selection = getProjectFolderState().selectionVersion;
     const assertSelection = () => assertBrowserSelection(scope, selection);
     const key = `${scope}\0${id}`;
-    const run = (saves.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const writeSnapshot = async () => {
         assertSelection();
         if (deleting.has(key)) throw new Error("网页画布正在删除");
         const project = readBrowserCanvas(id);
@@ -48,6 +49,12 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
         // Preserve an editable draft even when its selected directory is offline.
         await flushCanvasStorePersistence();
         assertSelection();
+        // Starting a canvas may coincide with a folder refresh. Only actual
+        // permission failure should interrupt a directory-backed save.
+        if (getProjectFolderState().status === "scanning") {
+            await ensureFolderReady();
+            assertSelection();
+        }
         const folder = getProjectFolderState();
         const writeToFolder = !project.browserDraftOnly || options.bindDraft || Boolean(folder.projectDirectories[id]);
         if (options.bindDraft && !folder.rootName) throw new Error("请先选择草稿要保存到的项目目录");
@@ -56,13 +63,28 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
             const { browserDraftOnly: _draft, ...snapshot } = project;
             const saved = await persistProjectToFolder(snapshot, { bindDraft: options.bindDraft });
             assertSelection();
-            useCanvasStore.setState((state) => ({ projects: state.projects.map((current) => current.id === id ? { ...current, browserDraftOnly: undefined, revision: Math.max(current.revision ?? 0, saved.revision) } : current) }));
+            const live = readBrowserCanvas(id);
+            if (!live || (live.revision ?? 0) !== (project.revision ?? 0)) throw new Error("保存期间画布版本已改变，请重新打开项目。");
+            const acknowledged = { ...live, browserDraftOnly: undefined, revision: saved.revision };
+            useCanvasStore.setState((state) => ({ projects: state.projects.map((current) => current === live ? acknowledged : current) }));
             await flushCanvasStorePersistence();
             assertSelection();
+            if (readBrowserCanvas(id) !== acknowledged || live.archivedAt !== project.archivedAt || !sameCanvasContent(live, project)) return false;
             useSyncProgressStore.getState().setProjectProgress(id, { phase: "done", storageTarget: "project-folder", message: "已写入项目文件夹" }, scope);
         } else {
+            if (readBrowserCanvas(id) !== project) return false;
             useSyncProgressStore.getState().setProjectProgress(id, { phase: "done", storageTarget: "browser-cache", message: "已暂存在此浏览器，尚未写入项目文件夹" }, scope);
         }
+        return true;
+    };
+    const run = (saves.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+        // Only retry a successfully committed but superseded local snapshot.
+        // No write error or provider request is retried by this loop.
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (await writeSnapshot()) return;
+            if (saves.get(key) !== tail) return;
+        }
+        throw new Error("画布仍在编辑，请稍后保存最新修改。");
     });
     const tail = run.catch((error: unknown) => {
         if (selection === getProjectFolderState().selectionVersion) useSyncProgressStore.getState().setProjectProgress(id, { phase: "error", storageTarget: undefined, message: error instanceof Error ? error.message : "网页画布保存失败" }, scope);
@@ -74,19 +96,30 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
 
 export async function hydrateBrowserCanvases() {
     const scope = getActiveUserScope();
+    const selection = getProjectFolderState().selectionVersion;
+    const baseline = useCanvasStore.getState().projects;
     await initializeProjectFolder();
-    assertOwner(scope);
+    assertBrowserSelection(scope, selection);
+    if (getProjectFolderState().status === "scanning") await ensureFolderReady();
+    assertBrowserSelection(scope, selection);
     if (!getProjectFolderState().ready) {
         // Progress is intentionally session-only. Reconfirm restored drafts
         // through the same awaited cache boundary after a reload; a remembered
         // directory with revoked permission still fails this save explicitly.
-        for (const project of useCanvasStore.getState().projects) await persistBrowserCanvas(project.id);
+        let failure: unknown;
+        for (const project of useCanvasStore.getState().projects) {
+            assertBrowserSelection(scope, selection);
+            try { await persistBrowserCanvas(project.id); }
+            catch (error) { failure ??= error; }
+        }
+        if (failure) throw failure;
         return false;
     }
     const projects = await restoreFolderProjects();
-    assertOwner(scope);
+    assertBrowserSelection(scope, selection);
     const { mergeBrowserFolderProjects } = await import("@/services/browser-folder-workspace");
-    await mergeBrowserFolderProjects(projects);
+    assertBrowserSelection(scope, selection);
+    await mergeBrowserFolderProjects(projects, new Set(), baseline);
     assertOwner(scope);
     return true;
 }
@@ -107,6 +140,10 @@ export async function deleteBrowserCanvases(ids: readonly string[], recordHistor
             if (!project) continue;
             await initializeProjectFolder();
             assertBrowserSelection(scope, selection);
+            if (getProjectFolderState().status === "scanning") {
+                await ensureFolderReady();
+                assertBrowserSelection(scope, selection);
+            }
             const folder = getProjectFolderState();
             let folderDeletionRevision: number | undefined;
             if (folder.rootName && (!project.browserDraftOnly || folder.projectDirectories[id])) {

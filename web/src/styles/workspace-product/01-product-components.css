@@ -79,10 +79,12 @@
 .libtv-project-subbar { justify-content: space-between; margin: 18px 0 14px; color: var(--user-ink); font-size: 14px; font-weight: 600; }
 .libtv-project-subbar-actions { color: var(--user-ink-muted); font-size: 12px; font-weight: 400; }
 .app-user-workspace .lib-tv-project-page .canvas-collection-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px 16px; }
-.libtv-create-project-entry { min-width: 0; align-self: start; }
+.libtv-create-project-entry { min-width: 0; align-self: start; width: 100%; padding: 0; text-align: left; cursor: pointer; border: none; background: transparent; }
+.libtv-create-project-entry:disabled { cursor: wait; opacity: .7; }
+.libtv-create-project-entry .libtv-create-project-subtitle { display: block; }
 .libtv-create-project-card { display: flex; min-width: 0; align-self: start; aspect-ratio: 16 / 9; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; border-radius: 12px; background: var(--user-surface-muted); color: var(--user-ink); cursor: pointer; transition: border-color var(--user-motion), background var(--user-motion), transform var(--user-motion); }
 .libtv-create-project-card:hover { border-color: var(--user-accent); background: var(--user-surface-hover); transform: translateY(-1px); }
-.libtv-create-project-card:focus-visible { outline: 2px solid var(--user-accent); outline-offset: 3px; }
+.libtv-create-project-entry:focus-visible .libtv-create-project-card { outline: 2px solid var(--user-accent); outline-offset: 3px; }
 .libtv-create-project-icon { display: grid; width: 16px; height: 16px; place-items: center; color: var(--user-ink-soft); }
 .libtv-create-project-icon svg { width: 16px; height: 16px; stroke-width: 1.8; }
 .libtv-create-project-card strong { font-size: 14px; font-weight: 500; }
