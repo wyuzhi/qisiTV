@@ -758,13 +758,16 @@ test("cold-start 503 hides false failure banner until ready and deleting non-cur
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
 
-    // Cold-start host_starting defers /assistant/history (0 wasted 503 calls) while showing "正在读取对话…" without flashing errors!
-    await page.getByText("正在读取对话…", { exact: true }).waitFor({ timeout: 5000 });
+    // Wait for the host_starting response. The generic loading label may have
+    // disappeared before the first browser assertion runs.
+    const starting = page.getByText("正在启动助手，稍候读取对话…", { exact: true });
+    await starting.waitFor({ timeout: 5000 });
     const pollDeadline = Date.now() + 6000;
     while (statusCalls < 2 && Date.now() < pollDeadline) {
         await new Promise(resolve => setTimeout(resolve, 100));
     }
-    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(statusCalls).toBeGreaterThanOrEqual(2);
+    expect(await starting.isVisible()).toBe(true);
     expect(await page.getByText("没能读取对话。请重新读取。").count()).toBe(0);
     expect(historyCalls).toBe(0);
 
