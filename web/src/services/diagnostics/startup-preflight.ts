@@ -1,3 +1,4 @@
+import { isWorkspaceModuleLoadError, workspaceModuleLoadHint } from "@/lib/workspace-module-error";
 import { redactDiagnosticText } from "@/lib/local-path-redaction";
 import { browserCapabilities } from "./browser-environment";
 import { isEngineWebsite, returnToBrowserWorkspace } from "@/services/browser-workspace";
@@ -69,6 +70,7 @@ function showFailure(stage: "capability" | "workspace", capabilities: RequiredCa
     detail.textContent =
         stage === "capability"
             ? "当前环境缺少必要能力，请检查浏览器存储权限，或更新浏览器和系统 WebView 后重试。"
+            : isWorkspaceModuleLoadError(error) ? workspaceModuleLoadHint
             : "请重启应用，或确认后端服务可用后重试。仍无法打开时，请把下方排查信息提供给支持人员。";
 
     const actions = document.createElement("div");

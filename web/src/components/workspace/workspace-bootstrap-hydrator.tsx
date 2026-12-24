@@ -118,6 +118,10 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
                 failure={activeFailure}
                 retrying={retrying}
                 onRetry={() => {
+                    if (activeFailure.reason === "workspace_module_unavailable") {
+                        window.location.reload();
+                        return;
+                    }
                     void runHydration(true, () => false);
                 }}
             />
