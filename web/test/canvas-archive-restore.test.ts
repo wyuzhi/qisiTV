@@ -841,6 +841,35 @@ test("failed durable cleanup preserves the visible imported project and reports 
     expect(state.deletedResources).toEqual([]);
 });
 
+test("browser ZIP completion runs after drawing recovery and before reporting the storage target", async () => {
+    const state = memoryHost({ usesCanonicalBackend: false });
+    let confirmed: readonly string[] = [];
+    state.host.commitBrowserCopies = async (ids) => {
+        expect(state.drawings.length).toBeGreaterThan(0);
+        confirmed = [...ids];
+        return "project-folder";
+    };
+    const result = await restoreCanvasArchive(await validZip(), state.host);
+    expect(result.browserTarget).toBe("project-folder");
+    expect(confirmed).toEqual(result.projectIds);
+    expect(confirmed.length).toBeGreaterThan(0);
+});
+
+test("a browser ZIP directory failure does not roll back the restored copies or run in the engine", async () => {
+    const state = memoryHost({
+        usesCanonicalBackend: false,
+        commitBrowserCopies: async () => { throw new Error("directory unavailable"); },
+    });
+    await expect(restoreCanvasArchive(await validZip(), state.host)).rejects.toThrow("directory unavailable");
+    expect(state.projects.length).toBeGreaterThan(0);
+    expect(state.deleted).toEqual([]);
+    expect(state.deletedResources).toEqual([]);
+    const engine = memoryHost({ commitBrowserCopies: async () => { throw new Error("unexpected browser write"); } });
+    const result = await restoreCanvasArchive(await validZip(), engine.host);
+    expect(result.storage).toBe("backend");
+    expect(result.browserTarget).toBeUndefined();
+});
+
 test("drawing failure waits for all sibling writes before deleting the imported project", async () => {
     const data = archiveData();
     data.projects[0].drawingDocuments.push({ ...data.projects[0].drawingDocuments[0], drawingId: "delayed" });

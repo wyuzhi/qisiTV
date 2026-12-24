@@ -51,7 +51,7 @@ mock.module("@/stores/use-sync-progress-store", () => ({
     projectSyncProgress: (id: string) => progress.get(`${scope}\0${id}`),
     useSyncProgressStore: { getState: () => ({ setProjectProgress: (id: string, value: Record<string, unknown> | null, owner: string) => { const key = `${owner}\0${id}`; if (value) progress.set(key, { ...progress.get(key), ...value }); else progress.delete(key); } }) },
 }));
-const { persistBrowserCanvas, deleteBrowserCanvases, hydrateBrowserCanvases, readBrowserCanvas, restoreDeletedBrowserCanvas, setBrowserProjectArchived } = await import("../src/services/browser-canvas-repository");
+const { captureBrowserArchiveDestination, persistBrowserCanvas, deleteBrowserCanvases, hydrateBrowserCanvases, readBrowserCanvas, restoreDeletedBrowserCanvas, setBrowserProjectArchived } = await import("../src/services/browser-canvas-repository");
 const project = (id: string) => ({ id, title: "网页草稿", nodes: [], connections: [], revision: 0, createdAt: 1, updatedAt: 1 }) as unknown as CanvasProject;
 
 beforeEach(() => {
@@ -64,6 +64,59 @@ beforeEach(() => {
     write = async () => ({ revision: 7, directoryName: "qisitv-test" });
 });
 
+
+test("imported ZIP copies confirm the actual browser or directory target before any edit", async () => {
+    projects = [project("local"), project("disk")];
+    expect(await captureBrowserArchiveDestination()(["local"])).toBe("browser-cache");
+    expect(progress.get("browser-test\0local")).toMatchObject({ phase: "done", storageTarget: "browser-cache" });
+    folder = { ...folder, ready: true, rootName: "A", status: "ready", selectionVersion: 1 };
+    expect(await captureBrowserArchiveDestination()(["disk"])).toBe("project-folder");
+    expect(writes.map((item) => item.project.id)).toEqual(["disk"]);
+    expect(progress.get("browser-test\0disk")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
+});
+
+test("a ZIP stops at the first failed directory write and retains the remaining copies as browser drafts", async () => {
+    projects = ["a", "b", "c"].map(project);
+    folder = { ...folder, ready: true, rootName: "A", status: "ready", selectionVersion: 1 };
+    write = async (copy) => {
+        if (copy.id === "b") throw new Error("disk full");
+        return { revision: 3, directoryName: copy.id };
+    };
+    await expect(captureBrowserArchiveDestination()(["a", "b", "c"])).rejects.toThrow("已确认保存 1 个画布，另有 2 个未确认");
+    expect(writes.map((item) => item.project.id)).toEqual(["a", "b"]);
+    expect(readBrowserCanvas("a")?.revision).toBe(3);
+    expect(progress.get("browser-test\0a")).toMatchObject({ storageTarget: "project-folder" });
+    for (const id of ["b", "c"]) {
+        expect(readBrowserCanvas(id)?.browserDraftOnly).toBe(true);
+        expect(progress.get("browser-test\0" + id)).toMatchObject({ phase: "done", storageTarget: "browser-cache" });
+    }
+    await persistBrowserCanvas("c");
+    expect(writes.length).toBe(2);
+    await persistBrowserCanvas("c", { bindDraft: true });
+    expect(writes.length).toBe(3);
+});
+
+test("ZIP completion cannot target a different directory or a new workspace", async () => {
+    projects = [project("a"), project("b")];
+    folder = { ...folder, ready: true, rootName: "A", status: "ready", selectionVersion: 1 };
+    const finish = captureBrowserArchiveDestination();
+    folder = { ...folder, rootName: "B", selectionVersion: 2 };
+    await expect(finish(["a"])).rejects.toThrow("项目根目录已切换");
+    expect(readBrowserCanvas("a")?.browserDraftOnly).toBe(true);
+    const next = captureBrowserArchiveDestination();
+    scope = "other";
+    await expect(next(["b"])).rejects.toThrow("网页工作区已改变");
+    expect(readBrowserCanvas("b")?.browserDraftOnly).toBeUndefined();
+    expect(writes).toEqual([]);
+});
+
+test("failed ZIP cache recovery never reports the missing copy as saved", async () => {
+    projects = [project("lost")];
+    flush = async () => { throw new DOMException("full", "QuotaExceededError"); };
+    await expect(captureBrowserArchiveDestination()(["lost"])).rejects.toThrow("请保留原 ZIP");
+    expect(progress.get("browser-test\0lost")).toMatchObject({ phase: "error" });
+    expect(writes).toEqual([]);
+});
 
 test("opening a directory leaves browser drafts local until one is explicitly selected", async () => {
     const { mergeBrowserFolderProjects } = await import("../src/services/browser-folder-workspace");

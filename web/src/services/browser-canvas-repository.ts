@@ -94,6 +94,60 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
     return tail;
 }
 
+async function retainImportedDrafts(ids: readonly string[], scope: string) {
+    if (!isBrowserWorkspace() || getActiveUserScope() !== scope) return;
+    const remaining = new Set(ids);
+    const bound = getProjectFolderState().projectDirectories;
+    // Only unbound copies may be offered for manual migration. Never downgrade a confirmed directory write.
+    useCanvasStore.setState((state) => ({
+        projects: state.projects.map((project) => remaining.has(project.id) && !bound[project.id] && !project.revision
+            ? { ...project, browserDraftOnly: true as const }
+            : project),
+    }));
+    await flushCanvasStorePersistence();
+    assertOwner(scope);
+    for (const id of remaining) {
+        if (readBrowserCanvas(id)?.browserDraftOnly && !getProjectFolderState().projectDirectories[id]) {
+            useSyncProgressStore.getState().setProjectProgress(id, {
+                phase: "done", storageTarget: "browser-cache", message: "仅暂存在此浏览器，请在本机项目中保存草稿",
+            }, scope);
+        }
+    }
+}
+
+/** Capture before unzipping. Commit only after all media and drawings are restored.
+ * Import cleanup must never roll back an earlier successful directory write. */
+export function captureBrowserArchiveDestination() {
+    const scope = getActiveUserScope();
+    const selection = getProjectFolderState().selectionVersion;
+    return async (ids: readonly string[]) => {
+        let saved = 0;
+        let target: "browser-cache" | "project-folder" | undefined;
+        try {
+            for (const id of ids) {
+                assertBrowserSelection(scope, selection);
+                await persistBrowserCanvas(id);
+                assertBrowserSelection(scope, selection);
+                const receipt = projectSyncProgress(id, scope);
+                const expected = getProjectFolderState().rootName ? "project-folder" : "browser-cache";
+                if (receipt?.phase !== "done" || receipt.storageTarget !== expected) throw new Error("未能确认保存位置");
+                target = expected;
+                saved++;
+            }
+            return target;
+        } catch (error) {
+            const counts = `已确认保存 ${saved} 个画布，另有 ${ids.length - saved} 个未确认。`;
+            const detail = error instanceof Error ? error.message.replace(/[。！.]+$/, "") : "保存失败";
+            try {
+                await retainImportedDrafts(ids.slice(saved), scope);
+            } catch (cacheError) {
+                throw new AggregateError([error, cacheError], `${counts}浏览器草稿也未确认保存，请保留原 ZIP 并检查可用空间。${detail}`);
+            }
+            throw new Error(`${counts}${detail}。请先检查本机草稿，勿重复导入。`, { cause: error });
+        }
+    };
+}
+
 export async function hydrateBrowserCanvases() {
     const scope = getActiveUserScope();
     const selection = getProjectFolderState().selectionVersion;
