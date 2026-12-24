@@ -1,4 +1,15 @@
 {
+  "headers": [
+    {
+      "source": "/qisitv/static/:asset([A-Za-z0-9._~-]+-[A-Za-z0-9_-]{8}).:ext(js|css|png|wasm)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/qisitv/likeai/:__route*",

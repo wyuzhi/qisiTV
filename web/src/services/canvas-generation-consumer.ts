@@ -9,6 +9,7 @@ import { queryGenerationTask, type GenerationTask, type GenerationTaskDeliveryPr
 import { CanvasBackendSubmitPausedError, isCanvasRevisionConflict } from "@/services/canvas-revision-conflict";
 import { generationEffectApplied } from "@/services/generation-consumer-dedupe";
 import { isBrowserWorkspace } from "./browser-workspace";
+import { bindBrowserCanvasGenerationResult } from "./browser-canvas-generation-consumer";
 import { attachNodeEffectKey } from "@/services/generation-task-materializer";
 import { persistCanvasDocument } from "@/services/local-workspace-repository";
 import { hydrateBackendGeneratedOutputs } from "@/services/project-asset-sync";
@@ -223,7 +224,6 @@ export async function bindBackendCanvasGenerationResult(input: {
 }) {
     if (input.task.status !== "succeeded") throw new Error("只有成功的任务才能绑定到画布");
     if (isBrowserWorkspace() && input.task.id.startsWith("browser-")) {
-        const { bindBrowserCanvasGenerationResult } = await import("./browser-canvas-generation-consumer");
         input.onPhaseChange?.("saving");
         return bindBrowserCanvasGenerationResult({
             ...input,

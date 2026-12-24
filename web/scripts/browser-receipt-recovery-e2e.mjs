@@ -27,7 +27,8 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const origin = "http://127.0.0.1:" + server.address().port;
 
 // This runs once on a blank page in a fresh browser context. The app itself receives no mocks or test hooks.
-async function seedReceipts({ projectId, directoryName }) {
+async function seedReceipts({ projectId, directoryName, empty = false }) {
+    localStorage.setItem("infinite-canvas:active-user-scope", "previous-engine");
     async function putDatabase(name, stores, entries) {
         const request = indexedDB.open(name);
         request.onupgradeneeded = () => {
@@ -46,7 +47,7 @@ async function seedReceipts({ projectId, directoryName }) {
     const directory = await root.getDirectoryHandle(directoryName, { create: true });
     const now = new Date().toISOString();
     const nodes = [], tasks = [], blobs = [], expected = [];
-    for (const [index, color] of ["tomato", "navy"].entries()) {
+    for (const [index, color] of (empty ? [] : ["tomato", "navy"]).entries()) {
         const nodeId = "image-" + index, id = "browser-fixture-" + index, operationId = "operation-" + index;
         const storageKey = "image:local:likeai:" + id + ":0";
         const canvas = document.createElement("canvas");
@@ -141,18 +142,44 @@ try {
     const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
     const executablePath = process.env.CHROME_PATH || (process.platform === "darwin" && existsSync(macChrome) ? macChrome : undefined);
     browser = await chromium.launch({ executablePath });
-    const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, serviceWorkers: "block" });
+    const cachedFiles = new Map();
     const unexpected = [];
-    await context.route(/^https?:/, async route => {
-        const req = route.request();
-        const url = new URL(req.url());
-        if (url.origin !== origin || req.method() !== "GET" || /\/task\/(?:create_task|query_task)\b/.test(url.pathname)) {
-            unexpected.push(req.method() + " " + url.pathname);
-            return route.abort();
-        }
-        await route.continue();
-    });
-    const page = await context.newPage();
+    async function createPage(warmup) {
+        const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, serviceWorkers: "block" });
+        await context.route(/^https?:/, async route => {
+            const req = route.request();
+            const url = new URL(req.url());
+            if (url.origin !== origin || req.method() !== "GET" || !(url.pathname === "/fixture" || url.pathname.startsWith(mount)) ||
+                /(?:^|\/)(?:api|engine|downloads)(?:\/|$)|\.wasm$/i.test(url.pathname)) {
+                unexpected.push(req.method() + " " + url.pathname);
+                return route.abort();
+            }
+            if (!/\.(?:js|css)$/.test(url.pathname)) return route.continue();
+            if (warmup) {
+                const response = await route.fetch();
+                if (response.ok()) cachedFiles.set(url.pathname, { body: await response.body(), contentType: mime[extname(url.pathname)] });
+                return route.fulfill({ response });
+            }
+            const cached = cachedFiles.get(url.pathname);
+            if (cached) return route.fulfill(cached);
+            unexpected.push("recovery needs extra code " + url.pathname);
+            return route.abort("internetdisconnected");
+        });
+        return context.newPage();
+    }
+
+    // Load a normal folder with no tasks. In a fresh storage context only
+    // scripts/styles fetched by that editor are available for receipt recovery.
+    const warmup = await createPage(true);
+    await warmup.goto(origin + "/fixture");
+    await warmup.evaluate(seedReceipts, { projectId, directoryName, empty: true });
+    await warmup.goto(origin + mount + "#/canvas/" + projectId);
+    await warmup.getByRole("button", { name: "添加节点", exact: true }).waitFor();
+    await warmup.getByText("已写入项目文件夹", { exact: true }).first().waitFor();
+    await warmup.context().close();
+    assert.ok(cachedFiles.size > 0);
+    assert.deepEqual(unexpected, []);
+    const page = await createPage(false);
     const diagnostics = [];
     page.on("pageerror", error => diagnostics.push(error.message));
     page.on("console", message => { if (["error", "warn"].includes(message.type())) diagnostics.push(message.text()); });
@@ -176,8 +203,10 @@ try {
                 await expect.poll(() => node.locator("img").evaluateAll(images => images.map(img => img.naturalWidth)), { timeout: 8000, message: nodeId + " must display its own PNG" }).toContain(width);
             }
             await expect(page.getByText("正在取回结果", { exact: true })).toHaveCount(0);
+            assert.equal(await page.evaluate(() => localStorage.getItem("infinite-canvas:active-user-scope")), "local");
             assert.deepEqual(unexpected, [], attempt + " issued an unexpected request");
         }
+        console.log("PASS: no additional JS or CSS was needed after opening an ordinary folder project");
         console.log("PASS: two downloaded receipts recover on the canvas; the original PNGs survive reload; zero generation or remote requests.");
     } catch (error) {
         const body = await page.locator("body").innerText().catch(() => "(page closed)");
