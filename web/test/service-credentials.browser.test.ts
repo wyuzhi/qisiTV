@@ -157,8 +157,17 @@ test("vendor shortcuts are discoverable and async address details do not shift t
         expect(await page.getByRole("textbox", { name: "服务地址" }).inputValue()).toBe("https://api.deepseek.com");
         await more.click();
         expect(await deepSeek.count()).toBe(0);
-        const frame = page.locator(".model-service-modal .ant-modal-container");
+        // The opening animation scales the whole dialog. Measure the layout only once it is at full size.
+        const frameSelector = ".model-service-modal .ant-modal-container";
+        const frame = page.locator(frameSelector);
+        await page.waitForFunction((selector) => {
+            const el = document.querySelector<HTMLElement>(selector);
+            if (!el?.offsetWidth || !el.offsetHeight) return false;
+            const box = el.getBoundingClientRect();
+            return Math.abs(box.width - el.offsetWidth) < 0.5 && Math.abs(box.height - el.offsetHeight) < 0.5;
+        }, frameSelector, { timeout: 5000 });
         const before = await frame.boundingBox();
+        expect(before).not.toBeNull();
         for (const name of ["Google Gemini", "火山方舟"]) {
             await sidebar.getByRole("button", { name, exact: true }).click();
             const base = await page.getByRole("textbox", { name: "服务地址" }).inputValue();

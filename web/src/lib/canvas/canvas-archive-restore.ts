@@ -64,6 +64,7 @@ export type CanvasArchiveRestoreHost = {
     loadDrawing?(projectId: string, drawingId: string): Promise<{ drawingId: string; revision: number; snapshot?: unknown; previewResourceId?: string; renderResourceId?: string } | null>;
     deleteResource?(resourceId: string): Promise<void>;
     onProjectProgress?(projectId: string, progress: CanvasArchiveProjectProgress | null): void;
+    commitBrowserCopies?(ids: readonly string[]): Promise<"browser-cache" | "project-folder" | undefined>;
 };
 
 export type CanvasArchiveRestoreResult = {
@@ -72,6 +73,7 @@ export type CanvasArchiveRestoreResult = {
     folderIds: string[];
     resourceIds: string[];
     storage: "browser" | "backend";
+    browserTarget?: "browser-cache" | "project-folder";
     skippedFiles?: MissingExportFile[];
 };
 
@@ -167,6 +169,11 @@ export async function restoreCanvasArchive(input: Blob | OpenCanvasArchive, host
     const progress = startOperation("导入画布备份", { detail: "正在解压并检查备份", totalBytes: input instanceof Blob ? input.size : undefined });
     try {
         const result = await restoreCanvasArchiveContents(input, host, (completedFiles, totalFiles) => progress.update({ phase: "processing", detail: "正在恢复媒体并保存画布", completedFiles, totalFiles }));
+        // The archive transaction has finished. A directory write failure must preserve the restored browser copies.
+        if (result.storage === "browser" && host.commitBrowserCopies) {
+            progress.update({ phase: "processing", detail: "正在保存导入的画布与素材" });
+            result.browserTarget = await host.commitBrowserCopies(result.projectIds);
+        }
         progress.done(result.skippedFiles?.length ? `画布已导入，跳过 ${result.skippedFiles.length} 个缺失媒体` : "画布与媒体已恢复并保存");
         return result;
     } catch (error) {

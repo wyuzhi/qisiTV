@@ -8,6 +8,7 @@ import { CanvasNodeActionContext, type CanvasNodeActionContextValue } from "@/co
 import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
 import { CanvasNodeAnglePanel } from "@/components/canvas/canvas-node-angle-dialog";
 import { CanvasNodeColorGradePanel } from "@/components/canvas/canvas-node-color-grade-panel";
+import { CanvasFileUploadContent } from "@/components/canvas/canvas-file-upload-content";
 import { CanvasNodeContent } from "@/components/canvas/canvas-node-content";
 import { CanvasNodeLightingPanel } from "@/components/canvas/canvas-node-lighting-dialog";
 import { CanvasNodeToolbar } from "@/components/canvas/canvas-node-toolbar";
@@ -101,6 +102,24 @@ function ShowcaseApp() {
     useEffect(() => {
         setStageReady(true);
     }, []);
+
+    const fileInput = useRef<HTMLInputElement>(null);
+    if (mode === "upload-retry") {
+        const node: CanvasNodeData = { ...sampleImageNode, metadata: { fileUpload: "error" } };
+        return (
+            <CanvasNodeActionContext.Provider value={{ upload: () => fileInput.current?.click() }}>
+                <input ref={fileInput} type="file" accept="image/*" hidden />
+                <div
+                    data-testid="upload-node"
+                    style={{ position: "relative", width: node.width, height: node.height }}
+                    onPointerDown={(event) => { event.currentTarget.dataset.pointerDown = "true"; }}
+                    onMouseDown={(event) => { event.currentTarget.dataset.mouseDown = "true"; }}
+                >
+                    <CanvasFileUploadContent node={node} theme={theme} />
+                </div>
+            </CanvasNodeActionContext.Provider>
+        );
+    }
 
     const noop = () => undefined;
     const nodesById = new Map<string, CanvasNodeData>([

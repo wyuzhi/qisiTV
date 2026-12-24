@@ -1,4 +1,5 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
+import { captureBrowserArchiveDestination } from "@/services/browser-canvas-repository";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCanvasHydrationHealth, subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { useNavigate, useSearchParams } from "react-router";
@@ -402,18 +403,18 @@ export default function CanvasPage() {
         const hideLoading = message.loading({ content: "正在解压并准备导入画布...", duration: 0 });
         try {
             const result = await restoreCanvasArchive(file, {
+                commitBrowserCopies: isBrowserWorkspace() ? captureBrowserArchiveDestination() : undefined,
                 onProjectProgress: (projectId, progress) => {
                     useSyncProgressStore.getState().setProjectProgress(projectId, progress);
                 },
             });
             hideLoading();
-            if (result.skippedFiles?.length) {
-                message.warning(`已导入 ${result.count} 个画布，跳过 ${result.skippedFiles.length} 项缺失内容`);
-            } else {
-                message.success(result.storage === "backend"
-                    ? `已导入 ${result.count} 个画布`
-                    : `已导入 ${result.count} 个画布并保存到本地`);
-            }
+            const location = result.browserTarget === "project-folder" ? "，已写入项目文件夹"
+                : result.browserTarget === "browser-cache" ? "，仅保存在此浏览器"
+                : result.storage === "browser" ? "并保存到本地" : "";
+            const summary = `已导入 ${result.count} 个画布${location}`;
+            if (result.skippedFiles?.length) message.warning(`${summary}，跳过 ${result.skippedFiles.length} 项缺失内容`);
+            else message.success(summary);
         } catch (error) {
             hideLoading();
             console.error("导入画布失败", error);

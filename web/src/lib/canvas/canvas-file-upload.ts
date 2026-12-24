@@ -251,6 +251,19 @@ export function buildSettledUploadedCanvasNode(
     };
 }
 
+export function describeUploadFailure(error: unknown) {
+    if (error instanceof Error && error.name === "QuotaExceededError") {
+        return { details: "存储空间不足。请先备份画布，腾出空间后重试，勿清除本站数据。", reason: "local_store_failed" } as const;
+    }
+    const details = error instanceof Error && error.message ? error.message : "文件上传失败";
+    const reason = /超时|timeout/i.test(details)
+        ? "upload_timeout"
+        : /资源目录|blob:/i.test(details)
+            ? "local_store_failed"
+            : "upload_failed";
+    return { details, reason } as const;
+}
+
 export function restoreFailedUploadNode(
     item: CanvasNodeData,
     original: CanvasNodeData | undefined,

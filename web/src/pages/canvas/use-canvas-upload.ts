@@ -12,6 +12,7 @@ import {
     CANVAS_UPLOAD_ACCEPT,
     createFileUploadAttemptId,
     createFileUploadPlaceholder,
+    describeUploadFailure,
     restoreFailedUploadNode,
     uploadNodeTitle,
     uploadNodeType,
@@ -341,12 +342,7 @@ export function useCanvasUpload({
                 mounted: mountedRef.current,
                 signal: guard.signal,
             })) return null;
-            const details = error instanceof Error ? error.message : "文件上传失败";
-            const uploadReason = /超时|timeout/i.test(details)
-                ? "upload_timeout"
-                : /资源目录|blob:/i.test(details)
-                    ? "local_store_failed"
-                    : "upload_failed";
+            const { details, reason: uploadReason } = describeUploadFailure(error);
             recordDiagnosticEvent({
                 level: "warning",
                 category: "task",

@@ -3,6 +3,19 @@ import { browserFolderSyncView, canvasSyncStatusView, engineFolderSyncView } fro
 import type { EngineFolderStatus } from "@/services/browser-engine-migration";
 import type { ProjectFolderState } from "@/services/browser-project-folder";
 
+test("没有文件夹接口时提示备份和隐私窗口风险，不建议无法执行的目录操作", () => {
+    const folder: ProjectFolderState = { supported: false, ready: false, status: "unsupported", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
+    const view = canvasSyncStatusView({ phase: "done" });
+    const saved = browserFolderSyncView(view, { phase: "done", storageTarget: "browser-cache" }, folder, "canvas");
+    expect(saved.label).toBe("仅保存在此浏览器");
+    expect(saved.note).toContain("关闭隐私窗口");
+    expect(saved.note).toContain("下载当前内容");
+    expect(saved.note).not.toContain("选择本机文件夹");
+    const pending = browserFolderSyncView(view, undefined, folder, "canvas");
+    expect(pending.tone).toBe("saving");
+    expect(pending.label).not.toContain("文件夹");
+});
+
 test("浏览器暂存与项目目录落盘分别确认，不把目录选择或旧进度当成已写入", () => {
     const view = canvasSyncStatusView({ phase: "done" });
     const unselected: ProjectFolderState = { supported: true, ready: false, status: "unselected", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
