@@ -22,6 +22,7 @@ function fixture() {
     write(join(repository, "VERSION"), version);
     write(join(repository, "ENGINE_VERSION"), engineVersion);
     for (const path of ["web/dist/index.html", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/BeefTV-Source-Available-1.0.txt", "assets/readme/qisitv-workspace.png", "deploy/website/api/qisitv/likeai.ts"]) write(join(repository, path));
+    copyFileSync(join(sourceRoot, "deploy/website/vercel.fragment.json"), join(repository, "deploy/website/vercel.fragment.json"));
     write(join(site, "astro.config.mjs"));
     write(join(site, "public/assets/.keep"));
     write(join(site, "public/qisitv/downloads/old-connector.zip"), "retain old download");
@@ -30,9 +31,9 @@ function fixture() {
         rewrites: [{ source: "/api-service/:path*", destination: "https://qisi-api.onrender.com/api-service/:path*" }],
     }));
     const marker = join(root, "build-ran");
-    // Building the website is intentionally a fixture. Installer verification
-    // source packet verification and every copy/rsync use production commands.
-    write(join(root, "bin/bun"), '#!/bin/sh\nif [ "$1" = run ] && [ "$2" = build ]; then printf "%s" "$CANVAS_BUILD_VERSION" > "$QISITV_EXPORT_TEST_MARKER"; printf "%s" "$VITE_QISITV_ENGINE_VERSION" > "$QISITV_EXPORT_TEST_MARKER.engine"; printf "%s" "$QISITV_REQUIRE_DISTRIBUTION_SOURCES" > "$QISITV_EXPORT_TEST_MARKER.sources"; exit 0; fi\nif [ "$1" = -e ]; then exit 0; fi\nexit 65\n');
+    // Stub only the website build. Run the real installer and source checks,
+    // file copies, and route merge so we can verify the exported host settings.
+    write(join(root, "bin/bun"), '#!/bin/sh\nif [ "$1" = run ] && [ "$2" = build ]; then printf "%s" "$CANVAS_BUILD_VERSION" > "$QISITV_EXPORT_TEST_MARKER"; printf "%s" "$VITE_QISITV_ENGINE_VERSION" > "$QISITV_EXPORT_TEST_MARKER.engine"; printf "%s" "$QISITV_REQUIRE_DISTRIBUTION_SOURCES" > "$QISITV_EXPORT_TEST_MARKER.sources"; exit 0; fi\nif [ "$1" = -e ]; then exec "$QISITV_TEST_BUN" "$@"; fi\nexit 65\n');
     const chmod = spawnSync("chmod", ["700", join(root, "bin/bun")]);
     if (chmod.status !== 0) throw new Error("cannot prepare isolated build fixture");
     const installer = join(repository, "dist/engine", filename);
@@ -76,7 +77,7 @@ packager.collect(lock, sys.argv[2], root / "dist", cache, offline=True)
     if (sourceFixture.status !== 0) throw new Error(sourceFixture.stderr || "cannot prepare isolated source packet");
     const sourceArchive = join(repository, "dist", `qisiTV-v${version.replace(/^v/, "")}-ffmpeg-wasm-sources.tar.gz`);
     const run = (override?: string, mode?: string) => {
-        const env = { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH || ""}`, CANVAS_BUILD_VERSION: "v0.0.0-stale", QISITV_EXPORT_TEST_MARKER: marker };
+        const env = { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH || ""}`, CANVAS_BUILD_VERSION: "v0.0.0-stale", QISITV_EXPORT_TEST_MARKER: marker, QISITV_TEST_BUN: process.execPath };
         delete env.QISITV_ENGINE_DMG;
         delete env.QISITV_ENGINE_DOWNLOAD_MODE;
         if (override) env.QISITV_ENGINE_DMG = override;
@@ -142,12 +143,58 @@ describe("website export pins and verifies the optional engine independently", (
             expect(config.redirects.slice(0, 2)).toEqual([filename, filename + ".sha256"].map(name => ({ source: `/qisitv/downloads/engine/${name}`, destination: releaseRoot + name, statusCode: 307 })));
             expect(config.redirects).toHaveLength(3);
             expect(config.redirects[2]).toEqual(original.redirects[0]);
-            expect(config.rewrites).toEqual(original.rewrites);
+            expect(config.rewrites).toEqual([
+                { source: "/api/qisitv/likeai/:__route*", destination: "/api/qisitv/likeai" },
+                ...original.rewrites,
+            ]);
             expect(existsSync(join(engineDir, filename))).toBe(false);
             expect(existsSync(join(engineDir, filename + ".sha256"))).toBe(false);
             expect(existsSync(join(engineDir, "qisiTV-Engine-0.0.1-darwin-arm64.dmg"))).toBe(false);
             expect(readFileSync(join(f.site, "public/qisitv/downloads/old-connector.zip"), "utf8")).toBe("retain old download");
             expect(readFileSync(f.installer, "utf8")).toBe(f.bytes);
+        } finally { rmSync(f.root, { recursive: true, force: true }); }
+    });
+
+    test("re-export keeps host headers and limits immutable caching to versioned website files", () => {
+        const f = fixture();
+        try {
+            f.install();
+            const file = join(f.site, "vercel.json");
+            const read = () => JSON.parse(readFileSync(file, "utf8"));
+            const host = { source: "/api-service/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }] };
+            f.write(file, JSON.stringify({ ...read(), headers: [host] }));
+            expect(f.run().status).toBe(0);
+            const first = read();
+            expect(first.headers).toHaveLength(2);
+            const [existing, staticFiles] = first.headers;
+            expect(existing).toEqual(host);
+            expect(staticFiles.source).toBe("/qisitv/static/:asset([A-Za-z0-9._~-]+-[A-Za-z0-9_-]{8}).:ext(js|css|png|wasm)");
+            const cache = { key: "Cache-Control", value: "public, max-age=31536000, immutable" };
+            expect(staticFiles.headers).toEqual([cache]);
+            const additional = { key: "X-Content-Type-Options", value: "nosniff" };
+            staticFiles.headers = [additional, { key: "cache-control", value: "max-age=0" }];
+            f.write(file, JSON.stringify(first));
+            expect(f.run().status).toBe(0);
+            expect(read().headers).toEqual([host, { source: staticFiles.source, headers: [additional, cache] }]);
+            expect(read().rewrites).toEqual(first.rewrites);
+        } finally { rmSync(f.root, { recursive: true, force: true }); }
+    });
+
+    test("a changed static file needs a new fingerprint before replacing the existing site", () => {
+        const f = fixture();
+        try {
+            f.install();
+            const file = "static/example-a_b-1234.js";
+            const previous = join(f.site, "public/qisitv", file);
+            const next = join(f.repository, "web/dist", file);
+            f.write(previous, "first");
+            f.write(next, "changed");
+            const result = f.run();
+            expect(result.status).not.toBe(0);
+            expect(result.stderr).toContain("Refusing to reuse a cached URL");
+            expect(readFileSync(previous, "utf8")).toBe("first");
+            f.write(next, "first");
+            expect(f.run().status).toBe(0);
         } finally { rmSync(f.root, { recursive: true, force: true }); }
     });
 

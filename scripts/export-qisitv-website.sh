@@ -30,6 +30,15 @@ fi
   cd "$ROOT_DIR/web"
   CANVAS_BUILD_VERSION="$VERSION_VALUE" VITE_QISITV_ENGINE_VERSION="$ENGINE_VERSION_VALUE" VITE_QISITV_ENGINE=1 VITE_QISITV_BROWSER_ONLY=0 QISITV_FULL_MEDIA_RESOURCES=1 QISITV_WEB_BASE=/qisitv/ QISITV_REQUIRE_DISTRIBUTION_SOURCES="$REQUIRE_DISTRIBUTION_SOURCES" bun run build
 )
+# Never publish new bytes at an immutable URL that a browser may already hold.
+for asset in "$ROOT_DIR/web/dist/static/"*; do
+  [[ -f "$asset" && "$asset" =~ -[a-zA-Z0-9_-]{8}\.(js|css|png|wasm)$ ]] || continue
+  previous="$SITE_DIR/public/qisitv/static/${asset##*/}"
+  if [[ -f "$previous" ]] && ! cmp -s "$asset" "$previous"; then
+    echo "Refusing to reuse a cached URL for changed content: ${asset##*/}" >&2
+    exit 1
+  fi
+done
 mkdir -p "$SITE_DIR/public/qisitv"
 rsync -a --delete --exclude downloads/ "$ROOT_DIR/web/dist/" "$SITE_DIR/public/qisitv/"
 python3 "$ROOT_DIR/scripts/configure-engine-downloads.py" "$SITE_DIR" "$ENGINE_VERSION_FILE" "$ENGINE_DOWNLOAD_MODE"
@@ -52,6 +61,16 @@ QISITV_SITE_EXPORT_TARGET="$SITE_DIR" QISITV_RELAY_SOURCE="$ROOT_DIR/deploy/webs
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
   const fragment = JSON.parse(fs.readFileSync(path.join(process.env.QISITV_RELAY_SOURCE, "vercel.fragment.json"), "utf8"));
   config.rewrites = [...fragment.rewrites, ...(config.rewrites || []).filter(rule => !rule.source?.startsWith("/api/qisitv/likeai/"))];
+  config.headers ??= [];
+  for (const rule of fragment.headers) {
+    const existing = config.headers.find(item => item.source === rule.source && !item.has && !item.missing);
+    if (!existing) {
+      config.headers.push(rule);
+      continue;
+    }
+    const keys = new Set(rule.headers.map(header => header.key.toLowerCase()));
+    existing.headers = [...existing.headers.filter(header => !keys.has(header.key.toLowerCase())), ...rule.headers];
+  }
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 '
 echo "Web canvas exported to $SITE_DIR/public/qisitv; optional engine: $ENGINE_VERSION_VALUE via $ENGINE_DOWNLOAD_MODE (not deployed)"

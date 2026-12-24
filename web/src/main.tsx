@@ -16,5 +16,9 @@ void startCheckedWorkspace(async () => {
         if (typeof workspace?.id !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(workspace.id) || workspace.id === "local") throw new Error("本机引擎未提供独立的工作区身份");
         setActiveUserScope(workspace.id);
     }
+    if (isWebsiteWorkspace()) {
+        const shell = document.querySelector<HTMLTemplateElement>("#qisitv-shell");
+        if (shell) document.head.append(shell.content);
+    }
     await import("./bootstrap-workspace").then((module) => module.startApplication());
 });
