@@ -144,14 +144,17 @@ for (const [mode, label] of Object.entries({ image: "图片", video: "视频", a
             expect(await geometry(sound)).toEqual(await geometry(image));
             expect(await geometry(script)).toEqual(await geometry(image));
             expect(await sound.innerText()).toBe("1");
+            const prompt = page.getByTestId("prompt-value");
             await sound.click();
-            expect(await page.getByTestId("prompt-value").textContent()).toContain("@[node:sound]");
+            await prompt.filter({ hasText: "@[node:sound]" }).waitFor({ state: "attached", timeout: 3000 });
+            expect(await prompt.textContent()).toContain("@[node:sound]");
             await page.getByRole("button", { name: "放大编辑提示词", exact: true }).click();
             const dialog = page.getByRole("dialog");
             const expandedScript = dialog.getByRole("button", { name: "插入 @参考台词", exact: true });
             expect(await geometry(expandedScript)).toEqual(await geometry(dialog.getByRole("button", { name: "插入 @音频参考（音频1）", exact: true })));
             await expandedScript.click();
-            expect(await page.getByTestId("prompt-value").textContent()).toContain("@[node:script]");
+            await prompt.filter({ hasText: "@[node:script]" }).waitFor({ state: "attached", timeout: 3000 });
+            expect(await prompt.textContent()).toContain("@[node:script]");
             await dialog.getByRole("button", { name: "移除参考 参考台词", exact: true }).click();
             await expandedScript.waitFor({ state: "detached" });
         } finally {

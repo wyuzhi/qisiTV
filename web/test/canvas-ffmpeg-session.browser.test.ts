@@ -53,11 +53,11 @@ afterAll(async () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-async function pageFor() {
+async function pageFor(cancelOnFirstExec = false) {
     const page = await browser.newPage();
     page.on("pageerror", (error) => console.error("fixture page error:", error.message));
     await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
-    await page.addInitScript(() => {
+    await page.addInitScript((cancelOnExec) => {
         const receipt = { started: 0, terminated: 0, exec: 0 };
         const NativeWorker = window.Worker;
         window.Worker = class extends NativeWorker {
@@ -65,11 +65,17 @@ async function pageFor() {
             postMessage(message: unknown, transfer: Transferable[] = []) {
                 if (message && typeof message === "object" && (message as { type?: string }).type === "EXEC") receipt.exec += 1;
                 super.postMessage(message, transfer);
+                if (cancelOnExec && receipt.exec === 1) {
+                    // A tiny stream-copy can finish before the next Playwright round trip.
+                    // Cancel after posting to the real worker, before it can reply.
+                    cancelOnExec = false;
+                    queueMicrotask(() => (window as unknown as { canvasFfmpeg: { cancel: () => void } }).canvasFfmpeg.cancel());
+                }
             }
             terminate() { receipt.terminated += 1; super.terminate(); }
         };
         Object.assign(window, { workerReceipt: receipt });
-    });
+    }, cancelOnFirstExec);
     await page.goto(base);
     await page.waitForFunction(() => Boolean((window as { canvasFfmpeg?: unknown }).canvasFfmpeg));
     return page;
@@ -83,13 +89,16 @@ async function receipt(page: Page) {
 }
 
 test.skipIf(!enabled)("real merge worker cancel terminates and retry succeeds", async () => {
-    const page = await pageFor();
+    const page = await pageFor(true);
     try {
-        await page.evaluate(() => { void (window as unknown as { canvasFfmpeg: { run: () => Promise<number> } }).canvasFfmpeg.run(); });
-        await page.waitForFunction(() => (window as unknown as { workerReceipt: { exec: number } }).workerReceipt.exec > 0);
-        await page.evaluate(() => (window as unknown as { canvasFfmpeg: { cancel: () => void } }).canvasFfmpeg.cancel());
-        await page.waitForFunction(() => (window as unknown as { canvasFfmpeg: { receipt: { error: string } } }).canvasFfmpeg.receipt.error.startsWith("AbortError"));
-        expect((await receipt(page)).terminated).toBeGreaterThanOrEqual(1);
+        const outcome = await page.evaluate(() => (window as unknown as { canvasFfmpeg: { run: () => Promise<number> } })
+            .canvasFfmpeg.run().then(() => "done", (error: Error) => error.name));
+        const aborted = await receipt(page);
+        expect(aborted.exec).toBeGreaterThan(0);
+        expect(outcome).toBe("AbortError");
+        expect(aborted.error).toStartWith("AbortError");
+        expect(aborted.done).toBe(false);
+        expect(aborted.terminated).toBeGreaterThanOrEqual(1);
         const retry = page.evaluate(() => (window as unknown as { canvasFfmpeg: { run: () => Promise<number> } }).canvasFfmpeg.run());
         const bytes = await retry;
         expect(bytes).toBeGreaterThan(1000);
