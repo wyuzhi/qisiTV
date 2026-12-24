@@ -103,6 +103,23 @@ async function maybeShot(page: import("playwright").Page, name: string, locator?
     else await page.screenshot({ path, fullPage: true });
 }
 
+test("an upload retry opens the picker on the first click without starting canvas selection or drag", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${server.url}?view=upload-retry`);
+        const node = page.getByTestId("upload-node");
+        const retry = node.getByRole("button", { name: "重新选择文件" });
+        for (const activate of [() => retry.click(), () => retry.press("Enter")]) {
+            const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), activate()]);
+            await chooser.setFiles([]);
+            expect(await node.getAttribute("data-mouse-down")).toBeNull();
+            expect(await node.getAttribute("data-pointer-down")).toBeNull();
+        }
+    } finally {
+        await page.close();
+    }
+}, 15_000);
+
 test("image toolbar separates 基础编辑 (裁切/标注/调色), fixes light-mode upscale icon, and desktop nodes resolve previews without 401", async () => {
     protectedFileRequests.length = 0;
     const page = await browser.newPage({ viewport: { width: 1100, height: 840 } });

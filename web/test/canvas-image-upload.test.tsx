@@ -5,6 +5,7 @@ import {
     clearReplacedGenerationTaskMetadata,
     createFileUploadPlaceholder,
     createImageUploadPlaceholder,
+    describeUploadFailure,
     interruptFileUpload,
     isFileUploadOverlayActive,
     readUploadImageSize,
@@ -29,6 +30,17 @@ const file = { name: "photo.png", size: 1234, type: "image/png" };
 const placeholder = () => createImageUploadPlaceholder("upload", file, { x: 100, y: 200 }, { width: 1920, height: 1080 });
 
 describe("图片上传占位", () => {
+    test("本机空间不足时先提醒备份，其他上传错误保留原因", () => {
+        const quota = describeUploadFailure(new DOMException("Not enough space", "QuotaExceededError"));
+        expect(quota.reason).toBe("local_store_failed");
+        expect(quota.details).toContain("备份画布");
+        expect(quota.details).toContain("勿清除本站数据");
+        expect(quota.details).not.toContain("Not enough space");
+        expect(describeUploadFailure(new Error("上传超时"))).toEqual({ details: "上传超时", reason: "upload_timeout" });
+        expect(describeUploadFailure(new Error("资源目录暂不可用")).reason).toBe("local_store_failed");
+        expect(describeUploadFailure(null)).toEqual({ details: "文件上传失败", reason: "upload_failed" });
+    });
+
     test("使用文件主名作为节点标题，保留名称里的点", () => {
         for (const [name, title] of [["场景1.png", "场景1"], ["场景1.v2.PNG", "场景1.v2"], ["photo.jfif", "photo"], ["photo.tif", "photo"], ["clip.v2.m4v", "clip.v2"], ["clip.final", "clip.final"], ["场景1", "场景1"], [".场景1", ".场景1"]]) {
             const node = createImageUploadPlaceholder("upload", { ...file, name }, { x: 0, y: 0 }, { width: 1, height: 1 });
