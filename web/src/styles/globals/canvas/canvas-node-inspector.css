@@ -42,18 +42,35 @@
         }
     }
 
-    [data-canvas-viewport-interacting="true"] :where(.canvas-connection-flow, .canvas-connection-comet, .canvas-connection-draft) { animation: none !important; }
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) :where(.canvas-connection-flow, .canvas-connection-comet, .canvas-connection-draft) { animation: none !important; }
     .canvas-editor-shell[data-canvas-editor-panel-open="true"] :where(.canvas-connection-flow, .canvas-connection-comet) { animation: none !important; }
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, [data-canvas-node-panel]) { will-change: transform; }
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) :where(.canvas-node-toolbar, [data-canvas-node-panel]) { will-change: transform; }
 
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change) {
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) :where(.canvas-node-toolbar, .canvas-node-toolbar > div, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change) {
         animation-play-state: paused !important;
         filter: none !important;
         backdrop-filter: none !important;
     }
 
-    /* 节点内的徽章和按钮也用了毛玻璃。平移、缩放、拖动节点及多节点性能模式下关掉逐帧采样模糊。 */
-    :is([data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]) [data-canvas-world-layer] :where(*, *::before, *::after),
+    .canvas-node-shell {
+        box-shadow: var(--canvas-node-shadow, none);
+    }
+
+    .canvas-frame-shell {
+        box-shadow: var(--canvas-frame-shadow, none);
+    }
+
+    /* 平移、缩放、拖动节点及多节点性能模式下关闭非必要过渡、重阴影与逐帧采样模糊，保 60-120fps 流畅度。 */
+    [data-canvas-viewport][data-canvas-viewport]:is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) :is(.canvas-node-shell, .canvas-frame-shell, .canvas-folder-shell, .canvas-folder-preview, .canvas-node-tool-button) {
+        transition: none;
+        box-shadow: none;
+    }
+
+    [data-canvas-viewport][data-canvas-viewport]:is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) .canvas-folder-preview {
+        filter: none;
+    }
+
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"], [data-canvas-node-dragging="true"]) [data-canvas-world-layer] :where(*, *::before, *::after),
     [data-canvas-world-layer] [data-reduce-media-effects="true"] :where(*, *::before, *::after) {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
@@ -61,7 +78,7 @@
 
     /* 平移、缩放期间每条连线只画一条单色主线：底衬描边、光晕、端点、流光都先不画。
        透明的点击路径不产生绘制，保留不动。 */
-    [data-canvas-viewport-interacting="true"] g[data-canvas-connection-id] > :not(.canvas-connection-line, [data-connection-id], defs) { display: none; }
+    :is([data-canvas-viewport-interacting="true"], [data-canvas-viewport-panning="true"], [data-canvas-viewport-zooming="true"]) g[data-canvas-connection-id] > :not(.canvas-connection-line, [data-connection-id], defs) { display: none; }
 
     /* 缩放进入概览画布时，手势期间保留在 DOM 中的非固定卡片仅隐藏绘制与命中，避免 display: none 重建渲染树与合成层。 */
     [data-canvas-lod-dom-hidden="true"] .node-element:not([data-node-lod-pinned="true"]) { visibility: hidden !important; pointer-events: none !important; }

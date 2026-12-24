@@ -1,7 +1,8 @@
 import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { useSyncExternalStore } from "react";
 
-import { buildCanvasMediaDownloadFileName } from "@/lib/canvas/canvas-media-download";
+import { downloadMediaArchive } from "@/services/browser-media-archive";
+import { buildCanvasMediaDownloadFileName, deduplicateBatchDownloadFilename } from "@/lib/canvas/canvas-media-download";
 import { getResourceBlob, ownedResourceIdFromMediaRef, resourceStorageKey } from "@/services/api/resources";
 import {
     downloadOwnedOrBrowserMedia,
@@ -29,6 +30,7 @@ export type BatchDownloadResult = {
     downloaded: number;
     failed: number;
     cancelled?: boolean;
+    archive?: "saved" | "download-started";
     failures?: BatchDownloadFailure[];
 };
 
@@ -45,8 +47,15 @@ export type BatchDownloadOptions = {
     staggerMs?: number;
 };
 
+export type BatchDownloadMediaItem = {
+    storageKey?: string;
+    content: string;
+    resourceId?: string;
+    fileName: string;
+};
+
 type ResolvedBatchItem = {
-    node: CanvasNodeData;
+    storageKey?: string;
     content: string;
     resourceId: string;
     fileName: string;
@@ -91,10 +100,10 @@ function resolveBatchDownloadItem(node: CanvasNodeData): ResolvedBatchItem {
     const resourceId = ownedResourceIdFromMediaRef(node?.metadata?.storageKey, content);
     const valid = Boolean((content || resourceId || node.metadata?.storageKey?.trim()) && isDownloadableMediaNodeType(node.type));
     return {
-        node,
         content,
         resourceId,
         fileName: buildBatchDownloadFilename(node),
+        storageKey: node.metadata?.storageKey,
         valid,
     };
 }
@@ -126,38 +135,53 @@ export function buildBatchDownloadFilename(node: CanvasNodeData): string {
     return buildCanvasMediaDownloadFileName(node, { fallbackName: defaultBatchMediaLabel(node.type) });
 }
 
-function deduplicateBatchDownloadFilename(fileName: string, usedLower: Set<string>): string {
-    const dot = fileName.lastIndexOf(".");
-    const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-    const ext = dot > 0 ? fileName.slice(dot) : "";
-    for (let suffix = 0; ; suffix += 1) {
-        const candidate = suffix === 0 ? fileName : `${stem} (${suffix})${ext}`;
-        const lower = candidate.toLowerCase();
-        if (!usedLower.has(lower)) {
-            usedLower.add(lower);
-            return candidate;
-        }
-    }
+export async function batchDownloadMediaItems(
+    items: BatchDownloadMediaItem[],
+    options: BatchDownloadOptions = {},
+): Promise<BatchDownloadResult> {
+    const resolved: ResolvedBatchItem[] = items.map((item) => {
+        const content = item.content?.trim() || "";
+        const resourceId = item.resourceId?.trim() || ownedResourceIdFromMediaRef(item.storageKey, content);
+        return {
+            content,
+            resourceId,
+            fileName: item.fileName,
+            storageKey: item.storageKey,
+            valid: Boolean(content || resourceId || item.storageKey?.trim()),
+        };
+    });
+    return batchDownloadResolvedItems(resolved, options);
 }
 
 export async function batchDownloadCanvasMediaNodes(
     nodes: CanvasNodeData[],
     options: BatchDownloadOptions = {},
 ): Promise<BatchDownloadResult> {
+    return batchDownloadResolvedItems(nodes.map((node) => resolveBatchDownloadItem(node)), options);
+}
+
+async function batchDownloadResolvedItems(
+    resolved: ResolvedBatchItem[],
+    options: BatchDownloadOptions = {},
+): Promise<BatchDownloadResult> {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const triggerDownload = options.triggerDownload ?? triggerAnchorDownload;
     const staggerMs = options.staggerMs ?? DEFAULT_BATCH_DOWNLOAD_STAGGER_MS;
     const nativeShell = isWailsNativeShell();
-    const useDefaultNative = !options.fetchImpl && !options.triggerDownload && nativeShell;
+    const useDefaultNative = !options.saveMedia && !options.fetchImpl && !options.triggerDownload && nativeShell;
     const nativeSaver = options.saveNativeBatch ?? (useDefaultNative ? saveOwnedNativeMediaBatch : undefined);
     const nativeDirChooser = options.chooseNativeBatchDir ?? (useDefaultNative ? chooseOwnedNativeMediaBatchDirectory : undefined);
-    const resolved = nodes.map((node) => resolveBatchDownloadItem(node));
 
     if (nativeSaver) {
         const nativeResult = await tryDesktopNativeBatchDownload(resolved, fetchImpl, nativeDirChooser, nativeSaver);
         if (nativeResult) {
             return nativeResult;
         }
+    }
+
+    if (resolved.length > 1 && !nativeShell && !options.saveMedia && !options.triggerDownload && !options.fetchImpl
+        && (isBrowserWorkspace() || isEngineWebsite())) {
+        return downloadMediaArchive(resolved.map((item) => ({ ...item, browserUrl: item.content })));
     }
 
     let downloaded = 0;
@@ -174,7 +198,7 @@ export async function batchDownloadCanvasMediaNodes(
         if (options.saveMedia || isBrowserWorkspace() || isEngineWebsite()) {
             try {
                 const result = await (options.saveMedia ?? downloadOwnedOrBrowserMedia)({
-                    resourceId: item.resourceId, storageKey: item.node.metadata?.storageKey,
+                    resourceId: item.resourceId, storageKey: item.storageKey,
                     browserUrl: item.content, fileName: filename,
                 });
                 if (result === "cancelled") return { downloaded, failed: failures.length, failures, cancelled: true };
@@ -227,15 +251,19 @@ export function reportBatchDownloadOutcome(message: BatchDownloadMessageApi, res
     }
     const detail = formatBatchDownloadFailureSummary(result.failures);
     if (result.failed === 0) {
-        message.success({ key: BATCH_DOWNLOAD_TOAST_KEY, content: `已批量下载 ${result.downloaded} 个素材` });
+        const content = result.archive === "saved" ? `已将 ${result.downloaded} 个素材保存到 ZIP 文件`
+            : result.archive ? `已打包 ${result.downloaded} 个素材，请在浏览器下载列表查看`
+            : result.downloaded === 1 ? "已发起素材下载" : `已批量下载 ${result.downloaded} 个素材`;
+        message.success({ key: BATCH_DOWNLOAD_TOAST_KEY, content });
         return;
     }
     if (result.downloaded > 0) {
+        const action = result.archive ? "已打包" : "已下载";
         message.warning({
             key: BATCH_DOWNLOAD_TOAST_KEY,
             content: detail
-                ? `已下载 ${result.downloaded} 个素材，${result.failed} 个失败：${detail}`
-                : `已下载 ${result.downloaded} 个素材，${result.failed} 个下载失败`,
+                ? `${action} ${result.downloaded} 个素材，${result.failed} 个失败：${detail}`
+                : `${action} ${result.downloaded} 个素材，${result.failed} 个下载失败`,
         });
         return;
     }
@@ -245,13 +273,25 @@ export function reportBatchDownloadOutcome(message: BatchDownloadMessageApi, res
     });
 }
 
+export async function runMediaBatchDownloadWithFeedback(
+    items: BatchDownloadMediaItem[],
+    message: BatchDownloadMessageApi,
+    options?: BatchDownloadOptions,
+): Promise<BatchDownloadResult | null> {
+    return withBatchFeedback(items.length, "所选内容中没有可下载的媒体素材", message, () => batchDownloadMediaItems(items, options));
+}
+
 export async function runCanvasBatchDownloadWithFeedback(
     nodes: CanvasNodeData[],
     message: BatchDownloadMessageApi,
     options?: BatchDownloadOptions,
 ): Promise<BatchDownloadResult | null> {
-    if (!nodes.length) {
-        message.warning("所选节点中没有可下载的媒体素材");
+    return withBatchFeedback(nodes.length, "所选节点中没有可下载的媒体素材", message, () => batchDownloadCanvasMediaNodes(nodes, options));
+}
+
+async function withBatchFeedback(count: number, empty: string, message: BatchDownloadMessageApi, run: () => Promise<BatchDownloadResult>) {
+    if (!count) {
+        message.warning(empty);
         return null;
     }
     if (activeBatchDownloadCount > 0) {
@@ -261,7 +301,7 @@ export async function runCanvasBatchDownloadWithFeedback(
     activeBatchDownloadCount += 1;
     notifyBatchPendingListeners();
     try {
-        return await executeBatchDownloadWithFeedback(nodes, message, options);
+        return await executeBatchDownloadWithFeedback(count, message, run);
     } finally {
         activeBatchDownloadCount = Math.max(0, activeBatchDownloadCount - 1);
         notifyBatchPendingListeners();
@@ -308,7 +348,7 @@ export async function downloadCanvasProjectsMediaByIds(
             message.info?.(options?.emptyMessage || "当前项目暂无可下载的图片、视频或音频素材");
             return null;
         }
-        return await executeBatchDownloadWithFeedback(collected, message, options);
+        return await executeBatchDownloadWithFeedback(collected.length, message, () => batchDownloadCanvasMediaNodes(collected, options));
     } catch (error) {
         message.error({
             key: BATCH_DOWNLOAD_TOAST_KEY,
@@ -322,17 +362,17 @@ export async function downloadCanvasProjectsMediaByIds(
 }
 
 async function executeBatchDownloadWithFeedback(
-    nodes: CanvasNodeData[],
+    count: number,
     message: BatchDownloadMessageApi,
-    options?: BatchDownloadOptions,
+    run: () => Promise<BatchDownloadResult>,
 ): Promise<BatchDownloadResult | null> {
     message.loading?.({
         key: BATCH_DOWNLOAD_TOAST_KEY,
-        content: `正在批量保存 ${nodes.length} 个素材...`,
+        content: count === 1 ? "正在保存素材..." : `正在批量保存 ${count} 个素材...`,
         duration: 0,
     });
     try {
-        const result = await batchDownloadCanvasMediaNodes(nodes, options);
+        const result = await run();
         reportBatchDownloadOutcome(message, result);
         return result;
     } catch (error) {

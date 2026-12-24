@@ -147,7 +147,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
             data-canvas-minimap
             role="dialog"
             aria-label="画布小地图"
-            className="canvas-minimap absolute bottom-[calc(var(--canvas-inset-y)+var(--space-12))] left-6 z-[var(--z-panel)] overflow-hidden rounded-[var(--panel-radius)] border shadow-2xl backdrop-blur-sm"
+            className="canvas-minimap absolute bottom-[calc(var(--canvas-inset-y)+var(--space-12))] left-6 z-[var(--z-panel)] overflow-hidden rounded-[var(--panel-radius)] border shadow-2xl"
             style={{ width, height, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
         >
             <div
@@ -223,7 +223,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                 {hoveredNodeLabel ? (
                     <div
                         data-testid="canvas-minimap-hover-label"
-                        className="pointer-events-none absolute bottom-1.5 left-1.5 z-[2] max-w-[calc(100%-12px)] truncate rounded-[var(--r-xs)] border px-2 py-0.5 text-[var(--fs-label)] font-medium leading-tight shadow-sm backdrop-blur-sm"
+                        className="pointer-events-none absolute bottom-1.5 left-1.5 z-[2] max-w-[calc(100%-12px)] truncate rounded-[var(--r-xs)] border px-2 py-0.5 text-[var(--fs-label)] font-medium leading-tight shadow-sm"
                         style={{ color: theme.node.text, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
                     >
                         {hoveredNodeLabel}

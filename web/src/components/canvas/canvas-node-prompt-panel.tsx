@@ -7,7 +7,13 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { buildGenerationConfig as buildNodeConfig } from "@/lib/canvas/canvas-generation-config";
-import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor-size";
+import {
+    PROMPT_EDITOR_VIEWPORT_MARGIN,
+    readPreferredPromptHeight,
+    readPreferredPromptModalSize,
+    writePreferredPromptHeight,
+    writePreferredPromptModalSize,
+} from "@/lib/canvas/canvas-prompt-editor-size";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { hasDeclaredModelCapability, isBeefTVModelRoute, mergedImageCapabilityConfig, resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { isMidjourneyImageModel, syncMidjourneySizeFromPromptChange } from "@/lib/midjourney-image";
@@ -104,11 +110,11 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     const [expandedPresetOpen, setExpandedPresetOpen] = useState(false);
     const [expandedPromptOpen, setExpandedPromptOpen] = useState(false);
     const [expandedModalRendered, setExpandedModalRendered] = useState(false);
-    const [expandedModalSize, setExpandedModalSize] = useState<{ width: number; height: number } | null>(null);
+    const [expandedModalSize, setExpandedModalSize] = useState<{ width: number; height: number } | null>(() => readPreferredPromptModalSize());
     const expandedModalRef = useRef<HTMLDivElement>(null);
     const [promptContentHeight, setPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt, false));
     const [expandedPromptContentHeight, setExpandedPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt, true));
-    const [manualPromptHeight, setManualPromptHeight] = useState<number | null>(null);
+    const [manualPromptHeight, setManualPromptHeight] = useState<number | null>(() => readPreferredPromptHeight());
     const [paramsExpanded, setParamsExpanded] = useState(false); // #98 决策2：B区参数区折叠状态（手风琴）
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
     const [autoLinkEnabled, setAutoLinkEnabled] = useState(true);
@@ -232,8 +238,18 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     } as CSSProperties;
     const promptBounds = promptEditorBounds(false, activeReferenceCount > 0, promptFontSize);
     const expandedPromptBounds = promptEditorBounds(true, activeReferenceCount > 0, expandedFontSize);
-    const composerHeight = clampPromptHeight(manualPromptHeight ?? promptContentHeight + (activeReferenceCount ? PROMPT_REFERENCE_SHELF_HEIGHT : 0), promptBounds);
+    const composerHeight = manualPromptHeight !== null
+        ? clampPromptHeight(manualPromptHeight, { min: promptBounds.min, max: promptBounds.manualMax })
+        : clampPromptHeight(promptContentHeight + (activeReferenceCount ? PROMPT_REFERENCE_SHELF_HEIGHT : 0), promptBounds);
     const expandedComposerHeight = clampPromptHeight(expandedPromptContentHeight + (activeReferenceCount ? PROMPT_REFERENCE_SHELF_HEIGHT : 0), expandedPromptBounds);
+    const handleManualPromptHeightChange = (next: number | null) => {
+        setManualPromptHeight(next);
+        writePreferredPromptHeight(next);
+    };
+    const handleExpandedModalSizeChange = (next: { width: number; height: number } | null) => {
+        setExpandedModalSize(next);
+        writePreferredPromptModalSize(next);
+    };
     const measureExpandedModalSize = () => {
         const rect = expandedModalRef.current?.getBoundingClientRect();
         if (!rect?.width || !rect.height) return { width: PROMPT_EDITOR_MODAL_DEFAULT_WIDTH, height: PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT };
@@ -255,10 +271,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         setCanvasNodePromptSelection(node.id, null);
         setExpandedPromptOpen(false);
         setExpandedPresetOpen(false);
-        setExpandedModalSize(null);
         setPromptContentHeight(estimatePromptContentHeight(savedPrompt, false));
         setExpandedPromptContentHeight(estimatePromptContentHeight(savedPrompt, true));
-        setManualPromptHeight(null);
         return () => {
             setCanvasNodePromptSelection(node.id, null);
             if (useCanvasPickConnectStore.getState().pickConnectTargetNodeId === node.id) {
@@ -460,7 +474,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             onConfigChange={onConfigChange}
             onUpdatePrompt={updatePrompt}
             onContentSizeChange={expanded ? setExpandedPromptContentHeight : setPromptContentHeight}
-            onManualResize={setManualPromptHeight}
+            onManualResize={handleManualPromptHeightChange}
+            onResetManualResize={() => handleManualPromptHeightChange(null)}
             onLocateReferenceNode={onLocateReferenceNode}
             onOpenGenerationHistory={onOpenGenerationHistory}
             onCreateGenerationReplacement={onCreateGenerationReplacement}
@@ -594,7 +609,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                                 ) : null}
                                 <div className="shrink-0">{renderComposerControls(true)}</div>
                             </div>
-                            <PromptModalResizeHandle size={expandedModalSize} measure={measureExpandedModalSize} onResize={setExpandedModalSize} accent={theme.node.muted} />
+                            <PromptModalResizeHandle size={expandedModalSize} measure={measureExpandedModalSize} onResize={handleExpandedModalSizeChange} onReset={() => handleExpandedModalSizeChange(null)} accent={theme.node.muted} />
                         </div>
                     ) : null}
                 </AppModal>

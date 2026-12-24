@@ -32,6 +32,32 @@
                 background: url('%BASE_URL%qisitv-logo.jpg') center / cover no-repeat;
                 border-radius: 50%;
             }
+            #root:not(:empty) + #boot-help { display: none; }
+            #boot-help {
+                position: fixed;
+                z-index: 1;
+                inset: 0;
+                padding: 12vh 24px 24px;
+                overflow: auto;
+                background: #0d1622;
+                color: #f4f6fa;
+                text-align: center;
+                font: 15px/1.7 system-ui, sans-serif;
+            }
+            #boot-help img { width: 74px; border-radius: 50%; }
+            #boot-help h1 { margin: 18px 0 8px; font-size: 22px; font-weight: 600; }
+            #boot-help p { color: #bac7db; max-width: 28em; margin: auto; }
+            #boot-help button {
+                margin-top: 24px;
+                padding: 12px 25px;
+                border: 0;
+                border-radius: 10px;
+                color: #07192a;
+                background: #ffd56d;
+                cursor: pointer;
+                font: inherit;
+                font-weight: 600;
+            }
         </style>
         <script>
             // Match the saved preference before the first paint; invalid storage stays dark.
@@ -46,6 +72,38 @@
     </head>
     <body class="bg-background text-foreground antialiased">
         <div id="root"></div>
+        <section id="boot-help" hidden role="alert">
+            <img src="%BASE_URL%qisitv-logo.jpg" alt="" />
+            <h1>qisiTV 加载时间较长</h1>
+            <p>请检查网络连接后重新加载。你的项目仍保存在本机，无需清除浏览器数据或安装引擎。</p>
+            <button type="button">重新加载</button>
+        </section>
+        <script>
+            // A broken entry module cannot render React's error screen. Once
+            // anything mounts, leave the live canvas and unsaved edits alone.
+            (() => {
+                const root = document.getElementById("root");
+                const help = document.getElementById("boot-help");
+                const show = () => { if (!root.hasChildNodes()) help.hidden = false; };
+                const failed = event => {
+                    if (event.target instanceof HTMLScriptElement && event.target.type === "module") {
+                        help.querySelector("h1").textContent = "qisiTV 页面未能加载";
+                        show();
+                    }
+                };
+                const timeout = window.setTimeout(show, 15000);
+                help.querySelector("button").onclick = () => { if (!root.hasChildNodes()) location.reload(); };
+                window.addEventListener("error", failed, true);
+                const observer = new MutationObserver(() => {
+                    if (!root.hasChildNodes()) return;
+                    observer.disconnect();
+                    window.clearTimeout(timeout);
+                    window.removeEventListener("error", failed, true);
+                    help.remove();
+                });
+                observer.observe(root, { childList: true });
+            })();
+        </script>
         <script type="module" src="/src/main.tsx"></script>
     </body>
 </html>

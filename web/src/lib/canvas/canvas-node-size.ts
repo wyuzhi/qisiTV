@@ -4,6 +4,7 @@ import { CanvasNodeType, isBuiltinCanvasNodeType, type CanvasNodeData } from "@/
 
 export const MEDIA_NODE_MIN_SIZE = { width: 420, height: 236 } as const;
 export const VIDEO_NODE_MAX_SIZE = { width: 720, height: 520 } as const;
+export const CANVAS_NODE_MAX_SIZE = { width: 2400, height: 2400 } as const;
 const MEDIA_NODE_FIT_MAX_SIZE = { width: 720, height: 520 } as const;
 // 比这还小的宽高只会来自损坏的数据，不当作用户保存的尺寸。
 const DAMAGED_MEDIA_EDGE = 24;
@@ -189,4 +190,94 @@ export function ensureMediaNodeMinimumSize(node: CanvasNodeData) {
         width,
         height,
     };
+}
+
+export type CanvasNodeResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export function clampCanvasNodeResize(params: {
+    startWidth: number;
+    startHeight: number;
+    startLeft: number;
+    startTop: number;
+    dx: number;
+    dy: number;
+    corner: CanvasNodeResizeCorner;
+    minWidth: number;
+    minHeight: number;
+    maxWidth?: number;
+    maxHeight?: number;
+    keepRatio: boolean;
+    ratio: number;
+}) {
+    const maxWidth = Math.max(params.minWidth, params.maxWidth ?? CANVAS_NODE_MAX_SIZE.width);
+    const maxHeight = Math.max(params.minHeight, params.maxHeight ?? CANVAS_NODE_MAX_SIZE.height);
+    const startRight = params.startLeft + params.startWidth;
+    const startBottom = params.startTop + params.startHeight;
+    const fromLeft = params.corner.includes("left");
+    const fromTop = params.corner.includes("top");
+    let width = Math.min(maxWidth, Math.max(params.minWidth, params.startWidth + (fromLeft ? -params.dx : params.dx)));
+    let height = Math.min(maxHeight, Math.max(params.minHeight, params.startHeight + (fromTop ? -params.dy : params.dy)));
+    if (params.keepRatio) {
+        const safeRatio = Number.isFinite(params.ratio) && params.ratio > 0 ? params.ratio : 1;
+        if (Math.abs(params.dx) >= Math.abs(params.dy)) {
+            height = width / safeRatio;
+        } else {
+            width = height * safeRatio;
+        }
+        if (height < params.minHeight) {
+            height = params.minHeight;
+            width = height * safeRatio;
+        }
+        if (width < params.minWidth) {
+            width = params.minWidth;
+            height = width / safeRatio;
+        }
+        if (height > maxHeight) {
+            height = maxHeight;
+            width = height * safeRatio;
+        }
+        if (width > maxWidth) {
+            width = maxWidth;
+            height = width / safeRatio;
+        }
+        // Final floor clamp in case an extreme ratio pushed the short side below min.
+        width = Math.max(params.minWidth, Math.min(maxWidth, width));
+        height = Math.max(params.minHeight, Math.min(maxHeight, height));
+    }
+    return {
+        width,
+        height,
+        position: {
+            x: fromLeft ? startRight - width : params.startLeft,
+            y: fromTop ? startBottom - height : params.startTop,
+        },
+    };
+}
+
+export function resolveDefaultCanvasNodeSize(node: CanvasNodeData): { width: number; height: number } {
+    const fallback = isBuiltinCanvasNodeType(node.type)
+        ? NODE_DEFAULT_SIZE[node.type]
+        : { width: 320, height: 220 };
+    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) {
+        const naturalWidth = node.metadata?.naturalWidth || 0;
+        const naturalHeight = node.metadata?.naturalHeight || 0;
+        if (naturalWidth > 0 && naturalHeight > 0) {
+            return fitNodeSize(naturalWidth, naturalHeight);
+        }
+        const fromRatio = node.metadata?.size ? nodeSizeFromRatio(node.metadata.size, fallback.width, fallback.height) : null;
+        if (fromRatio) return fromRatio;
+    }
+    return { width: fallback.width, height: fallback.height };
+}
+
+export function isCanvasNodeSizeModified(node: CanvasNodeData): boolean {
+    if (
+        node.metadata?.locked ||
+        node.type === CanvasNodeType.Frame ||
+        node.type === CanvasNodeType.Workflow ||
+        node.type === CanvasNodeType.Upscale
+    ) return false;
+    if (node.metadata?.manualSize || node.metadata?.freeResize) return true;
+    const def = resolveDefaultCanvasNodeSize(node);
+    return Math.abs(node.width - def.width) > 4 || Math.abs(node.height - def.height) > 4;
 }

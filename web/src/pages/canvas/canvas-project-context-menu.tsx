@@ -6,6 +6,7 @@ import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-conte
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
 import { resolveCanvasImageBatchPreview } from "@/lib/canvas/canvas-batch-preview";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
+import { isCanvasNodeSizeModified } from "@/lib/canvas/canvas-node-size";
 import { applyAssetsToStoryboardRows, collectSelectedBindableAssetNodes } from "@/lib/canvas/canvas-storyboard-assets";
 import type { EntityCategory } from "@/stores/asset-types";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position, type StoryboardRow } from "@/types/canvas";
@@ -40,6 +41,7 @@ type CanvasProjectContextMenuProps = {
     onCopyNode: (nodeId: string) => void;
     onCreateGenerationCopy: (nodeId: string) => void;
     onDuplicate: (nodeId: string) => void;
+    onResetNodeSize?: (nodeId: string) => void;
     onDeleteNode: (nodeId: string) => void;
     onDeleteConnection: (connectionId: string) => void;
     onSaveAsset: (node: CanvasNodeData) => void;
@@ -138,6 +140,11 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onDuplicate={() => {
                 if (menu.type === "node") props.onDuplicate(menu.nodeId);
             }}
+            onResetNodeSize={
+                props.onResetNodeSize && node && isCanvasNodeSizeModified(node)
+                    ? () => props.onResetNodeSize?.(node.id)
+                    : undefined
+            }
             onDelete={() => {
                 if (menu.type === "node") props.onDeleteNode(menu.nodeId);
                 else if (menu.type === "connection") props.onDeleteConnection(menu.connectionId);

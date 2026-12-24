@@ -15,6 +15,7 @@ import {
     syncDiscoveredCanvasNodeHistory,
 } from "@/lib/canvas/canvas-image-history";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
+import { resolveDefaultCanvasNodeSize } from "@/lib/canvas/canvas-node-size";
 import { applyBatchPrimaryImage, applyNodeConfigPatch } from "@/lib/canvas/canvas-project-domain";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
@@ -78,6 +79,42 @@ export function useCanvasNodeEditor({
             return changed ? next : current;
         });
     }, [setNodes]);
+
+    const handleResetNodeSize = useCallback((nodeId: string) => {
+        if (readOnly) return;
+        setNodes((current) => {
+            let changed = false;
+            const next = current.map((node) => {
+                if (node.id !== nodeId || node.metadata?.locked || isFrameNode(node) || node.type === CanvasNodeType.Upscale) return node;
+                const def = resolveDefaultCanvasNodeSize(node);
+                const nextPos = {
+                    x: node.position.x + (node.width - def.width) / 2,
+                    y: node.position.y + (node.height - def.height) / 2,
+                };
+                if (
+                    Math.abs(node.width - def.width) < 0.5 &&
+                    Math.abs(node.height - def.height) < 0.5 &&
+                    !node.metadata?.manualSize &&
+                    !node.metadata?.freeResize
+                ) {
+                    return node;
+                }
+                changed = true;
+                return {
+                    ...node,
+                    width: def.width,
+                    height: def.height,
+                    position: nextPos,
+                    metadata: {
+                        ...node.metadata,
+                        manualSize: undefined,
+                        freeResize: undefined,
+                    },
+                };
+            });
+            return changed ? next : current;
+        });
+    }, [readOnly, setNodes]);
 
     const toggleFrameCollapsed = useCallback((nodeId: string) => {
         const frame = nodesRef.current.find((node) => node.id === nodeId && isFrameNode(node));
@@ -421,6 +458,7 @@ export function useCanvasNodeEditor({
         handleNodeContentChange,
         handleNodePromptChange,
         handleNodeResize,
+        handleResetNodeSize,
         handleNodeTitleChange,
         openingBatchIds,
         persistOwnedEditorNode,

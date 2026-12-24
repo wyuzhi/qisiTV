@@ -11,12 +11,13 @@ const PROMPT_EDITOR_EXPANDED_LINE_HEIGHT = 24;
 const PROMPT_EDITOR_VERTICAL_PADDING = 12;
 const PROMPT_EDITOR_EXPANDED_VERTICAL_PADDING = 20;
 const PROMPT_EDITOR_MAX_LINES = 8;
+const PROMPT_EDITOR_MANUAL_MAX_LINES = 14;
 const PROMPT_EDITOR_EXPANDED_MAX_LINES = 14;
 export const PROMPT_EDITOR_MODAL_WIDTH = "min(1200px, 92vw)";
 export const PROMPT_EDITOR_MODAL_DEFAULT_WIDTH = 1200;
 export const PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT = 420;
 
-export function PromptResizeHandle({ height, min, max, onResize }: { height: number; min: number; max: number; onResize: (height: number) => void }) {
+export function PromptResizeHandle({ height, min, max, onResize, onReset }: { height: number; min: number; max: number; onResize: (height: number) => void; onReset?: () => void }) {
     const dragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
 
     const finishResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -47,10 +48,16 @@ export function PromptResizeHandle({ height, min, max, onResize }: { height: num
             className="canvas-node-composer-resize-handle"
             role="separator"
             aria-label="调整提示词输入高度"
+            title="拖动调整输入高度，双击恢复自动高度"
             aria-orientation="horizontal"
             aria-valuemin={min}
             aria-valuemax={max}
             aria-valuenow={Math.round(height)}
+            onDoubleClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onReset?.();
+            }}
             onKeyDown={handleKeyDown}
             onPointerDown={(event) => {
                 if (event.button !== 0) return;
@@ -91,11 +98,13 @@ export function PromptModalResizeHandle({
     size,
     measure,
     onResize,
+    onReset,
     accent,
 }: {
     size: { width: number; height: number } | null;
     measure: () => { width: number; height: number };
     onResize: (size: { width: number; height: number }) => void;
+    onReset?: () => void;
     accent: string;
 }) {
     const dragRef = useRef<{ pointerId: number; startX: number; startY: number; width: number; height: number } | null>(null);
@@ -122,7 +131,12 @@ export function PromptModalResizeHandle({
             type="button"
             className="absolute bottom-1.5 right-1.5 z-10 grid size-5 cursor-nwse-resize touch-none place-items-center opacity-60 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2"
             aria-label="拖动调整窗口大小"
-            title="拖动调整窗口宽高，也可用方向键调整"
+            title="拖动调整窗口宽高，双击恢复默认尺寸，也可用方向键调整"
+            onDoubleClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onReset?.();
+            }}
             onKeyDown={handleKeyDown}
             onPointerDown={(event) => {
                 if (event.button !== 0 || !event.isPrimary) return;
@@ -130,7 +144,6 @@ export function PromptModalResizeHandle({
                 event.stopPropagation();
                 const base = measure();
                 dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, ...base };
-                onResize(clampExpandedModalSize(base));
                 event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
@@ -164,7 +177,8 @@ export function promptEditorBounds(expanded: boolean, hasReferences: boolean, fo
     const lineHeight = Math.round(fontSize * 1.5);
     const min = (expanded ? PROMPT_EDITOR_EXPANDED_MIN_HEIGHT : Math.max(PROMPT_EDITOR_MIN_HEIGHT, lineHeight * 3 + PROMPT_EDITOR_VERTICAL_PADDING)) + shelfHeight;
     const max = (expanded ? lineHeight * PROMPT_EDITOR_EXPANDED_MAX_LINES + PROMPT_EDITOR_EXPANDED_VERTICAL_PADDING : lineHeight * PROMPT_EDITOR_MAX_LINES + PROMPT_EDITOR_VERTICAL_PADDING) + shelfHeight;
-    return { min, max };
+    const manualMax = expanded ? max : lineHeight * PROMPT_EDITOR_MANUAL_MAX_LINES + PROMPT_EDITOR_VERTICAL_PADDING + shelfHeight;
+    return { min, max, manualMax };
 }
 
 export function estimatePromptContentHeight(value: string, expanded: boolean) {

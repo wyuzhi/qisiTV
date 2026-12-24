@@ -299,32 +299,32 @@ function EntityCardCover({ asset }: { asset: LibraryAsset & { kind: "entity" } }
                 </div>
             )}
             <div className="pointer-events-none absolute bottom-2 left-2 right-2 z-10 flex flex-wrap items-center gap-1">
-                <span className="inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                <span className="inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white">
                     <FallbackIcon className="size-3" />
                     <span>{entityCategoryLabel(category)}</span>
                 </span>
-                <span className="rounded bg-black/65 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                <span className="rounded bg-black/78 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white">
                     {entityCardVersionLabel(entityCardVersion(asset))}
                 </span>
                 {entityCardIsLocked(asset) ? (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-600/95 px-1.5 py-0.5 text-[11px] font-medium text-white">
                         <Lock className="size-3" />
                         <span>已锁</span>
                     </span>
                 ) : null}
                 {entityCardIsProjectExclusive(asset) ? (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1.5 py-0.5 text-[11px] font-medium text-white">
                         <ShieldCheck className="size-3" />
                         <span>专属</span>
                     </span>
                 ) : null}
                 {repCount > 1 ? (
-                    <span className="rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white/90 tabular-nums backdrop-blur-sm">
+                    <span className="rounded bg-black/78 px-1.5 py-0.5 text-[11px] text-white/95 tabular-nums">
                         {repCount} 图
                     </span>
                 ) : null}
                 {hasVoice ? (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600/95 px-1.5 py-0.5 text-[11px] font-medium text-white">
                         <Volume2 className="size-3" />
                         <span>音色</span>
                     </span>

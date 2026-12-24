@@ -25,7 +25,7 @@ export function CanvasUploadStatusToast({ status, theme }: { status: CanvasUploa
             initial={{ opacity: 0, x: 22, scale: 0.94 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             transition={aceternityMotion.spring.panel}
-            className="pointer-events-none absolute right-4 top-20 z-[var(--z-panel-floating)] w-[var(--panel-width-compact)] overflow-hidden rounded-[var(--panel-radius-wide-tight)] border px-4 py-4 backdrop-blur-2xl"
+            className="pointer-events-none absolute right-4 top-20 z-[var(--z-panel-floating)] w-[var(--panel-width-compact)] overflow-hidden rounded-[var(--panel-radius-wide-tight)] border px-4 py-4"
             style={{
                 background: theme.spatial.elevated,
                 borderColor: status.error ? `${theme.accent.danger}66` : status.done ? "rgba(34,197,94,.4)" : theme.spatial.glowStrong,
@@ -87,7 +87,7 @@ export function CanvasMergeStatusToast({ progress, theme }: { progress: MergeVid
         <div
             data-canvas-no-zoom
             aria-live="polite"
-            className="pointer-events-none absolute right-4 top-[164px] z-[var(--z-panel-floating)] w-[292px] overflow-hidden rounded-2xl border px-3 py-3 shadow-lg backdrop-blur-xl"
+            className="pointer-events-none absolute right-4 top-[164px] z-[var(--z-panel-floating)] w-[292px] overflow-hidden rounded-2xl border px-3 py-3 shadow-lg"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
         >
             <div className="flex items-start gap-2.5">
@@ -105,7 +105,7 @@ export function CanvasMergeStatusToast({ progress, theme }: { progress: MergeVid
                 </span>
             </div>
             <div className="mt-2 h-1 overflow-hidden rounded-full" style={{ background: theme.toolbar.itemHover }}>
-                <div className="h-full rounded-full transition-all duration-300" style={{ width: showPercent ? `${percent}%` : "30%", background: theme.node.activeStroke }} />
+                <div className="h-full w-full origin-left rounded-full transition-transform duration-300" style={{ transform: `scaleX(${showPercent ? Math.max(0, Math.min(1, percent / 100)) : 0.3})`, background: theme.node.activeStroke }} />
             </div>
         </div>
     );

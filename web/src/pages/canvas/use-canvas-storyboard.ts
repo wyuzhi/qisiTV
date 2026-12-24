@@ -3,6 +3,7 @@ import { App } from "antd";
 import { nanoid } from "nanoid";
 
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
+import { combineAbortSignals } from "@/lib/abort-signal";
 import { equalSerializedValue } from "@/lib/canvas/canvas-node-metadata-contract";
 import { preferredMediaGeneratorMetadata } from "@/lib/canvas/canvas-generation-config";
 import {
@@ -159,7 +160,7 @@ export function useCanvasStoryboard({
         const lifetimeSignal = storyboardLifetime.current.signal;
         // 拆镜登记为画布上的进行中请求：切换画布、同一节点上发起新请求时随之取消。
         const requestController = new AbortController();
-        const signal = AbortSignal.any([lifetimeSignal, requestController.signal, ...(callerSignal ? [callerSignal] : [])]);
+        const signal = combineAbortSignals([lifetimeSignal, requestController.signal, callerSignal]);
         const scope = getActiveUserScope();
         const originalRows = JSON.stringify(scriptNode.metadata?.storyboard?.rows || []);
         const assertCurrent = () => {

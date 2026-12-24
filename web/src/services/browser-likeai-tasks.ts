@@ -1,4 +1,7 @@
-import { isQisiVideoOrder, qisiVideoEndpoint, qisiVideoModel, parseVideoBilling, type confirmQisiVideo } from "@/lib/qisi-video";
+import { fetchBrowserLikeAIArtifact, MediaDeliveryError } from "./browser-media-delivery";
+import { createRetrievalLimit } from "./browser-retrieval-limit";
+import { combineAbortSignals } from "@/lib/abort-signal";
+import { isQisiVideoOrder, qisiVideoModel, parseVideoBilling, type confirmQisiVideo } from "@/lib/qisi-video";
 import { prepareQisiVideoOrder, queryQisiVideo } from "@/services/browser-qisi-video";
 import { deliveryPendingTaskOutcome, isBrowserRetrievalPaused, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
 import { browserTaskStore } from "./browser-workspace-stores";
@@ -6,7 +9,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { CreateTaskInput, GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
 import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, LikeAIRequestError, LikeAIResultError, objectRecord, parseLikeAIReceipt, parseLikeAIResponse, safeProviderFailure, validateLikeAIReferences, type LikeAIMode, type LikeAIReference } from "@/services/browser-likeai-client";
-import { LIKEAI_SECURE_TRANSPORT_PAUSED, isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, isQisiAPI, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
 import { inspectBrowserLikeAIReferences, prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
@@ -14,6 +17,7 @@ import type { ProjectDirectoryHandle } from "./browser-project-folder";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { readFolderTaskReceipts, writeFolderTaskReceipt, legacyNodeTaskReceipts, reconcileFolderTaskReceipt } from "./browser-task-folder-receipts";
 
+export { fetchBrowserLikeAIArtifact } from "./browser-media-delivery";
 export { prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 
 export type BrowserLikeAITaskRecord = { task: GenerationTask; channelId: string; serviceBaseUrl?: string; mode: LikeAIMode; remoteResult?: BackendGenerationResult; downloaded: boolean; fromFolder?: boolean; needsChannelSelection?: boolean; queryFailures?: number };
@@ -46,6 +50,9 @@ type Dependencies = {
 
 /** Persist the submission intent before network I/O. Resumption only queries a known provider ID. */
 export function createBrowserLikeAITaskService(deps: Dependencies) {
+    const checkStatus = createRetrievalLimit(4);
+    const receiveVideo = createRetrievalLimit(1);
+    const receiveOther = createRetrievalLimit(2);
     const now = deps.now || (() => new Date().toISOString());
     const id = deps.id || (() => crypto.randomUUID());
     const assertActive = (signal?: AbortSignal) => {
@@ -133,19 +140,27 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         }
         return save(record);
     };
-    const pauseDownload = (record: BrowserLikeAITaskRecord) => {
+    const pauseDownload = (record: BrowserLikeAITaskRecord, error?: unknown) => {
         record.downloaded = false;
         record.task.stage = "download_pending";
         record.task.resultState = "FAILED_RETRYABLE";
         record.task.outcome = deliveryPendingTaskOutcome();
         record.task.errorCode = "result_download_failed";
-        record.task.error = "生成已完成，本机未保存完整结果。点击「继续取回」可下载原结果。";
+        const reason = error instanceof MediaDeliveryError ? error.message
+            : error instanceof Error && error.name === "QuotaExceededError" ? "浏览器存储空间不足，请先腾出空间，勿清除本站数据。"
+            : "本机未保存完整结果。";
+        record.task.error = `生成已完成，${reason} 点击「继续取回」可下载原结果，无需重新生成。`;
         return save(record);
     };
     const download = async (record: BrowserLikeAITaskRecord, apiKey: string, signal?: AbortSignal) => {
         if (record.downloaded || record.task.status !== "succeeded" || !record.remoteResult || !record.task.providerRequestId) return record.task;
         try {
-            const result = await deps.download(record.remoteResult, record.task.id, record.task.providerRequestId, apiKey, signal, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
+            const { remoteResult, task: { providerRequestId } } = record;
+            const receive = remoteResult.video ? receiveVideo : receiveOther;
+            const result = await receive(signal, () => {
+                assertActive(signal);
+                return deps.download(remoteResult, record.task.id, providerRequestId, apiKey, signal, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
+            });
             record.task.resultJson = JSON.stringify(localMediaResult(result));
             record.task.previewUrl = undefined;
             const previous = record.task.outputs || [];
@@ -161,7 +176,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
             record.task.errorCode = undefined;
             record.downloaded = true;
         } catch (error) {
-            await pauseDownload(record);
+            await pauseDownload(record, error);
             if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
             return record.task;
         }
@@ -202,11 +217,15 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (!record.remoteResult || mode !== "observe") {
             let response: Record<string, unknown>;
             try {
-                const paidVideo = isQisiAPI(baseUrl) && isQisiVideoOrder(task.providerRequestId);
-                const deadline = AbortSignal.timeout(paidVideo ? 90_000 : 30_000);
-                const querySignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-                response = paidVideo ? await queryQisiVideo(task.providerRequestId, apiKey, querySignal, deps.videoFetch)
-                    : await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal: querySignal }, undefined, baseUrl);
+                const providerId = task.providerRequestId;
+                response = await checkStatus(signal, () => {
+                    assertActive(signal);
+                    const paidVideo = isQisiAPI(baseUrl) && isQisiVideoOrder(providerId);
+                    const deadline = AbortSignal.timeout(paidVideo ? 90_000 : 30_000);
+                    const querySignal = signal ? combineAbortSignals([signal, deadline]) : deadline;
+                    return paidVideo ? queryQisiVideo(providerId, apiKey, querySignal, deps.videoFetch)
+                        : deps.request(`/task/query_task/${providerId}`, apiKey, { signal: querySignal }, undefined, baseUrl);
+                });
                 if (!objectRecord(response.data).status) throw new Error("查询未返回任务状态");
                 const receipt = parseLikeAIReceipt(response);
                 if (receipt.taskId && receipt.taskId !== task.providerRequestId) throw new Error("任务标识不匹配");
@@ -392,7 +411,11 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         async find(operationId: string, projectId: string) {
             return (await deps.store.all()).find((record) => record.task.clientOperationId === operationId && record.task.projectId === projectId)?.task;
         },
-        async list(limit: number, options?: { projectId?: string; activeOnly?: boolean; orderBy?: "createdAt" }, signal?: AbortSignal) {
+        async list(limit: number, options?: {
+            projectId?: string; activeOnly?: boolean; orderBy?: "createdAt";
+            includeOlderActive?: boolean;
+            onSnapshot?: (tasks: GenerationTask[]) => void;
+        }, signal?: AbortSignal) {
             const isActive = (record: BrowserLikeAITaskRecord) => isTaskOutcomeWorking(readTaskOutcome(record.task))
                 || (record.task.stage === "saving_result" && !record.downloaded);
             const order = options?.orderBy ?? "updatedAt";
@@ -403,7 +426,14 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                 .filter(record => !options?.activeOnly || isActive(record))
                 .sort(newestFirst);
             // Resume observations after refresh, never task creation. Keep terminal records for consumers.
-            const observed = await Promise.all(records.slice(0, limit).map(async (record) => {
+            // Recent and active histories overlap. Each receipt should be observed only
+            // once, even if it is visible in both lists. Paint local records before I/O.
+            const recent = records.slice(0, limit);
+            const selected = options?.includeOlderActive
+                ? Array.from(new Set([...recent, ...records.filter(isActive).slice(0, limit)])) : recent;
+            assertActive(signal);
+            options?.onSnapshot?.(selected.map(record => record.task));
+            const observed = await Promise.all(selected.map(async (record) => {
                 if (record.task.status !== "running" && record.task.status !== "queued" && !(record.task.status === "succeeded" && !record.downloaded)) return record;
                 try { return { ...record, task: await query(record.task.id, signal) }; }
                 catch (error) {
@@ -644,79 +674,4 @@ async function downloadBrowserLikeAIResult(result: BackendGenerationResult, scop
     if (next.video) await save(next.video, "video", 0);
     if (next.audio) await save(next.audio, "audio", 0);
     return next;
-}
-
-export async function fetchBrowserLikeAIArtifact({ url, providerId, kind, index, apiKey, signal, fetchImpl = globalThis.fetch, baseUrl = OFFICIAL_LIKEAI_BASE_URL }: {
-    url: string;
-    providerId: string;
-    kind: "image" | "video" | "audio";
-    index: number;
-    apiKey: string;
-    signal?: AbortSignal;
-    fetchImpl?: typeof fetch;
-    baseUrl?: string;
-}): Promise<Blob> {
-    if ((url && !/^https:\/\//i.test(url)) || !/^[A-Za-z0-9_-]+$/.test(providerId) || !Number.isSafeInteger(index) || index < 0) throw new Error("生成结果标识无效");
-    const boundedSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000);
-    const qisiVideo = isQisiAPI(baseUrl) && isQisiVideoOrder(providerId);
-    if (qisiVideo && (kind !== "video" || index !== 0)) throw new Error("视频订单的结果类型不匹配");
-    if (url && !qisiVideo) try {
-        // CORS-enabled CDNs can stream directly without routing large media through the website.
-        const direct = await fetchImpl(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: boundedSignal() });
-        if (direct.ok) return await checkedMediaBlob(direct, kind);
-        await direct.body?.cancel();
-    } catch (error) { if (signal?.aborted) throw error; }
-    signal?.throwIfAborted();
-    const service = likeAIService(baseUrl);
-    const artifactKind = isQisiAPI(baseUrl) ? `${kind}s` : kind;
-    const path = qisiVideo ? `${qisiVideoEndpoint}/orders/${providerId}/video` : `${service.prefix}/task/artifact/${encodeURIComponent(providerId)}/${artifactKind}/${index}`;
-    const response = await fetchImpl(path, { headers: { [service.header]: service.bearer ? `Bearer ${apiKey}` : apiKey }, credentials: "omit", cache: "no-store", redirect: "error", signal: boundedSignal() });
-    if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(response.status === 413 ? "生成结果超出网站转发大小限制，可从原结果链接下载。" : "生成结果下载失败");
-    }
-    return checkedMediaBlob(response, kind);
-}
-
-async function checkedMediaBlob(response: Response, kind: "image" | "video" | "audio") {
-    const maximum = 128 * 1024 * 1024;
-    const length = Number(response.headers.get("Content-Length") || 0);
-    if (length > maximum) {
-        await response.body?.cancel();
-        throw new Error("生成结果超出本地自动保存上限，可从原结果链接下载。");
-    }
-    if (!response.body) throw new Error("生成结果为空");
-    const reader = response.body.getReader();
-    const parts: Uint8Array<ArrayBuffer>[] = [];
-    let size = 0;
-    try {
-        while (true) {
-            const item = await reader.read();
-            if (item.done) break;
-            size += item.value.byteLength;
-            if (size > maximum) { await reader.cancel(); throw new Error("生成结果超出本地自动保存上限，可从原结果链接下载。"); }
-            parts.push(new Uint8Array(item.value));
-        }
-    } finally { reader.releaseLock(); }
-    if (!size || (length && !response.headers.get("Content-Encoding") && length !== size)) throw new Error("生成结果下载不完整");
-    const blob = new Blob(parts);
-    const bytes = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
-    const ascii = new TextDecoder("latin1").decode(bytes);
-    let type = "";
-    if (kind === "image") {
-        if (bytes.length >= 24 && bytes[0] === 0x89 && ascii.slice(1, 4) === "PNG" && bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10) type = "image/png";
-        else if (bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) type = "image/jpeg";
-        else if (bytes.length >= 20 && ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") type = "image/webp";
-        else if (bytes.length >= 13 && /^GIF8[79]a/.test(ascii)) type = "image/gif";
-        else if (bytes.length >= 24 && ascii.slice(4, 8) === "ftyp" && /avi[fs]/.test(ascii.slice(8))) type = "image/avif";
-    } else {
-        if (bytes.length >= 24 && ascii.slice(4, 8) === "ftyp") type = `${kind}/mp4`;
-        else if (bytes.length >= 16 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) type = `${kind}/webm`;
-        else if (bytes.length >= 28 && ascii.startsWith("OggS")) type = `${kind}/ogg`;
-        else if (kind === "audio" && bytes.length >= 12 && (ascii.startsWith("ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) type = "audio/mpeg";
-        else if (kind === "audio" && bytes.length >= 16 && ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WAVE") type = "audio/wav";
-        else if (kind === "audio" && bytes.length >= 12 && ascii.startsWith("fLaC")) type = "audio/flac";
-    }
-    if (!type) throw new Error("生成结果没有返回有效媒体文件");
-    return new Blob([blob], { type });
 }

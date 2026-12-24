@@ -31,7 +31,7 @@ function receiptDirectory() {
     return { directory, files };
 }
 
-function fixture(options: { request?: (path: string, init?: RequestInit) => Promise<Record<string, unknown>>; downloadFails?: boolean; storeFails?: boolean; withProjectWriteLock?: Parameters<typeof createBrowserLikeAITaskService>[0]["withProjectWriteLock"]; reference?: Parameters<typeof createBrowserLikeAITaskService>[0]["reference"]; stored?: (record: BrowserLikeAITaskRecord) => void; assertOwner?: () => void } = {}) {
+function fixture(options: { receive?: () => Promise<void>; request?: (path: string, init?: RequestInit) => Promise<Record<string, unknown>>; downloadFails?: boolean; storeFails?: boolean; withProjectWriteLock?: Parameters<typeof createBrowserLikeAITaskService>[0]["withProjectWriteLock"]; reference?: Parameters<typeof createBrowserLikeAITaskService>[0]["reference"]; stored?: (record: BrowserLikeAITaskRecord) => void; assertOwner?: () => void } = {}) {
     const records = new Map<string, BrowserLikeAITaskRecord>();
     const calls: string[] = [];
     const requests: Array<{ path: string; method?: string; body?: Record<string, unknown> }> = [];
@@ -67,6 +67,7 @@ function fixture(options: { request?: (path: string, init?: RequestInit) => Prom
         },
         download: async (result: { mode?: string; video?: { dataUrl: string }; images?: Array<{ dataUrl: string }> }) => {
             calls.push("download");
+            await options.receive?.();
             if (downloadFails) throw new Error("CORS / quota");
             artifactPresent = true;
             if (result.images) return { ...result, images: result.images.map((image, index) => ({ ...image, storageKey: "image:local:" + index })) } as never;
@@ -580,6 +581,58 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(await f.service.list(20)).toEqual([]);
         expect((await f.service.create(request())).id).toBe(pending.id);
         expect(f.calls).toEqual(["/task/create_task"]);
+    });
+});
+
+describe("browser task discovery under load", () => {
+    test("shows receipts immediately and only checks each recent or older active task once", async () => {
+        let active = 0, peak = 0, receiving = 0, peakReceiving = 0, painted = false;
+        const observed = new Set<string>();
+        const f = fixture({
+            request: async path => {
+                if (path === "/task/create_task") return { code: 200, data: { task_id: "first", status: "queued" } };
+                expect(painted).toBe(true);
+                const id = path.split("/").at(-1)!;
+                expect(observed.has(id)).toBe(false);
+                observed.add(id);
+                peak = Math.max(peak, ++active);
+                await Bun.sleep(4);
+                active--;
+                return { code: 200, data: { task_id: id, status: "completed", result: { videos: ["https://media.example/result.mp4"] } } };
+            },
+            receive: async () => {
+                peakReceiving = Math.max(peakReceiving, ++receiving);
+                await Bun.sleep(2);
+                receiving--;
+            },
+        });
+        const task = await f.service.create(request());
+        const seed = f.records.get(task.id)!;
+        for (let i = 1; i < 26; i++) {
+            const copy = structuredClone(seed);
+            copy.task.id = `mock-${i}`;
+            copy.task.providerRequestId = `id-${i}`;
+            if (i > 21) {
+                copy.task.updatedAt = "2026-10-01T00:00:00.000Z";
+                copy.task.status = "failed";
+                copy.task.stage = "failed";
+                copy.task.officialStatus = "failed";
+                copy.task.outcome = { phase: "failed", regenerate: "confirm", reason: "provider_terminal_failure" };
+            }
+            f.records.set(copy.task.id, copy);
+        }
+        const tasks = await f.service.list(22, { includeOlderActive: true, onSnapshot: snapshot => {
+            expect(snapshot.length).toBe(26);
+            expect(f.calls).toEqual(["/task/create_task"]);
+            painted = true;
+        } });
+        expect(tasks.filter(row => row.stage === "completed")).toHaveLength(22);
+        expect(tasks.filter(row => row.status === "failed")).toHaveLength(4);
+        expect(observed.size).toBe(22);
+        expect(peak).toBe(4);
+        expect(peakReceiving).toBe(1);
+        expect(f.requests.filter(entry => entry.method === "POST")).toHaveLength(1);
+        expect((await f.service.list(30, { activeOnly: true }))).toEqual([]);
     });
 });
 

@@ -9,6 +9,7 @@ let server: ReturnType<typeof Bun.serve>;
 let fail = false;
 let bindFail = false;
 let recovered = false;
+let recoveryGate: { arrived: ReturnType<typeof Promise.withResolvers<void>>; release: ReturnType<typeof Promise.withResolvers<void>> } | undefined;
 let requests: string[] = [];
 let canonicalCanvas: Record<string, any> | undefined;
 
@@ -72,7 +73,11 @@ beforeAll(async () => {
                 return Response.json({ code: 0, data: path.endsWith("/logs") ? [] : { id, type: "canvas_video", status: "failed", providerRequestId: `provider-${id}`, prompt: `detail ${id}`, attempts: 1, createdAt: "2026-10-01", updatedAt: "2026-10-01" } });
             }
             if (path.endsWith("/recover")) {
-                await Bun.sleep(300);
+                const gate = recoveryGate;
+                if (gate) {
+                    gate.arrived.resolve();
+                    await gate.release.promise;
+                } else await Bun.sleep(300);
                 if (fail) return Response.json({ code: 1, msg: "连接中断，请稍后取回" }, { status: 503 });
                 if (recovered) return Response.json({ code: 0, data: { id: "original", status: "succeeded", type: "canvas_video", outcome: { phase: "ready", regenerate: "allowed", reason: "result_ready" }, outputs: [{ outputIndex: 0, mediaType: "video", materializedAssetId: recoveredAsset.id }], resultJson: JSON.stringify({ mode: "video", video: { storageKey: "resource:test-video", url: "/api/resources/test-video/file", mimeType: "video/mp4", width: 320, height: 180 } }) } });
                 return Response.json({ code: 0, data: { id: "original", status: "failed", type: "canvas_video", providerRequestId: "upstream-original", outcome: { phase: "retrievable", regenerate: "blocked", reason: "provider_result_pending" } } });
@@ -147,11 +152,39 @@ test("retrieved original result is applied and persisted onto the canvas", async
     expect(requests.filter((request) => request.startsWith("POST /api/tasks"))).toEqual(["POST /api/tasks/original/recover"]);
 }, 15_000);
 
+test("switching before the recovery reaches the server cannot submit a replacement or bind a stale result", async () => {
+    const intercepted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/tasks/original/recover", async route => {
+        intercepted.resolve();
+        await release.promise;
+        await route.abort().catch(() => undefined);
+    });
+    try {
+        await page.getByRole("button", { name: "取回结果", exact: true }).click();
+        await intercepted.promise;
+        await page.getByRole("button", { name: "switch project" }).evaluate((button: HTMLButtonElement) => button.click());
+        await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).projectId === "canvas-b");
+    } finally {
+        release.resolve();
+    }
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).retrieving === null);
+    expect(requests.filter(request => request.startsWith("POST /api/tasks") || request.endsWith("canvas.task.bind"))).toEqual([]);
+}, 15_000);
+
 for (const change of ["replace node task", "delete node", "switch project"]) {
     test(`${change} during retrieval never attaches the old task to a new target`, async () => {
         recovered = true;
-        await page.getByRole("button", { name: "取回结果", exact: true }).click();
-        await page.getByRole("button", { name: change, exact: true }).evaluate((button: HTMLButtonElement) => button.click());
+        recoveryGate = { arrived: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+        try {
+            await page.getByRole("button", { name: "取回结果", exact: true }).click();
+            // Verify the original request actually reached the server before switching.
+            await recoveryGate.arrived.promise;
+            await page.getByRole("button", { name: change, exact: true }).evaluate((button: HTMLButtonElement) => button.click());
+        } finally {
+            recoveryGate.release.resolve();
+            recoveryGate = undefined;
+        }
         await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).retrieving === null);
         expect(requests.filter((request) => request === "POST /api/ops/canvas.task.bind")).toHaveLength(0);
         expect(requests.filter((request) => request.startsWith("POST /api/tasks"))).toEqual(["POST /api/tasks/original/recover"]);

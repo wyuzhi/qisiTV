@@ -1,3 +1,4 @@
+import { runCanvasBatchDownloadWithFeedback } from "../../src/lib/canvas/canvas-batch-download";
 import { useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "antd";
@@ -24,8 +25,9 @@ const nodes: CanvasNodeData[] = [
 ];
 
 function Harness() {
+    const { message } = App.useApp();
     const { downloadNodeImage } = useCanvasNodeEditor({ canvasId: "download-test", canvasTitle: "下载验证", nodesRef: useRef(nodes), setNodes: () => {}, setSelectedNodeIds: () => {}, setSelectedConnectionId: () => {}, setDialogNodeId: () => {}, setToolbarNodeId: () => {}, setHoveredNodeId: () => {} });
-    return <main style={{ padding: 32 }}><h1>qisiTV 下载验证</h1><p>调用画布的实际下载操作，仅使用测试文件。</p>{nodes.map((node) => <button key={node.id} onClick={() => downloadNodeImage(node)} style={{ margin: 8, padding: 12 }}>下载{node.title}</button>)}</main>;
+    return <main style={{ padding: 32 }}><h1>qisiTV 下载验证</h1><p>调用画布的实际下载操作，仅使用测试文件。</p><button onClick={() => void runCanvasBatchDownloadWithFeedback(nodes.slice(0, 6), message)}>批量下载 ZIP</button>{nodes.map((node) => <button key={node.id} onClick={() => downloadNodeImage(node)} style={{ margin: 8, padding: 12 }}>下载{node.title}</button>)}</main>;
 }
 
 createRoot(document.getElementById("root")!).render(<QueryClientProvider client={new QueryClient()}><App><Harness /></App></QueryClientProvider>);

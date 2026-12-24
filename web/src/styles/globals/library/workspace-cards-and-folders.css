@@ -118,7 +118,7 @@
     .canvas-project-empty span { font-size: var(--fs-label); }
     .canvas-project-empty small { color: color-mix(in srgb, var(--foreground) 34%, transparent); font-size: var(--fs-micro); }
     .canvas-project-cover-meta { position: absolute; z-index: 1; right: 14px; bottom: 13px; left: 14px; display: flex; align-items: end; justify-content: flex-end; color: rgba(255, 255, 255, .82); pointer-events: none; }
-    .canvas-project-node-count { border-radius: var(--r-full); background: rgba(5, 6, 8, .52); padding: 5px 9px; font-size: var(--fs-micro); backdrop-filter: blur(8px); }
+    .canvas-project-node-count { border-radius: var(--r-full); background: rgba(5, 6, 8, .74); padding: 5px 9px; font-size: var(--fs-micro); }
     .canvas-project-select { position: absolute; z-index: 2; top: 12px; left: 12px; display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid rgba(255, 255, 255, .42); border-radius: 4px; background: rgba(5, 6, 8, .42); opacity: 0; transition: opacity var(--motion-instant) ease-out, background-color var(--motion-instant) ease-out; }
     .canvas-project-select.is-visible, .app-canvas-project-card:hover .canvas-project-select, .app-canvas-project-card:focus-within .canvas-project-select { opacity: 1; }
     .canvas-project-checkbox { width: 14px; height: 14px; margin: 0; accent-color: var(--workspace-accent); }
@@ -144,7 +144,7 @@
     .canvas-project-stats time { color: color-mix(in srgb, var(--foreground) 34%, transparent); }
 
     .canvas-project-preview-canvas { background: color-mix(in srgb, var(--workspace-surface-strong) 78%, var(--background)); }
-    .canvas-project-preview-node { border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--workspace-surface-strong) 88%, var(--foreground) 12%); padding: 6px 9px; color: color-mix(in srgb, var(--foreground) 78%, transparent); box-shadow: 0 8px 18px color-mix(in srgb, var(--foreground) 10%, transparent); backdrop-filter: blur(8px); }
+    .canvas-project-preview-node { border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--workspace-surface-strong) 90%, var(--foreground) 10%); padding: 6px 9px; color: color-mix(in srgb, var(--foreground) 82%, transparent); box-shadow: 0 8px 18px color-mix(in srgb, var(--foreground) 10%, transparent); }
     .canvas-project-preview-node-icon { display: grid; width: 15px; height: 15px; flex: 0 0 auto; place-items: center; color: color-mix(in srgb, var(--workspace-accent) 72%, var(--foreground)); }
     .canvas-project-preview-node-icon svg { width: 13px; height: 13px; }
     .canvas-project-preview-node-label { min-width: 0; overflow: hidden; font-size: var(--fs-micro); font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
@@ -218,7 +218,7 @@
     .canvas-folder-preview .canvas-project-media img { filter: saturate(.94) contrast(1.02); transition: transform 420ms var(--motion-ease-out), filter 240ms ease-out; }
     .canvas-folder-card:hover .canvas-folder-preview .canvas-project-media img { filter: saturate(1) contrast(1.04); transform: scale(1.025); }
     .canvas-folder-preview .canvas-project-preview-canvas { background: var(--canvas-cover-surface); }
-    .canvas-folder-opening { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: var(--space-2); background: color-mix(in srgb, var(--background) 78%, transparent); color: var(--foreground); font-size: var(--fs-caption); font-weight: 600; backdrop-filter: blur(3px); }
+    .canvas-folder-opening { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: var(--space-2); background: color-mix(in srgb, var(--background) 88%, transparent); color: var(--foreground); font-size: var(--fs-caption); font-weight: 600; }
     .canvas-folder-card.is-opening { pointer-events: none; }
 
     .canvas-folder-body {
@@ -260,10 +260,8 @@
         place-items: center;
         border-radius: var(--r-full);
         border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-        background: color-mix(in srgb, var(--background) 72%, transparent);
+        background: color-mix(in srgb, var(--background) 88%, transparent);
         opacity: 0;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
         transform: translateY(-2px);
         transition: opacity var(--motion-instant) ease-out, transform var(--motion-instant) ease-out, background-color var(--motion-instant) ease-out;
     }
@@ -282,10 +280,8 @@
         padding: 4px;
         border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
         border-radius: var(--r-full);
-        background: color-mix(in srgb, var(--background) 72%, transparent);
+        background: color-mix(in srgb, var(--background) 88%, transparent);
         opacity: 0;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
         transform: translateY(-2px);
         transition: opacity var(--motion-instant) ease-out, transform var(--motion-instant) ease-out, background-color var(--motion-instant) ease-out;
     }

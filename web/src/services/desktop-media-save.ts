@@ -176,7 +176,7 @@ export async function downloadBrowserMediaSafely(options: {
                       }
                     : undefined,
             );
-            if (!blob) throw new Error("无法读取可下载的本地文件");
+            if (!blob?.size) throw new Error("无法读取可下载的本地文件");
             saveAs(blob, fileName);
             op?.done("已发起下载，请在浏览器下载列表查看");
             return "saved";
@@ -262,22 +262,42 @@ export async function downloadOwnedOrBrowserMedia(options: { fileName: string; r
         await downloadBrowserMediaSafely({ fileName, resourceId: ownedId, showProgress });
         return "download-started";
     }
+    saveAs(await readBrowserMediaBlob(options), fileName);
+    return "download-started";
+}
+
+export async function readBrowserMediaBlob(options: { resourceId?: string; storageKey?: string; browserUrl?: string }): Promise<Blob> {
+    const resourceId = options.resourceId?.trim() || ownedResourceIdFromMediaRef(options.storageKey, options.browserUrl);
+    if (resourceId) {
+        const blob = await getResourceBlob(resourceStorageKey(resourceId));
+        if (!blob?.size) throw new Error("无法读取可下载的本地文件");
+        return blob;
+    }
     if (options.storageKey) {
         const [{ getImageBlob }, { getMediaBlob }] = await Promise.all([import("@/services/image-storage"), import("@/services/file-storage")]);
         const blob = await getImageBlob(options.storageKey) || await getMediaBlob(options.storageKey);
-        if (blob) { saveAs(blob, fileName); return "download-started"; }
+        if (blob?.size) return blob;
     }
     const browserUrl = options.browserUrl?.trim();
     if (!browserUrl) throw new Error("没有可导出的文件");
     if (!isSafeDirectBrowserDownloadUrl(browserUrl)) throw new Error("当前链接无法直接下载，请先保存到素材库");
     let response: Response;
-    try { response = await fetch(browserUrl, { credentials: "omit", redirect: "error" }); }
-    catch { throw new Error("无法读取下载文件，请重新加载素材后再试"); }
-    if (!response.ok) throw new Error(`文件下载失败（${response.status}），请重新加载素材后再试`);
-    const blob = await response.blob();
+    try {
+        response = await fetch(browserUrl, {
+            credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(600_000),
+        });
+    } catch {
+        throw new Error("无法读取下载文件，请重新加载素材后再试");
+    }
+    if (!response.ok || response.status === 206 || response.headers.has("content-range")) {
+        throw new Error(`文件下载失败（${response.status}），请重新加载素材后再试`);
+    }
+    if (/^(?:text\/html|application\/(?:json|xhtml\+xml))\b/i.test(response.headers.get("content-type") || "")) {
+        throw new Error("下载地址已失效，请重新加载素材后再试");
+    }
+    const blob = await response.blob().catch(() => { throw new Error("下载中断，请重试"); });
     if (!blob.size) throw new Error("下载文件为空，请重新加载素材后再试");
-    saveAs(blob, fileName);
-    return "download-started";
+    return blob;
 }
 
 export async function saveOwnedOrBrowserBlob(fileName: string, blob: Blob): Promise<OwnedMediaSaveResult> {

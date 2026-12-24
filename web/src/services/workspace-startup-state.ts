@@ -1,3 +1,4 @@
+import { isWorkspaceModuleLoadError, workspaceModuleLoadHint } from "@/lib/workspace-module-error";
 import type { WorkspaceBootstrapPayload } from "@/services/api/workspace";
 import { DEFAULT_DIAGNOSTIC_WINDOW_MS } from "@/services/diagnostics/diagnostic-window";
 
@@ -225,6 +226,9 @@ export function normalizeWorkspaceStartupFailure(
     error: unknown,
     stageOverride?: WorkspaceStartupFailure["stage"],
 ): WorkspaceStartupFailure {
+    if (isWorkspaceModuleLoadError(error)) {
+        return { stage: stageOverride || "workspace_bootstrap", reason: "workspace_module_unavailable", message: workspaceModuleLoadHint };
+    }
     if (error instanceof DesktopStartupError) {
         return {
             ...error.failure,

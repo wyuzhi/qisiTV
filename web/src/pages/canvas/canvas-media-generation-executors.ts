@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
+import { combineAbortSignals } from "@/lib/abort-signal";
 import { canGenerateMediaInPlace, findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { nextCanvasVersionLabel } from "@/lib/canvas/canvas-layout";
@@ -169,13 +170,13 @@ export async function executeVideoGeneration({
     }));
     const activeTargets = new Set(targets.map(({ targetController }) => targetController));
     const referenceLifetime = count > 1 && resolveReferenceLinks ? new AbortController() : undefined;
-    const referenceSignal = referenceLifetime ? AbortSignal.any([controller.signal, referenceLifetime.signal]) : undefined;
+    const referenceSignal = referenceLifetime ? combineAbortSignals([controller.signal, referenceLifetime.signal]) : undefined;
     const stopSharedReferences = () => {
         if (referenceLifetime && [...activeTargets].every((target) => target.signal.aborted)) referenceLifetime.abort();
     };
 
     const runVideoTask = async ({ nodeId: videoId, operationId, targetController }: (typeof targets)[number]) => {
-        const signal = targetController === controller ? controller.signal : AbortSignal.any([controller.signal, targetController.signal]);
+        const signal = targetController === controller ? controller.signal : combineAbortSignals([controller.signal, targetController.signal]);
         const isCurrent = () => !signal.aborted && isCanvasActive();
         startGenerationRequest(videoId, nodeId, nodeId, targetController);
         if (referenceLifetime) targetController.signal.addEventListener("abort", stopSharedReferences, { once: true });

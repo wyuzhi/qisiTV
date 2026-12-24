@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { unzipSync } from "fflate";
 import { chromium } from "playwright";
 import { existsSync } from "node:fs";
 
@@ -27,6 +28,10 @@ test("网页画布下载真实文件，过期预览与仅有存储键的媒体�
         const page = await browser.newPage({ acceptDownloads: true });
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
+        // Exercise the real browser download when no streaming file picker is available.
+        await page.addInitScript(() => { Object.defineProperty(window, "showSaveFilePicker", { value: undefined }); });
+        const files: string[] = [];
+        page.on("download", (download) => files.push(download.suggestedFilename()));
         await page.goto(`${server.url}#/canvas/download-test`);
         for (const [label, extension, bytes] of [["本地图片", "png", png], ["恢复的图片", "png", png], ["视频", "mp4", Buffer.from("original-video-bytes")], ["音频", "wav", Buffer.from("original-audio-bytes")], ["原始图片", "png", png]] as const) {
             const pending = page.waitForEvent("download", { timeout: 5000 }).then((download) => ({ download }), (error: Error) => ({ error }));
@@ -42,6 +47,20 @@ test("网页画布下载真实文件，过期预览与仅有存储键的媒体�
             expect(Buffer.from(await Bun.file((await download.path())!).arrayBuffer())).toEqual(bytes);
         }
         expect(mediaRequests).toBe(1);
+        expect(files).toHaveLength(5);
+        const zipDownload = page.waitForEvent("download", { timeout: 5000 });
+        await page.getByRole("button", { name: "批量下载 ZIP" }).click();
+        const zip = await zipDownload;
+        expect(zip.suggestedFilename()).toBe("qisiTV-素材.zip");
+        expect(await zip.failure()).toBeNull();
+        const contents = unzipSync(new Uint8Array(await Bun.file((await zip.path())!).arrayBuffer()));
+        expect(Object.keys(contents)).toEqual(["本地图片.png", "恢复的图片.png", "视频.mp4", "音频.wav", "原始图片.png"]);
+        expect(Buffer.from(contents["恢复的图片.png"])).toEqual(png);
+        expect(Buffer.from(contents["原始图片.png"])).toEqual(png);
+        expect(Buffer.from(contents["视频.mp4"]).toString()).toBe("original-video-bytes");
+        expect(Buffer.from(contents["音频.wav"]).toString()).toBe("original-audio-bytes");
+        await page.getByText(/已打包 5 个素材，1 个失败.*缺失图片/).last().waitFor();
+        expect(files).toHaveLength(6);
         const failedDownloads: string[] = [];
         page.on("download", (download) => failedDownloads.push(download.suggestedFilename()));
         await page.getByRole("button", { name: "下载缺失图片", exact: true }).click();
