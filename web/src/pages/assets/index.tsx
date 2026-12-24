@@ -132,6 +132,7 @@ export default function AssetsPage() {
                 onSelectExternalSource={navigateToExternalSource}
                 onSaveToLibrary={c.saveHistoryAssetToLibrary}
                 onDownload={c.downloadImage}
+                onDownloadBatch={c.downloadImagesBatch}
                 onDelete={c.deleteHistoryAsset}
             />
         );

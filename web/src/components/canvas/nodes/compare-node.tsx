@@ -107,12 +107,12 @@ export function CompareNodeContent({ node, theme }: CompareNodeContentProps) {
             {/* 上层按分割位置裁切，露出下层的 B */}
             <img src={before} alt="A" className="absolute inset-0 h-full w-full object-contain" draggable={false} onError={beforeFail} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
             <div className="pointer-events-none absolute inset-y-0 w-px bg-white/90 shadow-[0_0_0_1px_rgba(0,0,0,.35)]" style={{ left: `${split}%` }}>
-                <span className="absolute left-1/2 top-1/2 grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/80 bg-black/65 text-white shadow-md backdrop-blur-sm">
+                <span className="absolute left-1/2 top-1/2 grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/80 bg-black/80 text-white shadow-md">
                     <Columns2 className="size-3" />
                 </span>
             </div>
-            <span className="pointer-events-none absolute left-2 top-2 rounded-[var(--r-sm)] bg-black/55 px-1.5 py-0.5 text-white backdrop-blur-sm" style={{ fontSize: "var(--fs-label)" }}>A</span>
-            <span className="pointer-events-none absolute right-2 top-2 rounded-[var(--r-sm)] bg-black/55 px-1.5 py-0.5 text-white backdrop-blur-sm" style={{ fontSize: "var(--fs-label)" }}>B</span>
+            <span className="pointer-events-none absolute left-2 top-2 rounded-[var(--r-sm)] bg-black/75 px-1.5 py-0.5 text-white" style={{ fontSize: "var(--fs-label)" }}>A</span>
+            <span className="pointer-events-none absolute right-2 top-2 rounded-[var(--r-sm)] bg-black/75 px-1.5 py-0.5 text-white" style={{ fontSize: "var(--fs-label)" }}>B</span>
         </div>
     );
 }

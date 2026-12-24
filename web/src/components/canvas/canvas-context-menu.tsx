@@ -25,6 +25,7 @@ import {
     Pencil,
     Plus,
     Redo2,
+    RotateCcw,
     Tags,
     Trash2,
     Undo2,
@@ -79,6 +80,7 @@ type CanvasNodeContextMenuProps = {
     onCopyNode: () => void;
     onCreateGenerationCopy: () => void;
     onDuplicate: () => void;
+    onResetNodeSize?: () => void;
     onDelete: () => void;
     onSaveAsset: () => void;
     onViewMedia: () => void;
@@ -141,6 +143,7 @@ export function CanvasNodeContextMenu({
     onCopyNode,
     onCreateGenerationCopy,
     onDuplicate,
+    onResetNodeSize,
     onDelete,
     onSaveAsset,
     onViewMedia,
@@ -391,6 +394,7 @@ export function CanvasNodeContextMenu({
                                             ) : null}
                                             {onNodeInfo ? <MenuButton icon={<Tags />} label="节点信息与标签" onClick={() => runAction(onNodeInfo)} /> : null}
                                             {onSetAssetCategory ? <MenuButton icon={<Tags />} label="资产分类" chevron onClick={() => setCategoryOpen(true)} /> : null}
+                                            {onResetNodeSize ? <MenuButton icon={<RotateCcw />} label="恢复默认尺寸" onClick={() => runAction(onResetNodeSize)} /> : null}
                                             <MenuButton icon={<Clipboard />} label="复制图片" disabled={!hasNodeContent && !node?.metadata?.storageKey} onClick={() => runAction(onCopyContent)} />
                                             <MenuButton icon={<Copy />} label="复制节点" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
                                         </>
@@ -461,6 +465,7 @@ export function CanvasNodeContextMenu({
                                             ) : null}
                                             {storyboardMenuButton}
                                             {onSetAssetCategory ? <MenuButton icon={<Tags />} label="资产分类" chevron onClick={() => setCategoryOpen(true)} /> : null}
+                                            {onResetNodeSize ? <MenuButton icon={<RotateCcw />} label="恢复默认尺寸" onClick={() => runAction(onResetNodeSize)} /> : null}
                                             <MenuButton icon={<Clipboard />} label="复制视频" disabled={!hasVideoPayload} onClick={() => runAction(onCopyContent)} />
                                             <MenuButton icon={<Copy />} label="复制节点" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
                                         </>
@@ -512,6 +517,7 @@ export function CanvasNodeContextMenu({
                                     {isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}
                                     {isDrawing ? <MenuButton icon={<Pencil />} label="打开绘图" onClick={() => runAction(onOpenDrawing)} /> : null}
                                     {isText ? <MenuButton icon={<ImageIcon />} label="用文本生图" disabled={!canGenerateFromText} onClick={() => runAction(onGenerateImage)} /> : null}
+                                    {onResetNodeSize ? <MenuButton icon={<RotateCcw />} label="恢复默认尺寸" onClick={() => runAction(onResetNodeSize)} /> : null}
                                     <MenuDivider />
                                     <MenuSection label="副本与内容" />
                                             <MenuButton icon={<Copy />} label={isFrame ? `复制${isFolder ? "文件夹" : "背板"}及内容` : "复制节点"} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />

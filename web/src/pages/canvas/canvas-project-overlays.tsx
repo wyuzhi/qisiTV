@@ -357,7 +357,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
 
             {connectionReplaceHover ? (
                 <div
-                    className="pointer-events-none fixed z-[var(--z-dialog-popover)] flex select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-lg backdrop-blur-md transition-all"
+                    className="pointer-events-none fixed z-[var(--z-dialog-popover)] flex select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-lg transition-[opacity,transform]"
                     style={{
                         background: theme.toolbar.panel,
                         borderColor: theme.toolbar.border,

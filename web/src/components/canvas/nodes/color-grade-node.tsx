@@ -91,7 +91,7 @@ export function ColorGradeNodeContent({ node, theme }: ColorGradeNodeContentProp
             <div className="relative min-h-0 flex-1">
                 <AuthenticatedImage src={url} alt={node.title || "调色"} className="h-full w-full object-contain" draggable={false} onError={fail} style={{ filter: colorGradeCssFilter(grade) }} />
                 {isNeutral ? (
-                    <span className="pointer-events-none absolute left-2 top-2 rounded-[var(--r-sm)] bg-black/55 px-1.5 py-0.5 text-white backdrop-blur-sm" style={{ fontSize: "var(--fs-label)" }}>原图</span>
+                    <span className="pointer-events-none absolute left-2 top-2 rounded-[var(--r-sm)] bg-black/75 px-1.5 py-0.5 text-white" style={{ fontSize: "var(--fs-label)" }}>原图</span>
                 ) : null}
             </div>
 

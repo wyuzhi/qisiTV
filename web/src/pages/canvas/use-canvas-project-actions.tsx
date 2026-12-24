@@ -268,6 +268,7 @@ export function useCanvasProjectActions({
         redoCanvas,
         cancelSelectionBox,
         copySelectedNodes,
+        cutSelectedNodes: nodeOperations.cutSelectedNodes,
         pasteCopiedNodes,
         restoreCopiedNodesFromText,
         shouldPreferCopiedNodes,

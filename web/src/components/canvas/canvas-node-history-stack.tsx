@@ -88,7 +88,7 @@ export function CanvasHistoryStackBadge({
         <div
             data-canvas-no-zoom
             data-testid="canvas-image-history-badge"
-            className="inline-flex h-7 shrink-0 items-center rounded-[var(--r-md)] border px-1 text-xs font-medium backdrop-blur-md"
+            className="inline-flex h-7 shrink-0 items-center rounded-[var(--r-md)] border px-1 text-xs font-medium"
             style={{
                 background: theme.toolbar.panel,
                 borderColor: theme.toolbar.border,

@@ -1,3 +1,4 @@
+import { combineAbortSignals } from "@/lib/abort-signal";
 import { qisiVideoModel } from "@/lib/qisi-video";
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
@@ -173,7 +174,7 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
 
 export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIAL_LIKEAI_BASE_URL, signal?: AbortSignal) {
     const timeout = AbortSignal.timeout(isQisiAPI(baseUrl) ? 90_000 : 30_000);
-    const body = await browserLikeAIRequest("/task/models", apiKey, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, globalThis.fetch, baseUrl);
+    const body = await browserLikeAIRequest("/task/models", apiKey, { signal: signal ? combineAbortSignals([signal, timeout]) : timeout }, globalThis.fetch, baseUrl);
     const models = objectRecord(body.data).models;
     if (!Array.isArray(models)) throw new Error("LikeAI 模型目录格式无效");
     const catalog = new Map<string, ChannelModelCatalogItem>();

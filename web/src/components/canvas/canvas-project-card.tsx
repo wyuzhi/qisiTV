@@ -217,7 +217,7 @@ export function ProjectPreview({ project, preferLatestImage = false, emptyVarian
 
 export function ProjectSyncProgressOverlay({ syncProgress }: { syncProgress: SyncProjectProgress }) {
     return (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-stone-950/75 p-3 text-center backdrop-blur-sm transition-all duration-300 pointer-events-none select-none" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-stone-950/88 p-3 text-center transition-opacity duration-200 pointer-events-none select-none" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-1.5 text-amber-400">
                 <HardDriveUpload className="size-4 animate-bounce" />
                 <span className="text-xs font-medium tracking-wide">本地保存中</span>
@@ -233,9 +233,9 @@ export function ProjectSyncProgressOverlay({ syncProgress }: { syncProgress: Syn
                         </div>
                         <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
                             <div
-                                className="h-full bg-gradient-to-r from-amber-400 to-orange-400 transition-all duration-200"
+                                className="h-full w-full origin-left bg-gradient-to-r from-amber-400 to-orange-400 transition-transform duration-200"
                                 style={{
-                                    width: `${Math.max(8, Math.round((syncProgress.completed / syncProgress.total) * 100))}%`,
+                                    transform: `scaleX(${Math.max(0.08, Math.min(1, syncProgress.completed / syncProgress.total))})`,
                                 }}
                             />
                         </div>

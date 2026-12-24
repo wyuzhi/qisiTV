@@ -1,5 +1,11 @@
 import type { App } from "antd";
 
+import {
+    runMediaBatchDownloadWithFeedback,
+    type BatchDownloadMediaItem,
+    type BatchDownloadOptions,
+    type BatchDownloadResult,
+} from "@/lib/canvas/canvas-batch-download";
 import { mediaFileExtension, sanitizeDownloadFileName } from "@/lib/canvas/canvas-media-download";
 import { normalizeLocalAsset } from "@/lib/local-workspace-migration";
 import { emitPluginEvent } from "@/lib/plugins/plugin-events";
@@ -19,16 +25,43 @@ export function assetUploadLoadingCopy() {
     return "正在保存素材…";
 }
 
-export function downloadLibraryAsset(asset: LibraryAsset, message: MessageApi) {
-    if (asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio" && asset.kind !== "model") return;
+function buildLibraryAssetDownloadItem(asset: LibraryAsset): BatchDownloadMediaItem | null {
+    if (asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio" && asset.kind !== "model") return null;
     const url = asset.kind === "image" ? asset.data.dataUrl : asset.data.url;
     const extension = asset.kind === "model" ? asset.data.fileName.split(".").pop() || "glb" : mediaFileExtension(asset.data.mimeType, url) || "bin";
-    void reportOwnedMediaSave(message, downloadOwnedOrBrowserMedia({
+    const resourceId = ownedResourceIdFromMediaRef(asset.data.storageKey, url) || undefined;
+    if (!url && !resourceId && !asset.data.storageKey?.trim()) return null;
+    return {
+        content: url || "",
+        resourceId,
         fileName: sanitizeDownloadFileName(`${asset.title || "素材"}.${extension}`),
-        resourceId: ownedResourceIdFromMediaRef(asset.data.storageKey, url) || undefined,
-            storageKey: asset.data.storageKey,
-        browserUrl: url,
+        storageKey: asset.data.storageKey,
+    };
+}
+
+export function downloadLibraryAsset(asset: LibraryAsset, message: MessageApi) {
+    const item = buildLibraryAssetDownloadItem(asset);
+    if (!item) return;
+    void reportOwnedMediaSave(message, downloadOwnedOrBrowserMedia({
+        fileName: item.fileName,
+        resourceId: item.resourceId,
+        storageKey: item.storageKey,
+        browserUrl: item.content,
     }));
+}
+
+export async function downloadLibraryAssetsBatch(
+    assets: LibraryAsset[],
+    message: MessageApi,
+    options?: BatchDownloadOptions,
+): Promise<BatchDownloadResult | null> {
+    const downloadable = assets.map(buildLibraryAssetDownloadItem).filter((item): item is BatchDownloadMediaItem => item !== null);
+    const single = downloadable.length === 1 && !options?.saveMedia && !options?.triggerDownload && !options?.fetchImpl;
+    return runMediaBatchDownloadWithFeedback(
+        downloadable,
+        message,
+        single ? { ...options, saveMedia: downloadOwnedOrBrowserMedia } : options,
+    );
 }
 
 export async function exportLibraryAssets(assets: Asset[], message: MessageApi, emptyWarning?: string) {

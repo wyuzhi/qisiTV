@@ -63,7 +63,13 @@ export function useCanvasViewportController({
         viewportRef.current = next;
         const container = containerRef.current;
         if (container && container.dataset.canvasViewportInteracting !== "true") container.dataset.canvasViewportInteracting = "true";
-        if (container && scaleChanged && container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+        if (container) {
+            if (scaleChanged) {
+                if (container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+            } else if (container.dataset.canvasViewportPanning !== "true") {
+                container.dataset.canvasViewportPanning = "true";
+            }
+        }
         applyCanvasLiveViewport(containerRef.current, next);
     }, [containerRef, viewportRef]);
 
@@ -75,6 +81,7 @@ export function useCanvasViewportController({
         lastVirtualizationRefreshAtRef.current = performance.now();
         gestureRefreshCountRef.current = 0;
         delete containerRef.current?.dataset.canvasViewportInteracting;
+        delete containerRef.current?.dataset.canvasViewportPanning;
         delete containerRef.current?.dataset.canvasViewportZooming;
         const current = committedViewportStateRef.current;
         if (Math.abs(current.x - next.x) < 1e-6 && Math.abs(current.y - next.y) < 1e-6 && Math.abs(current.k - next.k) < 1e-6) {
@@ -94,6 +101,7 @@ export function useCanvasViewportController({
     useEffect(() => () => {
         if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
         delete containerRef.current?.dataset.canvasViewportInteracting;
+        delete containerRef.current?.dataset.canvasViewportPanning;
         delete containerRef.current?.dataset.canvasViewportZooming;
     }, [containerRef]);
 

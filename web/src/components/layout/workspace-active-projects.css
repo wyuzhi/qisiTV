@@ -281,7 +281,7 @@
     height: 24px;
     flex-shrink: 0;
     overflow: hidden;
-    transition: width 140ms ease, opacity 120ms ease;
+    transition: opacity 120ms ease;
 }
 
 .workspace-active-project-actions {
@@ -293,7 +293,7 @@
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
-    transition: width 140ms ease, opacity 140ms ease;
+    transition: opacity 140ms ease;
 }
 
 .workspace-active-project-row:hover .workspace-active-project-dot-slot,

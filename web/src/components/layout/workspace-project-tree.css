@@ -150,7 +150,7 @@
     padding-right: 4px;
     flex-shrink: 0;
     overflow: hidden;
-    transition: width 140ms ease, opacity 120ms ease, padding 140ms ease;
+    transition: opacity 120ms ease;
 }
 
 .workspace-project-folder-count {
@@ -170,7 +170,7 @@
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
-    transition: width 140ms ease, opacity 140ms ease;
+    transition: opacity 140ms ease;
 }
 
 .workspace-project-folder-row:hover .workspace-project-folder-meta,

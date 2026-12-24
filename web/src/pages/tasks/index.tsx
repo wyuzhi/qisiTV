@@ -25,7 +25,8 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-import { isEngineWebsite } from "@/services/browser-workspace";
+import { browserLikeAITasks } from "@/services/browser-likeai-tasks";
+import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { MigratedTaskReceipts } from "./migrated-task-receipts";
 import { TaskGridCard } from "./task-grid-card";
 import { TaskGroupHeader, type TaskGroup } from "./task-group-header";
@@ -35,7 +36,7 @@ import { canBatchRetryTaskInTaskCenter, canQueryProviderTask, checkTaskCanvasAva
 import { TaskStatusFilterBar, type TaskStatusFilter } from "./task-status-filter";
 import { localTaskHistoryFromProjects } from "@/lib/local-task-history";
 import { workspaceCapabilities } from "@/services/workspace-mode";
-import { discoverBackendTasks, mergeTaskHistory } from "./task-discovery";
+import { discoverBackendTasks, mergeTaskHistory, taskDiscoveryLimit } from "./task-discovery";
 
 type TaskKindFilter = "all" | "text" | "image" | "video";
 type TaskViewMode = "list" | "grid";
@@ -115,6 +116,7 @@ export default function TasksPage() {
     const [tasks, setTasks] = useState<GenerationTask[]>([]);
     const [tasksIncomplete, setTasksIncomplete] = useState(false);
     const backendTasksRef = useRef<GenerationTask[]>([]);
+    const pendingList = useRef<Promise<GenerationTask[] | undefined> | null>(null);
     const syncedCanvasTaskIdsRef = useRef(new Set<string>());
     const tasksRef = useRef<GenerationTask[]>([]);
     const canvasById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
@@ -236,10 +238,18 @@ export default function TasksPage() {
         );
     }, []);
 
-    const loadTasks = useCallback(async (showLoading = false) => {
+    const readTasks = useCallback(async (showLoading = false) => {
         if (showLoading) setLoading(true);
         try {
-            const result = await discoverBackendTasks(listGenerationTasks, backendTasksRef.current);
+            const result = isBrowserWorkspace() ? {
+                tasks: await browserLikeAITasks().list(taskDiscoveryLimit, {
+                    includeOlderActive: true,
+                    onSnapshot: showLoading ? snapshot => {
+                        setTasks(mergeTaskHistory(localMode ? localTaskHistoryFromProjects(useCanvasStore.getState().projects) : [], snapshot));
+                    } : undefined,
+                }),
+                incomplete: false,
+            } : await discoverBackendTasks(listGenerationTasks, backendTasksRef.current);
             backendTasksRef.current = result.tasks;
             const next = mergeTaskHistory(localMode ? localTaskHistoryFromProjects(useCanvasStore.getState().projects) : [], result.tasks);
             setTasks(next);
@@ -254,6 +264,11 @@ export default function TasksPage() {
             if (showLoading) setLoading(false);
         }
     }, [localMode, message, syncCompletedCanvasTasks]);
+
+    const loadTasks = useCallback((showLoading = false) => {
+        if (!pendingList.current) pendingList.current = readTasks(showLoading).finally(() => { pendingList.current = null; });
+        return pendingList.current;
+    }, [readTasks]);
 
     const openTaskDetail = useCallback(
         async (task: GenerationTask) => {
@@ -293,8 +308,12 @@ export default function TasksPage() {
     useEffect(() => {
         let stopped = false;
         let timer = 0;
+        let polling = false;
         const poll = async (initial = false) => {
+            if (polling || stopped) return;
+            polling = true;
             const next = await loadTasks(initial);
+            polling = false;
             if (stopped) return;
             const items = next || tasksRef.current;
             const hasActiveTasks = shouldFastPollTaskCenter(items);

@@ -20,7 +20,7 @@ export function BatchToggleBadge({
     return (
         <button
             type="button"
-            className="canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-semibold backdrop-blur-md"
+            className="canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-semibold"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             aria-expanded={expanded}
             aria-label={expanded ? "收起图片组" : "展开图片组"}
@@ -51,7 +51,7 @@ export function BatchPrimaryBadge({
     return (
         <button
             type="button"
-            className={`canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-medium backdrop-blur-md transition-opacity ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+            className={`canvas-node-tool-button inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[var(--fs-tiny)] font-medium transition-opacity ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
             style={{
                 background: theme.toolbar.panel,
                 borderColor: selected ? theme.accent.primary : theme.toolbar.border,
@@ -89,7 +89,7 @@ export function BatchChildActionButton({
         <button
             type="button"
             data-canvas-no-zoom
-            className="canvas-node-inline-action grid size-8 place-items-center rounded-[var(--r-sm)] p-0 backdrop-blur-xl transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="canvas-node-inline-action grid size-8 place-items-center rounded-[var(--r-sm)] p-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ color: danger ? theme.accent.danger : theme.node.text, outlineColor: theme.accent.primary }}
             title={label}
             aria-label={label}
@@ -152,7 +152,7 @@ export function BatchChildActionBar({
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         >
-            <div className="flex items-center gap-0.5 rounded-[var(--r-md)] border px-1 py-1 backdrop-blur-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
+            <div className="flex items-center gap-0.5 rounded-[var(--r-md)] border px-1 py-1" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
                 {showPreview ? <BatchChildActionButton theme={theme} label="放大预览" icon={<Maximize2 className="size-3.5" />} onClick={() => onViewImage?.(data)} /> : null}
                 {showWritableMedia ? <BatchChildActionButton theme={theme} label="下载图片" icon={<Download className="size-3.5" />} onClick={() => onDownload?.(data)} /> : null}
                 {showWritableMedia ? <BatchChildActionButton theme={theme} label="创建副本" icon={<Copy className="size-3.5" />} onClick={() => onDuplicate?.(data)} /> : null}

@@ -103,7 +103,7 @@
         border-radius: var(--r-5xl);
         box-shadow: inset 0 0 0 2px var(--canvas-folder-edge);
         clip-path: var(--canvas-folder-front-shape);
-        backdrop-filter: blur(24px) saturate(118%);
+        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 92%, transparent);
         transition: transform var(--motion-state) var(--motion-ease-out);
     }
 
@@ -217,11 +217,10 @@
         right: 26px;
         bottom: 24px;
         border-radius: var(--r-full);
-        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 78%, transparent);
+        background: color-mix(in srgb, var(--canvas-folder-surface-strong) 92%, transparent);
         padding: var(--space-2) var(--space-3);
         color: var(--canvas-folder-ink);
         font-size: var(--fs-caption);
-        backdrop-filter: blur(12px);
     }
 
     .canvas-folder-text-preview {
@@ -254,7 +253,6 @@
     .canvas-folder-preview-glass .canvas-folder-front-tint { background: rgba(249, 250, 252, .56); }
     .canvas-folder-preview-glass .canvas-folder-front {
         box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .74), 0 18px 34px rgba(12, 18, 28, .12);
-        backdrop-filter: blur(28px) saturate(124%);
     }
 
     .dark .canvas-folder-preview-glass {

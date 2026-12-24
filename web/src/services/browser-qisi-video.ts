@@ -1,3 +1,4 @@
+import { combineAbortSignals } from "@/lib/abort-signal";
 import { ApiError } from "@/services/api/request";
 import { isQisiAPI, QISI_API_CONSOLE_URL } from "@/lib/likeai-service";
 import {
@@ -113,7 +114,7 @@ async function requestVideoApproval(
     let data;
     try {
         data = await videoRequest("/quote", key, {
-            method: "POST", body: JSON.stringify(spec), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+            method: "POST", body: JSON.stringify(spec), signal: signal ? combineAbortSignals([signal, timeout]) : timeout,
         }, fetchImpl);
     } catch (error) {
         signal?.throwIfAborted();

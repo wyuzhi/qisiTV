@@ -26,6 +26,7 @@ type UseCanvasKeyboardOptions = {
     redoCanvas: () => void;
     cancelSelectionBox: () => void;
     copySelectedNodes: () => void;
+    cutSelectedNodes?: () => void;
     pasteCopiedNodes: () => boolean;
     restoreCopiedNodesFromText: (value: string) => boolean;
     shouldPreferCopiedNodes: () => boolean;
@@ -88,6 +89,7 @@ export function useCanvasKeyboard({
     redoCanvas,
     cancelSelectionBox,
     copySelectedNodes,
+    cutSelectedNodes,
     pasteCopiedNodes,
     restoreCopiedNodesFromText,
     shouldPreferCopiedNodes,
@@ -119,7 +121,7 @@ export function useCanvasKeyboard({
             if (target?.closest(".canvas-node-toolbar, .canvas-node-toolbar-menu")) return;
             const key = event.key.toLowerCase();
             const isModifierShortcut = event.metaKey || event.ctrlKey;
-            const isClipboardShortcut = isModifierShortcut && (key === "c" || key === "v");
+            const isClipboardShortcut = isModifierShortcut && (key === "c" || key === "v" || key === "x");
             if (isClipboardShortcut && !ownsCanvasClipboard(event.target, document.activeElement)) return;
             const isTextEditingTarget = isTextEditableTarget(event.target) || isTextEditableTarget(document.activeElement);
 
@@ -215,6 +217,13 @@ export function useCanvasKeyboard({
                 copySelectedNodes();
                 return;
             }
+            if (isModifierShortcut && !event.altKey && !event.shiftKey && key === "x") {
+                if (hasCanvasTextSelection(window.getSelection())) return;
+                if (selectedConnectionId || !selectedNodeIdsRef.current.size || !cutSelectedNodes || hasDeleteOverlay()) return;
+                event.preventDefault();
+                if (!event.repeat) cutSelectedNodes();
+                return;
+            }
             if (isModifierShortcut && !event.altKey && key === "v") {
                 if (event.repeat) { event.preventDefault(); return; }
                 // 有些浏览器/焦点状态不会继续派发 paste 事件；内部节点复制必须有 keydown 兜底。
@@ -282,5 +291,5 @@ export function useCanvasKeyboard({
             window.removeEventListener("keydown", handleKeyDown, true);
             window.removeEventListener("paste", handlePaste, true);
         };
-    }, [pageUi, projectId, enabled, autoArrangeCanvasNodes, beginBatchConnection, cancelSelectionBox, copySelectedNodes, deleteConnection, deleteNodes, deselectCanvas, exitFocusMode, fitCanvasContent, fitCanvasSelection, focusMode, nodesRef, onOpenSearch, onToggleAssistant, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, restoreCopiedNodesFromText, saveCanvasProject, selectedConnectionId, selectedNodeIdsRef, setAnnotationNodeId, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setShortcutRequestNonce, shouldPreferCopiedNodes, toggleFocusMode, undoCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize]);
+    }, [pageUi, projectId, enabled, autoArrangeCanvasNodes, beginBatchConnection, cancelSelectionBox, copySelectedNodes, cutSelectedNodes, deleteConnection, deleteNodes, deselectCanvas, exitFocusMode, fitCanvasContent, fitCanvasSelection, focusMode, nodesRef, onOpenSearch, onToggleAssistant, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, restoreCopiedNodesFromText, saveCanvasProject, selectedConnectionId, selectedNodeIdsRef, setAnnotationNodeId, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setShortcutRequestNonce, shouldPreferCopiedNodes, toggleFocusMode, undoCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize]);
 }

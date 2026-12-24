@@ -238,7 +238,7 @@ export function CanvasNodePromptComposerHeader({
 type PromptEditorSectionProps = {
     expanded: boolean;
     fill?: boolean;
-    bounds: { min: number; max: number };
+    bounds: { min: number; max: number; manualMax?: number };
     height: number;
     fontSize: number;
     node: CanvasNodeData;
@@ -275,6 +275,7 @@ type PromptEditorSectionProps = {
     onUpdatePrompt: (value: string) => void;
     onContentSizeChange: (height: number) => void;
     onManualResize: (height: number) => void;
+    onResetManualResize?: () => void;
     onLocateReferenceNode?: (nodeId: string) => void;
     onOpenGenerationHistory?: () => void;
     onCreateGenerationReplacement?: (nodeId: string) => void;
@@ -320,6 +321,7 @@ export function CanvasNodePromptEditorSection({
     onUpdatePrompt,
     onContentSizeChange,
     onManualResize,
+    onResetManualResize,
     onLocateReferenceNode,
     onOpenGenerationHistory,
     onCreateGenerationReplacement,
@@ -419,7 +421,7 @@ export function CanvasNodePromptEditorSection({
                     />
                 )}
             </div>
-            {!expanded && !isAudioTranslation && <PromptResizeHandle height={height} min={bounds.min} max={bounds.max} onResize={onManualResize} />}
+            {!expanded && !isAudioTranslation && <PromptResizeHandle height={height} min={bounds.min} max={bounds.manualMax ?? bounds.max} onResize={onManualResize} onReset={onResetManualResize} />}
             <CanvasReferenceFeedback
                 {...referenceCheck}
                 onRetry={referenceCheck.retry}

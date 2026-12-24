@@ -91,6 +91,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
         syncTimerRef.current = null;
         nextViewportRef.current = null;
         delete container?.dataset.canvasViewportInteracting;
+        delete container?.dataset.canvasViewportPanning;
         delete container?.dataset.canvasViewportZooming;
         setIsPanning(false);
         setIsSpacePressed(false);
@@ -119,6 +120,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             if (frameRef.current) cancelAnimationFrame(frameRef.current);
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
             delete containerRef.current?.dataset.canvasViewportInteracting;
+            delete containerRef.current?.dataset.canvasViewportPanning;
             delete containerRef.current?.dataset.canvasViewportZooming;
         },
         [containerRef],
@@ -155,7 +157,13 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             scaleRef.current = next.k;
             const container = containerRef.current;
             if (container && container.dataset.canvasViewportInteracting !== "true") container.dataset.canvasViewportInteracting = "true";
-            if (container && scaleChanged && container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+            if (container) {
+                if (scaleChanged) {
+                    if (container.dataset.canvasViewportZooming !== "true") container.dataset.canvasViewportZooming = "true";
+                } else if (container.dataset.canvasViewportPanning !== "true") {
+                    container.dataset.canvasViewportPanning = "true";
+                }
+            }
             nextViewportRef.current = next;
             if (frameRef.current === null) frameRef.current = requestAnimationFrame(flushViewportPreview);
             if (!commitAfterIdle) return;
@@ -167,6 +175,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 }
                 interactingRef.current = false;
                 delete containerRef.current?.dataset.canvasViewportInteracting;
+                delete containerRef.current?.dataset.canvasViewportPanning;
                 delete containerRef.current?.dataset.canvasViewportZooming;
                 syncViewport();
                 syncTimerRef.current = null;
@@ -401,6 +410,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
                 interactingRef.current = false;
                 if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
                 delete containerRef.current?.dataset.canvasViewportInteracting;
+                delete containerRef.current?.dataset.canvasViewportPanning;
                 delete containerRef.current?.dataset.canvasViewportZooming;
                 syncViewport();
                 setIsPanning(false);
@@ -418,6 +428,7 @@ export function InfiniteCanvas({ interactive = true, containerRef, viewport, app
             interactingRef.current = false;
             if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
             delete containerRef.current?.dataset.canvasViewportInteracting;
+            delete containerRef.current?.dataset.canvasViewportPanning;
             delete containerRef.current?.dataset.canvasViewportZooming;
             syncViewport();
             setIsPanning(false);

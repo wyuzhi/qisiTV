@@ -281,7 +281,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                 <div
                     data-canvas-folder-toolbar
                     data-canvas-no-zoom
-                    className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-8 flex items-center gap-1 rounded-full border px-2 py-1 shadow-xl backdrop-blur-xl"
+                    className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-8 flex items-center gap-1 rounded-full border px-2 py-1 shadow-xl"
                     style={{
                         background: theme.spatial.elevated,
                         borderColor: theme.toolbar.border,
@@ -340,8 +340,9 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                     borderWidth: folder && collapsed ? 0 : 1 / Math.max(scale, 0.05),
                     // 原版公开画布的分组更接近“空间分区”而不是浮起的卡片：
                     // 默认只保留很轻的环境阴影，选中时再用描边承担反馈，避免密集节点被大面积阴影吞掉。
-                    boxShadow: folder && collapsed ? "none" : isSelected ? `0 0 0 ${1 / Math.max(scale, 0.05)}px ${theme.frame.activeStroke}33, 0 10px 28px color-mix(in srgb, ${theme.spatial.shadow} 52%, transparent)` : `0 8px 24px color-mix(in srgb, ${theme.spatial.shadow} 40%, transparent)`,
-                }}
+                    boxShadow: folder && collapsed ? "none" : undefined,
+                    "--canvas-frame-shadow": folder && collapsed ? "none" : isSelected ? `0 0 0 ${1 / Math.max(scale, 0.05)}px ${theme.frame.activeStroke}33, 0 10px 28px color-mix(in srgb, ${theme.spatial.shadow} 52%, transparent)` : `0 8px 24px color-mix(in srgb, ${theme.spatial.shadow} 40%, transparent)`,
+                } as React.CSSProperties}
             >
                 {folder && collapsed ? (
                     // 素材库目录是单一事实源；画布节点只负责浏览和调用，避免本地改名后被同步结果覆盖。

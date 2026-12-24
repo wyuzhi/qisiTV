@@ -108,6 +108,20 @@ function normalizeMediaExtension(extension?: string) {
     return EXTENSION_ALIASES[normalized] ?? normalized;
 }
 
+export function deduplicateBatchDownloadFilename(fileName: string, usedLower: Set<string>): string {
+    const dot = fileName.lastIndexOf(".");
+    const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+    const ext = dot > 0 ? fileName.slice(dot) : "";
+    for (let suffix = 0; ; suffix += 1) {
+        const candidate = suffix === 0 ? fileName : `${stem} (${suffix})${ext}`;
+        const lower = candidate.normalize("NFC").toLowerCase();
+        if (!usedLower.has(lower)) {
+            usedLower.add(lower);
+            return candidate;
+        }
+    }
+}
+
 function safeFileNamePart(value: string, fallback: string) {
     const normalized = value
         .trim()

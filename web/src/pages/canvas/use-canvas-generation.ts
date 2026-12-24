@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { startOperation } from "@/stores/use-operation-progress";
 
+import { combineAbortSignals } from "@/lib/abort-signal";
 import { canCanvasNodeAcceptGenerationTask, generationTaskNodeId } from "@/lib/canvas/canvas-generation-task-sync";
 import { triggerAutoDownloadForCompletedTask } from "@/lib/auto-download-preference";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
@@ -325,7 +326,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                 bindAbortControllersRef.current.set(nodeId, bindSet);
             }
             bindSet.add(nodeBindController);
-            const bindSignal = AbortSignal.any([controller.signal, nodeBindController.signal]);
+            const bindSignal = combineAbortSignals([controller.signal, nodeBindController.signal]);
             let saving: ReturnType<typeof startOperation> | undefined;
             try {
                 await bindBackendCanvasGenerationResult({

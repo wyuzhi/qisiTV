@@ -3,6 +3,7 @@ import { App } from "antd";
 import copyToClipboard from "copy-to-clipboard";
 import { nanoid } from "nanoid";
 
+import { cutCanvasSelection } from "@/lib/canvas/canvas-cut-selection";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { FOLDER_COLLAPSED_HEIGHT, FOLDER_COLLAPSED_WIDTH, FRAME_HEADER_HEIGHT, getFrameChildIds, getFrameChildren, isFrameNode, packNodesIntoCollapsedFolder } from "@/lib/canvas/canvas-frame";
 import { alignCanvasNodes, findNonOverlappingNodeCenter, layoutCanvasAuto, layoutCanvasFlow, layoutCanvasNodes, nextCanvasVersionLabel, spreadCanvasNodes, type CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
@@ -586,10 +587,13 @@ export function useCanvasNodeOperations({
         const sceneIds = new Set(copiedNodes.map((node) => node.metadata?.directorSceneId));
         const directorScenes = structuredClone((useCanvasStore.getState().projects.find((item) => item.id === projectId)?.directorScenes || []).filter((scene) => sceneIds.has(scene.id)));
         clipboardRef.current = { nodes: copiedNodes, connections: copiedConnections, directorScenes };
+        let persisted = false;
         try {
             sessionStorage.setItem(CANVAS_NODES_CLIPBOARD_STORAGE_KEY, JSON.stringify(clipboardRef.current));
+            persisted = true;
         } catch {
             // 大型媒体节点可能超过浏览器存储配额，当前页面内仍可正常粘贴。
+            try { sessionStorage.removeItem(CANVAS_NODES_CLIPBOARD_STORAGE_KEY); } catch { /* storage unavailable */ }
         }
         setHasCopiedNodes(true);
         // 写入完成前或写入失败时优先内部节点，避免快速粘贴读到系统残留图片。
@@ -611,7 +615,13 @@ export function useCanvasNodeOperations({
             markerWritePendingRef.current = false;
             preferCopiedNodesRef.current = true;
         }
+        return persisted;
     }, [connectionsRef, nodesRef, projectId]);
+
+    const cutSelectedNodes = useCallback(() => {
+        const warning = cutCanvasSelection(nodesRef.current, selectedNodeIdsRef.current, copyNodesToClipboard, deleteNodes);
+        if (warning) message.warning(warning);
+    }, [copyNodesToClipboard, deleteNodes, message, nodesRef, selectedNodeIdsRef]);
 
     const copySelectedNodes = useCallback(() => {
         copyNodesToClipboard(new Set(selectedNodeIdsRef.current));
@@ -730,6 +740,7 @@ export function useCanvasNodeOperations({
         spreadSelectedNodes,
         copyNodesToClipboard,
         copySelectedNodes,
+        cutSelectedNodes,
         createFolder,
         createNode,
         createGenerationReplacement,

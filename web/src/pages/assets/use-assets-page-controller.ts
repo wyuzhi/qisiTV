@@ -37,7 +37,7 @@ import {
     type GenerationHistoryKind,
     type LibraryAsset,
 } from "./assets-shared";
-import { assetUploadLoadingCopy, downloadLibraryAsset, exportLibraryAssets, importAssetArchiveFile, saveUploadedModelFile } from "./assets-transfer-actions";
+import { assetUploadLoadingCopy, downloadLibraryAsset, downloadLibraryAssetsBatch, exportLibraryAssets, importAssetArchiveFile, saveUploadedModelFile } from "./assets-transfer-actions";
 
 export function useAssetsPageController() {
     const { message } = App.useApp();
@@ -482,6 +482,9 @@ export function useAssetsPageController() {
     };
 
     const downloadImage = (asset: LibraryAsset) => downloadLibraryAsset(asset, message);
+    const downloadImagesBatch = (items: LibraryAsset[]) => {
+        void downloadLibraryAssetsBatch(items, message);
+    };
 
     const saveHistoryAssetToLibrary = async (asset: LibraryAsset) => {
         if (isWorkspacePersonalLibraryAsset(asset)) return;
@@ -662,6 +665,7 @@ export function useAssetsPageController() {
         renameAsset,
         copyAssetText,
         downloadImage,
+        downloadImagesBatch,
         saveHistoryAssetToLibrary,
         deleteHistoryAsset,
         confirmDelete,
