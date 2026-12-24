@@ -107,6 +107,41 @@ function memoryStore(storeName: string, options: {
     } as LocalForage;
 }
 
+test("image and media files enter localForage as Blob so the binary fallback can run", async () => {
+    installLocalForageStoreFactoryForTests((name) => memoryStore(name));
+    const bytes = Uint8Array.of(0, 1, 128, 255);
+    for (const [storeName, type] of [[IMAGE_FILES_STORE_NAME, "image/png"], [MEDIA_FILES_STORE_NAME, "video/mp4"]]) {
+        const input = new File([bytes], "素材原件", { type });
+        const store = localForageInstance(storeName);
+        expect(await store.setItem("uploaded", input)).toBe(input);
+        expect(input.name).toBe("素材原件");
+        const saved = await store.getItem<Blob>("uploaded");
+        // The IndexedDB driver dispatches only on this exact tag.
+        expect(Object.prototype.toString.call(saved)).toBe("[object Blob]");
+        expect(saved?.type).toBe(type);
+        expect(new Uint8Array(await saved!.arrayBuffer())).toEqual(bytes);
+    }
+    const document = new File(["unchanged"], "文档.txt");
+    const other = localForageInstance(DRAWING_DOCUMENTS_STORE_NAME);
+    await other.setItem("ordinary", document);
+    expect(await other.getItem("ordinary")).toBe(document);
+});
+
+test("a rejected media write is reported to the caller without deleting the old file", async () => {
+    const existing = new Blob(["old"]);
+    const full = new DOMException("full", "QuotaExceededError");
+    let attempts = 0;
+    installLocalForageStoreFactoryForTests((name) => {
+        const store = memoryStore(name, { values: new Map([["same", existing]]) });
+        store.setItem = async () => { attempts++; throw full; };
+        return store;
+    });
+    const media = localForageInstance(MEDIA_FILES_STORE_NAME);
+    await expect(media.setItem("same", new File(["new"], "new.mp4"))).rejects.toBe(full);
+    expect(attempts).toBe(1);
+    expect(await media.getItem("same")).toBe(existing);
+});
+
 test("first open readies object stores one at a time", async () => {
     let inflight = 0;
     let overlapped = false;

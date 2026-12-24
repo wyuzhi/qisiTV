@@ -3,6 +3,7 @@ export const appChangelogZh: { version: string; changes: string[] }[] = [
     { version: "v2.10.0-web-beta.3", changes: [
         "加快首页和画布加载。再次打开项目时，浏览器会复用已缓存的界面文件。",
         "已下载的生成图片可随画布恢复，减少网络中断造成的取回卡顿，无需重新生成。",
+        "修复部分浏览器在临时窗口里保存素材失败的问题。关闭窗口前，点击保存状态中的「下载当前内容」可备份画布。",
         "继续使用原来的本机引擎，无需重新安装。",
     ] },
     { version: "v2.10.0-web-beta.2", changes: [

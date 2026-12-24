@@ -56,8 +56,14 @@ export function browserFolderSyncView(view: CanvasSyncStatusView, progress: Pick
         return { label: "已写入项目文件夹", tone: "saved", diskFolder: folder.projectDirectories[projectId], detail: `${folder.rootName}/${folder.projectDirectories[projectId]}`, note: "项目与素材已保存到你授权的本机文件夹。" };
     }
     if (progress?.phase === "done" && progress.storageTarget === "browser-cache") {
-        return { label: "仅保存在此浏览器", tone: "saved", detail: "当前内容已暂存在此浏览器，尚未写入项目文件夹。", note: "清理网站数据可能移除此暂存。可随时选择本机文件夹，将项目和素材长期保存。" };
+        return {
+            label: "仅保存在此浏览器", tone: "saved", detail: "当前内容已暂存在此浏览器，尚未写入项目文件夹。",
+            note: folder.supported
+                ? "关闭隐私窗口或清理网站数据可能丢失草稿。请下载当前内容，或选择本机文件夹长期保存。"
+                : "关闭隐私窗口或清理网站数据可能丢失草稿。请先点击「下载当前内容」，将画布和素材一起备份。",
+        };
     }
+    if (!folder.supported) return { label: "网页画布 · 暂存待确认", tone: "saving", detail: "尚未确认浏览器已保存本次内容。", note: "请等待保存完成，关闭窗口前可下载当前内容。" };
     return { label: "网页画布 · 文件夹保存待确认", tone: "saved", detail: "尚未确认本次内容已写入项目文件夹。", note: folder.ready ? "请等待保存完成；暂时不要清理网站数据。" : "基础画布可继续使用。需要长期保存时，选择本机项目文件夹。" };
 }
 
@@ -254,7 +260,7 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                         {view.note ? <p className="text-xs text-muted-foreground">{view.note}</p> : null}
                         <div className="flex flex-wrap gap-2">
                             {engine ? <Link to="/engine"><Button size="small">查看项目文件夹</Button></Link> : null}
-                            {browser ? <Link to="/local"><Button size="small">{browserFolder.ready ? "查看项目文件夹" : "选择项目文件夹"}</Button></Link> : null}
+                            {browser && browserFolder.supported ? <Link to="/local"><Button size="small">{browserFolder.ready ? "查看项目文件夹" : "选择项目文件夹"}</Button></Link> : null}
                             {view.action === "retry-save" ? <Button size="small" type="primary" loading={busy} onClick={() => void run(() => syncLocalCanvasProjectToBackend(projectId))}>重试保存</Button> : null}
                             <Button
                                 size="small"

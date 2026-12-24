@@ -92,7 +92,17 @@ async function withStore<T>(storeName: string, job: (store: LocalForage) => Prom
 export function localForageInstance(storeName: string): LocalForageKeyStore {
     return {
         getItem: <T>(key: string) => withStore(storeName, (store) => store.getItem<T>(key)),
-        setItem: <T>(key: string, value: T) => withStore(storeName, (store) => store.setItem(key, value)),
+        setItem: <T>(key: string, value: T) => withStore(storeName, async (store) => {
+            // localForage detects Blob support and handles WebKit stores that
+            // reject binary files. File bypasses that check. These two stores
+            // read Blob payloads only; the original File stays with the caller.
+            if ((storeName === IMAGE_FILES_STORE_NAME || storeName === MEDIA_FILES_STORE_NAME)
+                && typeof File !== "undefined" && value instanceof File) {
+                await store.setItem(key, value.slice(0, value.size, value.type));
+                return value;
+            }
+            return store.setItem(key, value);
+        }),
         removeItem: (key: string) => withStore(storeName, (store) => store.removeItem(key)),
         keys: () => withStore(storeName, (store) => store.keys()),
         clear: () => withStore(storeName, (store) => store.clear()),
