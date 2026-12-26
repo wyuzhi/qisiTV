@@ -116,6 +116,30 @@ describe("canvas toolbar mode switch", () => {
         expect(entries.some((entry) => entry.id === "selection-create-reference-group")).toBe(false);
     });
 
+    test("双视频对比和合并是独立命令，遵循原有排序和隐藏设置", () => {
+        const ctx = { ...createMainContext(), selectedCount: 2, selectedVideoCount: 2 };
+        const id = "selection-compare-videos";
+        const items = () => resolveToolbarEntries("selection", ctx, null);
+        expect(items().some((item) => item.id === id)).toBe(false);
+        let opens = 0;
+        ctx.handlers.onCompareVideos = () => { opens++; };
+        const legacy = { order: ["selection-merge-videos"], hidden: [] };
+        const commands = resolveToolbarEntries("selection", ctx, legacy);
+        expect(commands[0]?.id).toBe("selection-merge-videos");
+        const entry = commands.find((item) => item.id === id);
+        expect(entry).toBeDefined();
+        if (!entry || entry.kind === "separator" || entry.kind === "switch") throw new Error("Missing comparison command");
+        entry.onClick?.({} as React.MouseEvent<HTMLButtonElement>);
+        expect(opens).toBe(1);
+        const html = renderToStaticMarkup(<FloatingDock items={items()} size="compact" />);
+        expect(html).toContain('aria-label="同步对比视频"');
+        expect(html).toContain("对比");
+        expect(resolveToolbarEntries("selection", ctx, { ...legacy, hidden: [id] }).some((item) => item.id === id)).toBe(false);
+        ctx.selectedCount = 3;
+        expect(items().some((item) => item.id === id)).toBe(false);
+        expect(items().some((item) => item.id === "selection-merge-videos")).toBe(true);
+    });
+
     test("renders the pill switch with an active circular thumb", () => {
         const html = renderToStaticMarkup(
             <FloatingDock

@@ -180,6 +180,7 @@ function toolToEntry(tool: ToolDefinition, ctx: ToolContext): FloatingDockEntry 
         kind: "command",
         id: tool.id,
         label: resolveText(tool.label, ctx),
+        wide: tool.wide,
         displayLabel: tool.displayLabel ? resolveText(tool.displayLabel, ctx) : undefined,
         icon: resolveIcon(tool.icon, ctx),
         active: tool.active?.(ctx),

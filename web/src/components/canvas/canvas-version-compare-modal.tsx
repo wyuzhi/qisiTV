@@ -1,22 +1,29 @@
 import { Button } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { Check, Star } from "lucide-react";
+import { Check, Columns2, Star } from "lucide-react";
+import { useState } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { CanvasVideoCompareDialog } from "@/components/canvas/canvas-video-compare-dialog";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
+import { comparisonSources } from "@/lib/canvas/canvas-video-comparison";
+import { CanvasVideoPoster } from "@/components/canvas/canvas-video-poster";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export function CanvasVersionCompareModal({ open, versions, onClose, onSetPrimary, onFocus }: { open: boolean; versions: CanvasNodeData[]; onClose: () => void; onSetPrimary: (nodeId: string) => void; onFocus: (nodeId: string) => void }) {
     const theme = canvasThemes[useActiveTheme()];
+    const [comparing, setComparing] = useState(false);
+    const videos = comparisonSources(versions);
+    if (open && comparing && videos.length >= 2) {
+        return <CanvasVideoCompareDialog sources={videos} onSetPrimary={onSetPrimary} onClose={onClose} onBack={() => setComparing(false)} />;
+    }
     const modalWidth = Math.min(1180, Math.max(440, 112 + versions.length * 340));
     return (
         <AppModal title="版本对比" open={open} footer={null} width={modalWidth} onCancel={onClose} styles={{ body: { overflow: "hidden" } }}>
-            <div className="thin-scrollbar grid max-h-[70vh] grid-flow-col auto-cols-[328px] gap-3 overflow-x-auto pb-2">
+            {videos.length >= 2 && <div className="mb-3"><Button icon={<Columns2 className="size-4" />} onClick={() => setComparing(true)}>同步对比视频</Button></div>}
+            <div data-canvas-wheel-scroll className="thin-scrollbar grid max-h-[min(70dvh,calc(100dvh-185px))] grid-flow-col auto-cols-[min(328px,100%)] gap-3 overflow-auto pb-2">
                 {versions.map((node) => {
-                    const videoPreview = canvasNodeVideoPreviewUrl(node);
-                    const videoPreviewKey = canvasNodeVideoPreviewStorageKey(node);
                     const emptyFallback = <span className="grid size-full place-items-center px-4 text-center text-xs" style={{ color: theme.node.muted }}>点击定位到画布节点</span>;
                     return (
                     <article key={node.id} className="overflow-hidden rounded-[var(--r-lg)] border" style={{ borderColor: node.metadata?.versionPrimary ? theme.accent.primary : theme.node.stroke, background: theme.node.panel, boxShadow: node.metadata?.versionPrimary ? "0 0 0 2px " + theme.accent.primarySoft : undefined }}>
@@ -24,11 +31,11 @@ export function CanvasVersionCompareModal({ open, versions, onClose, onSetPrimar
                             <div className="flex min-w-0 flex-1 items-center gap-2"><span className="grid size-7 shrink-0 place-items-center rounded-[var(--r-full)] border text-[var(--node-badge-fs)] font-semibold leading-none" style={{ background: node.metadata?.versionPrimary ? theme.accent.primarySoft : theme.toolbar.itemHover, borderColor: node.metadata?.versionPrimary ? theme.accent.primary : theme.node.stroke, color: node.metadata?.versionPrimary ? theme.accent.primary : theme.node.text }}>{node.metadata?.versionLabel || "-"}</span><span className="min-w-0 truncate text-xs font-semibold" title={node.title}>{node.title}</span></div>
                             {node.metadata?.versionPrimary ? <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[var(--fs-tiny)] font-medium" style={{ color: theme.accent.primary }}><Check className="size-3" />主版本</span> : null}
                         </div>
-                        <button type="button" className="block h-52 w-full overflow-hidden" style={{ background: theme.node.fill }} onClick={() => onFocus(node.id)}>
+                        <button type="button" aria-label={`定位到画布节点 ${node.title || node.metadata?.versionLabel || ""}`} className="block h-52 w-full overflow-hidden" style={{ background: theme.node.fill }} onClick={() => onFocus(node.id)}>
                             {node.type === CanvasNodeType.Image && (node.metadata?.content || node.metadata?.storageKey)
                                 ? <CachedResourceImage storageKey={node.metadata?.storageKey} src={node.metadata?.content} alt={node.title || "版本图片"} className="size-full object-contain" fallback={emptyFallback} loadingFallback={emptyFallback} />
-                                : videoPreview || videoPreviewKey
-                                    ? <CachedResourceImage storageKey={videoPreviewKey || undefined} src={videoPreview} alt={node.title || "版本视频"} className="size-full object-contain" loading="lazy" decoding="async" fallback={emptyFallback} loadingFallback={emptyFallback} />
+                                : node.type === CanvasNodeType.Video
+                                    ? <CanvasVideoPoster node={node} alt={node.title || "版本视频"} placeholder={emptyFallback} />
                                     : emptyFallback}
                         </button>
                         <div className="space-y-2 p-3 text-[var(--fs-label)]">

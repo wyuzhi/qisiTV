@@ -25,6 +25,13 @@ test("first-time setup limits the checkout and preserves an installed Codex mark
             expect(prompt).toContain("codex plugin marketplace upgrade qisitv");
             expect(prompt).toContain(`codex plugin marketplace add ${repo} --ref main --sparse .agents/plugins --sparse plugins/qisitv`);
             expect(prompt).not.toContain("git clone");
+            const recovery = prompt.split("仅当旧版市场升级超时")[1] ?? "";
+            expect(recovery).toContain("[marketplaces.qisitv]");
+            expect(recovery).toContain('sparse_paths = [".agents/plugins", "plugins/qisitv"]');
+            expect(recovery).toContain("备份");
+            expect(recovery).toContain("恢复");
+            expect(recovery).toContain("不要移除");
+            expect(recovery).not.toContain("marketplace remove");
         } else {
             const steps = [
                 `git clone --depth 1 --filter=blob:none --no-checkout --branch main ${repo} qisitv-mcp`,

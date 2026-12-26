@@ -1,8 +1,10 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 
+import { CanvasVideoCompareDialog } from "@/components/canvas/canvas-video-compare-dialog";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-workspace-overlays";
 import { FloatingDock } from "@/components/ui/aceternity/floating-dock";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { comparisonSources } from "@/lib/canvas/canvas-video-comparison";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { defaultToolbarPrefs, readToolbarPrefs, resolveToolbarEntries, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import type { CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
@@ -33,7 +35,10 @@ export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, 
     usePluginSlot("canvas.toolbar.selection");
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
 
+    const [compareOpen, setCompareOpen] = useState(false);
+    const pair = count === 2 && selectedNodes?.length === 2 ? comparisonSources(selectedNodes) : [];
     const handlers = {
+        onCompareVideos: pair.length === 2 ? () => setCompareOpen(true) : undefined,
         onAlign, onArrange, onCreateStoryboard, onCreateReferenceGroup, onPackToFolder, onBatchConnect, onMergeVideos, onAskAssistant, onSaveWorkflow,
     } as Partial<ToolbarHandlers> as ToolbarHandlers;
 
@@ -62,8 +67,11 @@ export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, 
     const items = resolveToolbarEntries("selection", ctx, prefs);
 
     return (
-        <CanvasSelectionToolbar anchorRef={anchorRef} containerRef={containerRef} count={count}>
-            <FloatingDock items={items} size="compact" className="canvas-floating-dock" style={canvasDockStyle(theme)} ariaLabel="多选节点布局工具" />
-        </CanvasSelectionToolbar>
+        <>
+            <CanvasSelectionToolbar anchorRef={anchorRef} containerRef={containerRef} count={count}>
+                <FloatingDock items={items} size="compact" className="canvas-floating-dock" style={canvasDockStyle(theme)} ariaLabel="多选节点布局工具" />
+            </CanvasSelectionToolbar>
+            {compareOpen && pair.length === 2 && <CanvasVideoCompareDialog sources={pair} onClose={() => setCompareOpen(false)} />}
+        </>
     );
 }

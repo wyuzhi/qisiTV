@@ -1,16 +1,9 @@
-import { ChevronLeft, ChevronRight, Video } from "lucide-react";
-import { useEffect, useRef, useState, type WheelEvent } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useRef, type WheelEvent } from "react";
 
-import { CachedResourceImage } from "@/components/cached-resource-image";
+import { CanvasVideoPoster } from "@/components/canvas/canvas-video-poster";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { formatDuration } from "@/lib/image-utils";
-import {
-    captureCanvasVideoPosterBlobUrl,
-    getCachedCanvasVideoPreviewBlob,
-    resolveServerVideoPosterUrl,
-    subscribeCanvasVideoPosterReady,
-} from "@/services/canvas-video-preview";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const ROW_BAND_PX = 80;
@@ -112,172 +105,6 @@ export function CanvasVideoStepper({
     );
 }
 
-function VideoFilmstripThumb({
-    node,
-    observerRootRef,
-}: {
-    node: CanvasNodeData;
-    observerRootRef: React.RefObject<HTMLDivElement | null>;
-}) {
-    const holderRef = useRef<HTMLDivElement>(null);
-    const mediaSource = canvasNodeVideoPreviewUrl(node);
-    const previewStorageKey = canvasNodeVideoPreviewStorageKey(node);
-    const serverPoster = resolveServerVideoPosterUrl(node);
-    const sourceKey = node.metadata?.storageKey || "";
-    const sourceContent = node.metadata?.content || "";
-    const importSource = node.metadata?.importSource;
-    const importProvider = importSource?.provider || "";
-    const identity = JSON.stringify([node.id, sourceKey, sourceContent, importProvider, previewStorageKey, mediaSource, serverPoster]);
-
-    const [failedState, setFailedState] = useState<{ identity: string; serverFailed: boolean; previewFailed: boolean }>({
-        identity: "",
-        serverFailed: false,
-        previewFailed: false,
-    });
-    const serverFailed = failedState.identity === identity && failedState.serverFailed;
-    const previewFailed = failedState.identity === identity && failedState.previewFailed;
-    const activeServerPoster = !serverFailed ? serverPoster : "";
-    const hasDirectPreview = !previewFailed && Boolean(mediaSource || previewStorageKey);
-    const needsCapture = !activeServerPoster && !hasDirectPreview && Boolean(sourceKey || sourceContent);
-
-    const [captured, setCaptured] = useState<{ identity: string; url: string }>({ identity: "", url: "" });
-    const capturedUrl = captured.identity === identity ? captured.url : "";
-
-    useEffect(() => {
-        if (!needsCapture || !holderRef.current) return;
-        const previewNode = {
-            metadata: {
-                storageKey: sourceKey,
-                content: sourceContent,
-                ...(importSource ? { importSource } : {}),
-            },
-        };
-        let active = true;
-        let ownedUrl = "";
-        let controller: AbortController | undefined;
-
-        const applyUrl = (url: string) => {
-            if (!url || !active || ownedUrl) {
-                if (url) URL.revokeObjectURL(url);
-                return;
-            }
-            ownedUrl = url;
-            setCaptured({ identity, url });
-        };
-
-        const cached = getCachedCanvasVideoPreviewBlob(previewNode);
-        if (cached) {
-            applyUrl(URL.createObjectURL(cached));
-            return () => {
-                active = false;
-                if (ownedUrl) URL.revokeObjectURL(ownedUrl);
-            };
-        }
-
-        const unsubscribeReady = subscribeCanvasVideoPosterReady(previewNode, () => {
-            if (!active || ownedUrl) return;
-            const blob = getCachedCanvasVideoPreviewBlob(previewNode);
-            if (blob) applyUrl(URL.createObjectURL(blob));
-        });
-
-        const load = () => {
-            if (ownedUrl || (controller && !controller.signal.aborted)) return;
-            const current = new AbortController();
-            controller = current;
-            void captureCanvasVideoPosterBlobUrl(previewNode, { signal: current.signal })
-                .then((url) => {
-                    if (current.signal.aborted || !active) {
-                        if (url) URL.revokeObjectURL(url);
-                        return;
-                    }
-                    applyUrl(url);
-                })
-                .catch(() => undefined);
-        };
-
-        const observer = typeof IntersectionObserver === "undefined"
-            ? undefined
-            : new IntersectionObserver(
-                (entries) => {
-                    if (entries.some((entry) => entry.isIntersecting)) load();
-                },
-                { root: observerRootRef.current, rootMargin: "120px" },
-            );
-        if (observer) observer.observe(holderRef.current);
-        else load();
-
-        return () => {
-            active = false;
-            unsubscribeReady();
-            observer?.disconnect();
-            controller?.abort();
-            if (ownedUrl) {
-                const toRevoke = ownedUrl;
-                URL.revokeObjectURL(toRevoke);
-                setCaptured((prev) => (prev.url === toRevoke ? { identity: "", url: "" } : prev));
-            }
-        };
-    }, [identity, importSource, needsCapture, observerRootRef, sourceContent, sourceKey]);
-
-    const fallback = (
-        <div className="grid size-full place-items-center bg-black/40 text-white/55">
-            <Video className="size-4" />
-        </div>
-    );
-
-    const markServerFailed = () => {
-        setFailedState((prev) => ({
-            identity,
-            serverFailed: true,
-            previewFailed: prev.identity === identity ? prev.previewFailed : false,
-        }));
-    };
-
-    const markPreviewFailed = () => {
-        setFailedState((prev) => ({
-            identity,
-            serverFailed: prev.identity === identity ? prev.serverFailed : false,
-            previewFailed: true,
-        }));
-    };
-
-    return (
-        <div ref={holderRef} className="size-full">
-            {activeServerPoster ? (
-                <CachedResourceImage
-                    key={activeServerPoster}
-                    src={activeServerPoster}
-                    observerRootRef={observerRootRef}
-                    alt=""
-                    className="size-full object-cover"
-                    draggable={false}
-                    fallback={fallback}
-                    onLoadError={markServerFailed}
-                />
-            ) : hasDirectPreview ? (
-                <CachedResourceImage
-                    storageKey={previewStorageKey || undefined}
-                    src={mediaSource}
-                    previewSize={256}
-                    observerRootRef={observerRootRef}
-                    alt=""
-                    className="size-full object-cover"
-                    draggable={false}
-                    fallback={fallback}
-                    onLoadError={markPreviewFailed}
-                />
-            ) : capturedUrl ? (
-                <img
-                    src={capturedUrl}
-                    alt=""
-                    className="size-full object-cover"
-                    draggable={false}
-                />
-            ) : fallback}
-        </div>
-    );
-}
-
 export function CanvasVideoFilmstrip({
     videos,
     activeNodeId,
@@ -347,7 +174,7 @@ export function CanvasVideoFilmstrip({
                                     opacity: active ? 1 : 0.72,
                                 }}
                             >
-                                <VideoFilmstripThumb node={item} observerRootRef={stripRef} />
+                                <CanvasVideoPoster node={item} captureMissing observerRootRef={stripRef} />
                                 <span
                                     className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none"
                                     style={{
