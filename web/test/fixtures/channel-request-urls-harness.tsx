@@ -5,7 +5,7 @@ import { getAntThemeConfig } from "@/lib/app-theme";
 import { applySkinTheme, DEFAULT_CLASSIC_SKIN } from "@/lib/skin-themes";
 import { ChannelRequestAddressBlocks, ChannelRequestAddressLines } from "@/pages/settings/channel-request-addresses";
 import { ChannelModelSettings } from "@/pages/settings/channel-model-settings";
-import { createModelChannel } from "@/stores/use-config-store";
+import { createModelChannel, useConfigStore } from "@/stores/use-config-store";
 import "@/pages/settings/model-service-editor.css";
 
 const channel = createModelChannel({
@@ -20,7 +20,10 @@ const channel = createModelChannel({
     ],
 });
 
+useConfigStore.setState(({ config }) => ({ config: { ...config, channels: [channel], textModel: "" } }));
+
 function Harness() {
+    const configured = useConfigStore(state => state.config.channels[0]);
     const dark = new URLSearchParams(location.search).get("theme") === "dark";
     const [editable, setEditable] = useState(channel);
     applySkinTheme(DEFAULT_CLASSIC_SKIN, dark ? "dark" : "light");
@@ -34,7 +37,9 @@ function Harness() {
                 <ChannelRequestAddressBlocks channel={channel} />
             </section>
             <section data-testid="models" className="mt-6">
-                <ChannelModelSettings channel={channel} onChange={() => {}} />
+                <ChannelModelSettings channel={configured} onChange={modelProfiles => {
+                    useConfigStore.setState(({ config }) => ({ config: { ...config, channels: [{ ...configured, modelProfiles }] } }));
+                }} />
             </section>
             <section data-testid="editable" className="mt-6">
                 <Button onClick={() => setEditable({ ...channel, models: [] })}>清空模型</Button>

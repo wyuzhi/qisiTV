@@ -30,6 +30,7 @@ import { canvasTaskConfirmation } from "./canvas-task-confirmation";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 
 type CanvasClipboard = {
+    marker: string;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
     directorScenes?: DirectorScene[];
@@ -586,7 +587,8 @@ export function useCanvasNodeOperations({
         const copiedConnections = connectionsRef.current.filter((connection) => copyIds.has(connection.fromNodeId) && copyIds.has(connection.toNodeId)).map((connection) => ({ ...connection }));
         const sceneIds = new Set(copiedNodes.map((node) => node.metadata?.directorSceneId));
         const directorScenes = structuredClone((useCanvasStore.getState().projects.find((item) => item.id === projectId)?.directorScenes || []).filter((scene) => sceneIds.has(scene.id)));
-        clipboardRef.current = { nodes: copiedNodes, connections: copiedConnections, directorScenes };
+        const marker = `${CANVAS_NODES_CLIPBOARD_PREFIX}${nanoid()}`;
+        clipboardRef.current = { marker, nodes: copiedNodes, connections: copiedConnections, directorScenes };
         let persisted = false;
         try {
             sessionStorage.setItem(CANVAS_NODES_CLIPBOARD_STORAGE_KEY, JSON.stringify(clipboardRef.current));
@@ -597,23 +599,22 @@ export function useCanvasNodeOperations({
         }
         setHasCopiedNodes(true);
         // 写入完成前或写入失败时优先内部节点，避免快速粘贴读到系统残留图片。
-        const marker = `${CANVAS_NODES_CLIPBOARD_PREFIX}${Date.now()}:${copiedNodes.length}`;
         const sequence = markerWriteSequenceRef.current + 1;
         markerWriteSequenceRef.current = sequence;
         markerWritePendingRef.current = true;
         preferCopiedNodesRef.current = true;
+        const settle = (written: boolean) => {
+            if (markerWriteSequenceRef.current !== sequence) return;
+            markerWritePendingRef.current = false;
+            preferCopiedNodesRef.current = !written;
+        };
         try {
             internalMarkerWriteRef.current = true;
-            copyToClipboard(marker, { format: "text/plain" });
-            internalMarkerWriteRef.current = false;
-            if (markerWriteSequenceRef.current !== sequence) return;
-            markerWritePendingRef.current = false;
-            preferCopiedNodesRef.current = true;
+            void copyToClipboard(marker, { format: "text/plain" }).then(settle, () => settle(false));
         } catch {
+            settle(false);
+        } finally {
             internalMarkerWriteRef.current = false;
-            if (markerWriteSequenceRef.current !== sequence) return;
-            markerWritePendingRef.current = false;
-            preferCopiedNodesRef.current = true;
         }
         return persisted;
     }, [connectionsRef, nodesRef, projectId]);
@@ -719,11 +720,14 @@ export function useCanvasNodeOperations({
         const isLegacyJSON = value.startsWith(CANVAS_NODES_JSON_CLIPBOARD_PREFIX);
         if (!isMarker && !isLegacyJSON) return false;
         try {
+            if (isMarker && clipboardRef.current?.marker === value) return true;
             const serialized = isLegacyJSON ? value.slice(CANVAS_NODES_JSON_CLIPBOARD_PREFIX.length) : sessionStorage.getItem(CANVAS_NODES_CLIPBOARD_STORAGE_KEY);
             if (!serialized) return false;
             const parsed = JSON.parse(serialized) as Partial<CanvasClipboard>;
-            if (!parsed.nodes?.length) return false;
-            clipboardRef.current = { nodes: parsed.nodes, connections: parsed.connections || [], directorScenes: parsed.directorScenes };
+            if ((isMarker && parsed.marker !== value) || !Array.isArray(parsed.nodes) || !parsed.nodes.length) return false;
+            if (parsed.connections && !Array.isArray(parsed.connections)) return false;
+            if (parsed.directorScenes && !Array.isArray(parsed.directorScenes)) return false;
+            clipboardRef.current = { marker: value, nodes: parsed.nodes, connections: parsed.connections || [], directorScenes: parsed.directorScenes };
             setHasCopiedNodes(true);
             preferCopiedNodesRef.current = true;
             markerWritePendingRef.current = false;

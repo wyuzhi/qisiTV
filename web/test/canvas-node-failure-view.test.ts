@@ -6,10 +6,12 @@ import { persistCanvasNodeFailure } from "@/lib/canvas/canvas-node-failure-state
 
 /**
  * 这些期望值是在 d3b3d773 上跑原来的判断函数得到的，不是手写推断。
- * 时钟钉在 2026-04-20T06:00:00.000Z。测试进程时区是 UTC，所以截止时间显示 06:15。
+ * 时钟钉在 2026-04-20T06:00:00.000Z。截止时间按用户所在时区显示。
  */
 const NOW_MS = Date.parse("2026-04-20T06:00:00.000Z");
 const FUTURE_DEADLINE = new Date(NOW_MS + 15 * 60_000).toISOString();
+const localDeadline = new Date(FUTURE_DEADLINE).toTimeString().slice(0, 5);
+const pendingReason = `qisiTV 正在核对上次提交，预计 ${localDeadline} 前有结论`;
 const realNow = Date.now;
 
 const RETRIEVABLE = ["canvas_conflict", "download_failed", "result_apply_failed", "delivery_failed", "submission_uncertain", "results_missing"] as const;
@@ -1348,14 +1350,14 @@ const EXPECTED: Array<{ name: string } & CanvasNodeFailureView> = [
         },
         "copy": {
             "badge": "正在核对",
-            "reason": "BeefTV 正在核对上次提交，预计 06:15 前有结论",
+            "reason": pendingReason,
             "action": "核对完成前请勿重新生成",
-            "message": "BeefTV 正在核对上次提交，预计 06:15 前有结论。核对完成前请勿重新生成。"
+            "message": `${pendingReason}。核对完成前请勿重新生成。`
         },
         "explanation": {
             "category": "download_failed",
             "summary": "opaque",
-            "reason": "BeefTV 正在核对上次提交，预计 06:15 前有结论",
+            "reason": pendingReason,
             "action": "核对完成前请勿重新生成",
             "message": "opaque",
             "errorCode": "download_failed",

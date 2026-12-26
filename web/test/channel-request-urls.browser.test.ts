@@ -9,9 +9,11 @@ const requestBodies: { protocols: string[] }[] = [];
 const screenshotDir = process.env.CHANNEL_URL_SCREENSHOTS || "";
 
 // 假的「生成测试」：只有 Chat Completions 能用，其余接口格式返回上游 404。
-const fakeConnectionTest = `export async function testChannelModelConnection(channel, model, capability, protocol) {
+const fakeGeneration = `export async function runBackendGenerationTask({ config }) {
+    const protocol = config.channels[0].modelProfiles[0].protocol;
+    window.testProtocols = [...(window.testProtocols || []), protocol];
     await new Promise((resolve) => setTimeout(resolve, 30));
-    if (protocol === "chat-completion") return "已收到文本响应";
+    if (protocol === "chat-completion") return { text: "OK" };
     throw new Error("上游返回 404：这个地址没有对应的接口");
 }`;
 
@@ -20,15 +22,15 @@ const paths: Record<string, string> = { "chat-completion": "/chat/completions", 
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/channel-request-urls-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "source", setup(builder) {
         builder.onResolve({ filter: /^@\/components\/model-logo$/ }, () => ({ path: "model-logo", namespace: "test-stubs" }));
-        builder.onResolve({ filter: /^@\/lib\/model-connection-test$/ }, () => ({ path: "model-connection-test", namespace: "test-stubs" }));
+        builder.onResolve({ filter: /^@\/services\/api\/generation-task$/ }, args => args.importer.endsWith("/model-connection-test.ts") ? { path: "generation-task", namespace: "test-stubs" } : undefined);
         builder.onLoad({ filter: /^model-logo$/, namespace: "test-stubs" }, () => ({ contents: "export function ModelLogo() { return null; }", loader: "js" }));
-        builder.onLoad({ filter: /^model-connection-test$/, namespace: "test-stubs" }, () => ({ contents: fakeConnectionTest, loader: "js" }));
+        builder.onLoad({ filter: /^generation-task$/, namespace: "test-stubs" }, () => ({ contents: fakeGeneration, loader: "js" }));
         builder.onResolve({ filter: /^@\// }, args => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
     } }] });
     if (!build.success) throw new Error(build.logs.join("\n"));
     const js = await build.outputs.find(o => o.path.endsWith(".js"))!.text();
     const css = (await build.outputs.find(o => o.path.endsWith(".css"))?.text() || "") + await productCss();
-    server = Bun.serve({ port: 0, async fetch(req) {
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
         const path = new URL(req.url).pathname;
         if (path === "/harness.js") return new Response(js, { headers: { "Content-Type": "application/javascript" } });
         if (path === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
@@ -126,3 +128,30 @@ test("protocol detection reports each text format and offers to switch to one th
         await page.close();
     }
 }, 90000);
+
+test("testing a model waits for consent and does not switch the default without a second click", async () => {
+    const page = await open({ width: 390 });
+    const outputs = () => page.evaluate(() => (window as Window & { testProtocols?: string[] }).testProtocols ?? []);
+    try {
+        await page.getByTestId("models").getByRole("button", { name: "配置使用" }).first().click();
+        const dialog = page.getByRole("dialog");
+        const generate = dialog.getByRole("button", { name: "生成测试" });
+        await generate.click();
+        await page.getByText(/chat-model 将生成1 次文本回复/).waitFor({ timeout: 5000 });
+        expect(await outputs()).toEqual([]);
+        await page.getByRole("button", { name: /^取\s*消$/ }).last().click();
+        await page.getByRole("button", { name: "开始生成" }).waitFor({ state: "hidden", timeout: 5000 });
+        expect(await outputs()).toEqual([]);
+        await generate.click();
+        await page.getByRole("button", { name: "开始生成" }).click();
+        const apply = dialog.getByRole("button", { name: "设为默认文本模型" });
+        await apply.waitFor({ timeout: 5000 });
+        expect(await outputs()).toEqual(["chat-completion"]);
+        expect(await dialog.getByText("已设为默认文本模型").count()).toBe(0);
+        await apply.click();
+        await dialog.getByText("已设为默认文本模型").waitFor({ timeout: 5000 });
+        expect(await outputs()).toEqual(["chat-completion"]);
+    } finally {
+        await page.close();
+    }
+}, 60000);

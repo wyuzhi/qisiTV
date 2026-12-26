@@ -1,3 +1,4 @@
+import { readLocalMovieInfo, readMovieAudio } from "@/lib/iso-bmff";
 import { videoFrameSeekSeconds, waitForPresentedVideoFrame } from "@/lib/canvas/canvas-video-frame";
 import { isUndecodableVideoTrack } from "@/lib/video-player-policy";
 
@@ -249,13 +250,8 @@ export function detectVideoAudioTrack(video: HTMLMediaElement, options?: { allow
  * track API. Remote sources are intentionally not fetched by this helper.
  */
 export async function detectVideoAudioTrackFromBlob(blob: Blob): Promise<boolean | undefined> {
-    if (!isIsoBmffVideoType(blob.type) || blob.size <= 0 || blob.size > MAX_MP4_AUDIO_PROBE_BYTES) return undefined;
-    try {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        return parseIsoBmffAudioTrack(bytes);
-    } catch {
-        return undefined;
-    }
+    if (!isIsoBmffVideoType(blob.type)) return undefined;
+    return (await readLocalMovieInfo(blob))?.hasAudio;
 }
 
 /**
@@ -283,21 +279,17 @@ async function probeVideoAudioUrl(source: string, signal?: AbortSignal): Promise
     if (!isLikelyIsoBmffVideoUrl(source)) return undefined;
     const first = await fetchVideoRange(source, 0, MP4_AUDIO_PROBE_RANGE_BYTES - 1, signal);
     if (!first) return undefined;
-    const firstResult = parseIsoBmffAudioTrack(first.bytes);
+    const firstResult = readMovieAudio(first.bytes);
     if (firstResult !== undefined) return firstResult;
 
     const totalBytes = first.totalBytes;
     if (totalBytes && totalBytes > MP4_AUDIO_PROBE_RANGE_BYTES) {
         const tailStart = Math.max(0, totalBytes - MP4_AUDIO_PROBE_RANGE_BYTES);
         const tail = await fetchVideoRange(source, tailStart, totalBytes - 1, signal);
-        const tailResult = tail ? parseIsoBmffAudioTrack(tail.bytes) : undefined;
+        const tailResult = tail ? readMovieAudio(tail.bytes, true) : undefined;
         if (tailResult !== undefined) return tailResult;
     }
 
-    // Some origins ignore Range and return the complete response. Only accept
-    // a bounded full response so a missing Content-Range cannot trigger a
-    // large duplicate download for an active video.
-    if (first.status === 200 && first.bytes.byteLength <= MAX_MP4_AUDIO_PROBE_BYTES) return parseIsoBmffAudioTrack(first.bytes);
     return undefined;
 }
 
@@ -305,12 +297,39 @@ async function fetchVideoRange(source: string, start: number, end: number, signa
     const response = await fetch(source, { headers: { Range: `bytes=${start}-${end}` }, signal, cache: "force-cache" });
     if (!response.ok) return undefined;
     const declaredLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && (response.status === 200 && declaredLength > MAX_MP4_AUDIO_PROBE_BYTES || response.status === 206 && declaredLength > MP4_AUDIO_PROBE_RANGE_BYTES)) return undefined;
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const limit = response.status === 206 ? MP4_AUDIO_PROBE_RANGE_BYTES : MAX_MP4_AUDIO_PROBE_BYTES;
+    if (!response.body || declaredLength > limit) {
+        await response.body?.cancel();
+        return undefined;
+    }
+    // 部分源站忽略 Range 或没有 Content-Length，仍按实际收到的字节数限制内存。
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    try {
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            length += value.byteLength;
+            if (length > limit) {
+                await reader.cancel();
+                return undefined;
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    const bytes = new Uint8Array(length);
+    let written = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, written);
+        written += chunk.length;
+    }
     const contentRange = response.headers.get("content-range") || "";
     const rangeMatch = /bytes\s+\d+-\d+\/(\d+)/i.exec(contentRange);
     const totalBytes = rangeMatch ? Number(rangeMatch[1]) : Number.isFinite(declaredLength) ? declaredLength : undefined;
-    return { bytes, status: response.status, totalBytes };
+    return { bytes, totalBytes };
 }
 
 function isIsoBmffVideoType(mimeType: string) {
@@ -326,71 +345,6 @@ function isLikelyIsoBmffVideoUrl(source: string) {
     } catch {
         return false;
     }
-}
-
-function parseIsoBmffAudioTrack(bytes: Uint8Array): boolean | undefined {
-    const direct = parseIsoBmffAudioTrackFromOffset(bytes, 0);
-    if (direct !== undefined) return direct;
-    // A suffix Range can begin in the middle of an earlier box. Locate a
-    // complete `moov` header inside that suffix before giving up.
-    for (let offset = 0; offset + 8 <= bytes.byteLength; offset += 1) {
-        if (readFourcc(bytes, offset + 4) !== "moov") continue;
-        const result = parseIsoBmffAudioTrackFromOffset(bytes, offset);
-        if (result !== undefined) return result;
-    }
-    return undefined;
-}
-
-function parseIsoBmffAudioTrackFromOffset(bytes: Uint8Array, startOffset: number): boolean | undefined {
-    let foundMoov = false;
-    let foundAudio = false;
-
-    const visit = (start: number, end: number, insideMoov: boolean) => {
-        let offset = start;
-        while (offset + 8 <= end) {
-            const size32 = readUint32(bytes, offset);
-            const type = readFourcc(bytes, offset + 4);
-            let headerSize = 8;
-            let boxEnd: number;
-            if (size32 === 1) {
-                if (offset + 16 > end) return;
-                const high = readUint32(bytes, offset + 8);
-                const low = readUint32(bytes, offset + 12);
-                const size = high * 0x100000000 + low;
-                headerSize = 16;
-                boxEnd = offset + size;
-            } else if (size32 === 0) {
-                boxEnd = end;
-            } else {
-                boxEnd = offset + size32;
-            }
-            // Empty leaf boxes (size == header size) are valid ISO-BMFF boxes
-            // such as `free`; only reject truncated or backwards boxes.
-            if (!type || boxEnd < offset + headerSize || boxEnd > end) return;
-
-            const isMoov = type === "moov";
-            if (isMoov) foundMoov = true;
-            if (insideMoov && type === "hdlr" && offset + 16 <= boxEnd && readFourcc(bytes, offset + 16) === "soun") foundAudio = true;
-
-            if (isMoov || insideMoov && (type === "trak" || type === "mdia")) {
-                visit(offset + headerSize, boxEnd, insideMoov || isMoov);
-            }
-            if (foundAudio) return;
-            offset = boxEnd;
-        }
-    };
-
-    visit(startOffset, bytes.byteLength, false);
-    return foundMoov ? foundAudio : undefined;
-}
-
-function readUint32(bytes: Uint8Array, offset: number) {
-    return ((bytes[offset] || 0) * 0x1000000) + ((bytes[offset + 1] || 0) << 16) + ((bytes[offset + 2] || 0) << 8) + (bytes[offset + 3] || 0);
-}
-
-function readFourcc(bytes: Uint8Array, offset: number) {
-    if (offset + 4 > bytes.byteLength) return "";
-    return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
 }
 
 function abortError() {

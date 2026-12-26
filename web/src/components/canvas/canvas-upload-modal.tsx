@@ -5,10 +5,7 @@ import { isReferenceHTTPSLink } from "@/services/api/reference-link-replacement"
 import { AppModal } from "@/components/ui/product/app-modal";
 import { FileImage, FileText, Film, Music2, UploadCloud, X } from "lucide-react";
 
-import { isAudioFile } from "@/lib/canvas/canvas-project-generation";
-import { isScriptDocumentFile } from "@/lib/canvas/script-document-import";
-
-import { CANVAS_UPLOAD_ACCEPT, isTextUploadFile, uploadNodeType } from "@/lib/canvas/canvas-file-upload";
+import { CANVAS_UPLOAD_ACCEPT, canvasImportType } from "@/lib/canvas/canvas-file-upload";
 
 type CanvasUploadModalProps = {
     open: boolean;
@@ -42,16 +39,13 @@ export function CanvasUploadModal({ open, onClose, onUpload, onImportUrl }: Canv
 
     const submit = async () => {
         const files = fileList.flatMap((item) => item.originFileObj ? [item.originFileObj] : []);
-        if (!files.length) return;
-        setUploading(true);
+        if (!files.length || uploading) return;
         try {
             const pendingUpload = onUpload(files);
             onClose();
             await pendingUpload;
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "文件上传失败，请稍后重试");
-        } finally {
-            setUploading(false);
+            message.error(error instanceof Error ? error.message : "文件导入失败，请稍后重试");
         }
     };
 
@@ -68,7 +62,7 @@ export function CanvasUploadModal({ open, onClose, onUpload, onImportUrl }: Canv
             onCancel={onClose}
             flush
         >
-            <div className="flex min-h-96 flex-col overflow-hidden">
+            <div className="flex max-h-[calc(100dvh-48px)] min-h-[min(24rem,calc(100dvh-48px))] flex-col overflow-y-auto">
                 <header className="flex h-14 shrink-0 items-center justify-between border-b border-border py-0 pl-5 pr-12">
                     <div className="min-w-0">
                         <div role="heading" aria-level={2} className="text-sm font-semibold leading-5">添加素材</div>
@@ -105,7 +99,7 @@ export function CanvasUploadModal({ open, onClose, onUpload, onImportUrl }: Canv
                                 <span className="inline-flex items-center gap-1"><FileImage className="size-3.5" aria-hidden="true" />图片</span>
                                 <span className="inline-flex items-center gap-1"><Film className="size-3.5" aria-hidden="true" />视频</span>
                                 <span className="inline-flex items-center gap-1"><Music2 className="size-3.5" aria-hidden="true" />音频</span>
-                                <span className="inline-flex items-center gap-1"><FileText className="size-3.5" aria-hidden="true" />TXT / Markdown / Word</span>
+                                <span className="inline-flex items-center gap-1"><FileText className="size-3.5" aria-hidden="true" />TXT / Markdown / DOCX</span>
                             </div>
                         </div>
                     </Upload.Dragger>
@@ -159,28 +153,34 @@ export function CanvasUploadModal({ open, onClose, onUpload, onImportUrl }: Canv
 
 function CanvasUploadFilePreview({ file }: { file: UploadFile }) {
     const source = file.originFileObj;
+    const type = source && canvasImportType(source);
     const [previewUrl, setPreviewUrl] = useState("");
 
     useEffect(() => {
-        if (!source || (!source.type.startsWith("image/") && !source.type.startsWith("video/"))) return;
+        if (!source || (type !== "image" && type !== "video")) return;
         const objectUrl = URL.createObjectURL(source);
         setPreviewUrl(objectUrl);
         return () => URL.revokeObjectURL(objectUrl);
-    }, [source]);
+    }, [source, type]);
 
-    if (source?.type.startsWith("image/") && previewUrl) {
+    if (type === "image" && previewUrl) {
         return <img src={previewUrl} alt={`预览：${file.name}`} className="size-full object-cover" />;
     }
-    if (source?.type.startsWith("video/") && previewUrl) {
-        return <video src={previewUrl} aria-label={`预览：${file.name}`} muted playsInline preload="metadata" className="size-full object-cover" />;
+    if (type === "video" && previewUrl) {
+        return (
+            <>
+                <video src={previewUrl} aria-label={`预览：${file.name}`} muted playsInline preload="metadata" className="size-full object-cover" />
+                <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/65 p-1 text-white"><Film className="size-4" aria-hidden="true" /></span>
+            </>
+        );
     }
     return (
         <div className="grid size-full place-items-center text-foreground/45">
-            {source && (isTextUploadFile(source) || isScriptDocumentFile(source)) ? <FileText className="size-7" aria-hidden="true" /> : source && (source.type.startsWith("audio/") || isAudioFile(source)) ? <Music2 className="size-7" aria-hidden="true" /> : <FileImage className="size-7" aria-hidden="true" />}
+            {type === "text" ? <FileText className="size-7" aria-hidden="true" /> : type === "audio" ? <Music2 className="size-7" aria-hidden="true" /> : <FileImage className="size-7" aria-hidden="true" />}
         </div>
     );
 }
 
 function isCanvasUploadFile(file: File) {
-    return Boolean(uploadNodeType(file)) || isScriptDocumentFile(file);
+    return Boolean(canvasImportType(file));
 }

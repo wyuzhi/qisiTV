@@ -1,5 +1,7 @@
 import { nanoid } from "nanoid";
 
+import { readLocalMovieInfo } from "@/lib/iso-bmff";
+import { probeMediaMetadata } from "@/lib/media-metadata";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { captureVideoPoster, detectVideoAudioTrackFromBlob } from "@/lib/video-poster";
 import { ownedResourceStorageKey, renderableMediaUrl, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, resolveResourceUrl, ResourceUploadError, uploadResourceFile } from "@/services/api/resources";
@@ -34,7 +36,35 @@ export type UploadedFile = {
     remoteUploadError?: string;
 };
 
-export async function uploadMediaFile(input: Blob, prefix = "file", onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<UploadedFile> {
+async function saveBrowserMedia(storageKey: string, input: Blob, url: string) {
+    const progress = startOperation(input instanceof File ? input.name : "保存媒体文件", { totalBytes: input.size, detail: "正在保存媒体文件到本机" });
+    try {
+        await saveLocalMedia(storageKey, input, url);
+        progress.done("媒体文件已保存到本机");
+    } catch (error) {
+        progress.fail("媒体保存未完成，请检查本机存储空间");
+        throw error;
+    }
+    return { url, storageKey, bytes: input.size, mimeType: input.type || "application/octet-stream" };
+}
+
+async function importedVideoInfo(blob: Blob) {
+    const parsed = await readLocalMovieInfo(blob);
+    if (parsed?.width && parsed.height && parsed.durationMs) return parsed;
+    // 其他容器最多短暂尝试一次原生元数据探测，不播放、不等首帧。
+    const native = await probeMediaMetadata(blob, 1200).catch(() => undefined);
+    return {
+        width: parsed?.width ?? native?.width,
+        height: parsed?.height ?? native?.height,
+        durationMs: parsed?.durationMs ?? native?.durationMs,
+        hasAudio: parsed?.hasAudio,
+    };
+}
+
+export async function uploadMediaFile(
+    input: Blob, prefix = "file", onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+    options?: { videoPreview?: "lazy" },
+): Promise<UploadedFile> {
     // 直传和失败后的本地同步必须复用同一上传身份，避免响应丢失后创建第二个对象。
     const storageKey = `${prefix}:${getActiveUserScope()}:${nanoid()}`;
     const blob = input;
@@ -43,6 +73,12 @@ export async function uploadMediaFile(input: Blob, prefix = "file", onProgress?:
     let retainPreviewUrl = false;
 
     try {
+        // 网页画布已有按可见范围取封面的队列。先保存原件，后台标签页也不需要等解码或绘帧。
+        if (isVideo && options?.videoPreview === "lazy" && usesBrowserLocalResourceStore()) {
+            const saved = await saveBrowserMedia(storageKey, input, previewUrl);
+            retainPreviewUrl = true;
+            return { ...saved, ...await importedVideoInfo(blob) };
+        }
         let captured: Awaited<ReturnType<typeof captureVideoPoster>> | undefined;
         if (isVideo) {
             try {
@@ -90,11 +126,9 @@ export async function uploadMediaFile(input: Blob, prefix = "file", onProgress?:
         }
 
         if (usesBrowserLocalResourceStore()) {
-            const progress = startOperation(input instanceof File ? input.name : "保存媒体文件", { totalBytes: blob.size, detail: "正在保存媒体文件到本机" });
-            try { await saveLocalMedia(storageKey, blob, previewUrl); progress.done("媒体文件已保存到本机"); }
-            catch (error) { progress.fail("媒体保存未完成，请检查本机存储空间"); throw error; }
+            const saved = await saveBrowserMedia(storageKey, input, previewUrl);
             retainPreviewUrl = true;
-            return { url: previewUrl, storageKey, bytes: blob.size, mimeType: blob.type || "application/octet-stream", ...meta, preview: poster };
+            return { ...saved, ...meta, preview: poster };
         }
 
         let remoteUploadError = "";

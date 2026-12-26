@@ -158,6 +158,16 @@ afterEach(() => {
 });
 
 describe("canvas clipboard keeps paste while focus sits on canvas controls", () => {
+    test("进度按钮保留焦点时可以撤销，编辑框内的撤销仍归编辑器", () => {
+        const button = new FakeElement("BUTTON", ["[data-canvas-no-zoom]"]);
+        activeElement = button;
+        expect(press("z", button, { metaKey: true }).defaultPrevented).toBe(true);
+        expect(press("y", button, { ctrlKey: true }).defaultPrevented).toBe(true);
+        const input = new FakeInput("INPUT");
+        activeElement = input;
+        expect(press("z", input, { ctrlKey: true }).defaultPrevented).toBe(false);
+    });
+
     test("Ctrl/Cmd+V pastes when focus is on a canvas control button", async () => {
         const button = new FakeElement("BUTTON", ["[data-canvas-no-zoom]"]);
         activeElement = button;
@@ -261,4 +271,12 @@ describe("canvas clipboard keeps paste while focus sits on canvas controls", () 
         expect(state.copied).toBe(0);
         expect(state.deletedNodes).toEqual([]);
     });
+});
+
+test("an actual external paste event has priority over an older in-memory copy", async () => {
+    state.preferCopied = true;
+    paste(new FakeElement("DIV"), "external text");
+    await flush();
+    expect(state.pasteSystem).toBe(1);
+    expect(state.pasteCopied).toBe(0);
 });

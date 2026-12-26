@@ -11,6 +11,7 @@
     box-shadow: var(--shadow-lg);
     font-size: 12px;
 }
+.workspace-operation-tray[data-collapsed] { width: fit-content; max-width: calc(100vw - 24px); }
 .workspace-operation-heading { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 12px 14px; font-weight: 600; gap: 12px; }
 .workspace-operation-list { max-height: min(440px, 50dvh); overflow-y: auto; border-top: 1px solid var(--border); }
 .workspace-operation-item { padding: 14px; }

@@ -154,7 +154,7 @@ export function useCanvasProjectActions({
         startGenerationRequest,
         cancelCanvasTask,
     } = generation;
-    const { handleProjectChapterInsert, handleUploadRequest, pasteSystemClipboard } = uploads;
+    const { handleProjectChapterInsert, handleUploadRequest, pasteSystemClipboard: pasteExternal } = uploads;
     const {
         linkedProjectQuery,
         timelineAssetInsert,
@@ -183,6 +183,9 @@ export function useCanvasProjectActions({
         shouldPreferCopiedNodes,
         autoArrangeCanvasNodes,
     } = nodeOperations;
+    const pasteSystemClipboard = useCallback((position?: Position, event?: ClipboardEvent | null) =>
+        pasteExternal(position, event, marker => restoreCopiedNodesFromText(marker) && pasteCopiedNodes(position)),
+    [pasteExternal, restoreCopiedNodesFromText, pasteCopiedNodes]);
     const { cancelSelectionBox, deselectCanvas, handleNodeMouseDown, nodeDropTargetId } = selectionController;
     const { recoverAIUpscale, retryDepthCaptureNode, setAnnotationNodeId, setCropNodeId, setMaskEditNodeId } = mediaTools;
     const { handleConfigNodeChange, handleFrameToggle, toggleBatchExpanded } = nodeEditor;
@@ -499,7 +502,10 @@ export function useCanvasProjectActions({
         workspaceMode,
         isProjectLinked: Boolean(shortDramaEnabled && currentProject?.projectId),
         handlers: {
-            onAddText: () => createNode(CanvasNodeType.Text),
+            onAddText: () => {
+                createNode(CanvasNodeType.Text);
+                if (nodesRef.current.length === 1 && viewport.k < 0.6) fitCanvasContent();
+            },
             onAddImage: () => createNode(CanvasNodeType.Image),
             onAddVideo: () => createNode(CanvasNodeType.Video),
             onAddAudio: () => createNode(CanvasNodeType.Audio),
@@ -524,7 +530,7 @@ export function useCanvasProjectActions({
     });
     const emptyCanvasState =
         emptyStateKind === "freeform" ? (
-            <CanvasFreeformEmptyState commands={freeformCreateCommands} onOpenAssistant={internalAssistantEnabled ? openAssistant : undefined} />
+            <CanvasFreeformEmptyState commands={freeformCreateCommands} focusMode={focusMode} onOpenAssistant={internalAssistantEnabled ? openAssistant : undefined} />
         ) : emptyStateKind === "linked" ? (
             <CanvasLinkedProjectEmptyState
                 projectName={linkedProjectQuery.data?.project.name || workspaceTitle || "项目画布"}

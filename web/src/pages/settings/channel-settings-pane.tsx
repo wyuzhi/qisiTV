@@ -89,8 +89,9 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
 
     const updateChannel = (id: string, patch: Partial<ModelChannel>) => {
         cancelCatalog(id);
+        const latestConfig = useConfigStore.getState().config;
         updateChannels(
-            config.channels.map((channel) => {
+            latestConfig.channels.map((channel) => {
                 if (channel.id !== id) return channel;
                 const models = patch.models ? uniqueModels(patch.models) : channel.models;
                 const modelProfiles = patch.modelProfiles !== undefined
@@ -106,6 +107,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                     modelProfiles,
                 };
             }),
+            latestConfig,
         );
     };
 

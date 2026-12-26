@@ -10,10 +10,13 @@ import {
     isFileUploadOverlayActive,
     readUploadImageSize,
     restoreFailedUploadNode,
+    canvasImportType,
+    normalizeCanvasImportFile,
     uploadNodeType,
     uploadPercent,
     uploadVeilOpacity,
 } from "../src/lib/canvas/canvas-file-upload";
+import { createPastedMediaLayout } from "../src/pages/canvas/canvas-upload-asset-payload";
 import { CanvasNodeType } from "../src/types/canvas";
 import { isCanvasImageSourceNode } from "../src/lib/canvas/canvas-image-source";
 import { mediaResultMetadata, normalizeCanvasMediaNodeSemantics } from "../src/lib/canvas/canvas-node-semantics";
@@ -613,6 +616,7 @@ test("统一识别图片、视频、音频、纯文本文件，不误收 PDF 或
     for (const [name, type, expected] of [
         ["image.png", "image/png", CanvasNodeType.Image], ["video.mp4", "video/mp4", CanvasNodeType.Video],
         ["sound.ogg", "audio/ogg", CanvasNodeType.Audio], ["sound.wav", "", CanvasNodeType.Audio],
+        ["track.webm", "audio/webm", CanvasNodeType.Audio], ["track.mp4", "audio/mp4", CanvasNodeType.Audio],
         ["note.md", "", CanvasNodeType.Text], ["note.txt", "text/plain", CanvasNodeType.Text],
         ["document.pdf", "application/pdf", null], ["document.docx", "", null],
     ] as const) expect(uploadNodeType({ name, type })).toBe(expected);
@@ -652,4 +656,64 @@ test("所有资源渲染真实百分比，100% 仍等待保存，磨砂渐淡但
         expect(complete).toContain("文件已传输，正在保存与处理");
         expect(complete).toContain('aria-busy="true"');
     }
+});
+
+test("四份文档在已有素材旁整批避让，连续两批各自保持 2×2", () => {
+    const center = { x: 100, y: 200 };
+    const obstacle = placeholder();
+    const types = Array(4).fill(CanvasNodeType.Text);
+    const first = createPastedMediaLayout(center, types, [obstacle]);
+    const second = createPastedMediaLayout(center, types, [obstacle, first.area]);
+    expect(first.area.position.y).toBe(obstacle.position.y + obstacle.height + 40);
+    const boxes = [obstacle];
+    for (const layout of [first, second]) {
+        const group = types.map((_, i) => layout.place({ id: String(i), width: 350, height: 350 }));
+        const [a, b, c, d] = group.map(node => node.position);
+        expect(b).toEqual({ x: a.x + 390, y: a.y });
+        expect(c).toEqual({ x: a.x, y: a.y + 390 });
+        expect(d).toEqual({ x: b.x, y: c.y });
+        for (const node of group) {
+            for (const other of boxes) {
+                expect(node.position.x >= other.position.x + other.width || node.position.x + node.width <= other.position.x
+                    || node.position.y >= other.position.y + other.height || node.position.y + node.height <= other.position.y).toBe(true);
+            }
+            boxes.push({ ...obstacle, ...node });
+        }
+    }
+    expect(obstacle.position).toEqual(placeholder().position);
+});
+
+test("视频尺寸回填保持左上角，后续素材按实际宽度及最高行排布", () => {
+    const layout = createPastedMediaLayout({ x: 120, y: 240 }, Array(4).fill(CanvasNodeType.Video), []);
+    const preview = layout.place({ id: "video", width: 720, height: 405 });
+    const video = layout.place({ id: "video", width: 260, height: 520 });
+    expect(video.position).toEqual(preview.position);
+    const next = layout.place({ id: "photo", width: 420, height: 315 });
+    const third = layout.place({ id: "third", width: 720, height: 405 });
+    expect(next.position).toEqual({ x: video.position.x + 300, y: video.position.y });
+    expect(third.position).toEqual({ x: video.position.x, y: video.position.y + 560 });
+});
+
+test("desktop image files with generic MIME are recognized without overriding actual media types", () => {
+    for (const [name, type] of [["cover.PNG", ""], ["图像.jpeg", "application/octet-stream"], ["a.webp", ""]]) {
+        expect(uploadNodeType({ name, type })).toBe(CanvasNodeType.Image);
+    }
+    expect(uploadNodeType({ name: "cover.png", type: "video/mp4" })).toBe(CanvasNodeType.Video);
+    expect(uploadNodeType({ name: "cover.png", type: "application/pdf" })).toBeNull();
+});
+
+test("无 MIME 的桌面文件补齐类型并保留字节和原始修改时间", async () => {
+    const file = new File([new Uint8Array([2, 12, 99])], "中文 1.MOV", { type: "application/octet-stream", lastModified: 112233 });
+    const result = normalizeCanvasImportFile(file);
+    expect(result.name).toBe(file.name);
+    expect(result.type).toBe("video/quicktime");
+    expect(result.lastModified).toBe(112233);
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()));
+    const explicit = new File(["data"], "音轨.mp4", { type: "audio/mp4" });
+    expect(normalizeCanvasImportFile(explicit)).toBe(explicit);
+    expect(canvasImportType(explicit)).toBe(CanvasNodeType.Audio);
+    expect(canvasImportType({ name: "clip.mp4", type: "text/plain; charset=utf-8" })).toBe(CanvasNodeType.Text);
+    expect(canvasImportType({ name: "script.md", type: "application/pdf" })).toBeNull();
+    expect(canvasImportType({ name: "outline.docx", type: "application/zip" })).toBe(CanvasNodeType.Text);
+    expect(canvasImportType({ name: "notes.docx", type: "image/png" })).toBe(CanvasNodeType.Image);
 });

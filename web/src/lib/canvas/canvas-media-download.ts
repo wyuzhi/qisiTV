@@ -64,6 +64,11 @@ export function firstKnownMediaMimeType(...candidates: Array<string | undefined>
     return candidates.find((candidate) => Boolean(extensionFromMimeType(candidate)));
 }
 
+export function mediaMimeFromName(name: string) {
+    const extension = normalizeMediaExtension(name.match(/\.([a-z0-9]+)$/i)?.[1]);
+    return extension && Object.keys(MIME_EXTENSIONS).find(type => MIME_EXTENSIONS[type] === extension);
+}
+
 export function isKnownMediaExtension(extension?: string) {
     return Boolean(normalizeMediaExtension(extension));
 }

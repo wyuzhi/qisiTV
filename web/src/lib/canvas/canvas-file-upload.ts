@@ -1,3 +1,4 @@
+import { isScriptDocumentFile, SCRIPT_DOCUMENT_ACCEPT } from "./script-document-import";
 import {
     clearReplacedGenerationTaskMetadata,
     GENERATION_ERROR_METADATA_KEYS,
@@ -11,7 +12,7 @@ import {
     stripStaleFileUploadMetadata,
     UPLOAD_REPLACEMENT_RESET_KEYS,
 } from "@/lib/canvas/canvas-node-metadata-contract";
-import { isKnownMediaExtension } from "@/lib/canvas/canvas-media-download";
+import { isKnownMediaExtension, mediaMimeFromName } from "@/lib/canvas/canvas-media-download";
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { isCanvasMediaNode, mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
@@ -28,17 +29,33 @@ export {
     stripStaleFileUploadMetadata,
 };
 
-export const CANVAS_UPLOAD_ACCEPT = "image/*,video/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,text/plain,text/markdown,.txt,.md,.markdown,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-export function isTextUploadFile(file: Pick<File, "name" | "type">) {
-    return /\.(txt|md|markdown)$/i.test(file.name) || file.type === "text/plain" || file.type === "text/markdown";
+export const CANVAS_UPLOAD_ACCEPT = `image/*,video/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,${SCRIPT_DOCUMENT_ACCEPT}`;
+
+function fileMime(file: Pick<File, "name" | "type">) {
+    const type = file.type?.split(";", 1)[0]?.trim().toLowerCase();
+    return type && type !== "application/octet-stream" ? type : mediaMimeFromName(file.name) || "";
 }
+
+/** 系统剪贴板可能只给出扩展名。只补缺失的类型，原始字节、名称和文件时间均保留。 */
+export function normalizeCanvasImportFile(file: File): File {
+    if (file.type && file.type !== "application/octet-stream") return file;
+    const type = fileMime(file);
+    return type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file;
+}
+
 export function uploadNodeType(file: Pick<File, "name" | "type">) {
-    if (file.type.startsWith("image/")) return CanvasNodeType.Image;
-    if (file.type.startsWith("video/") || /\.(mp4|mov|m4v|mkv|webm|avi)$/i.test(file.name)) return CanvasNodeType.Video;
-    if (file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(file.name)) return CanvasNodeType.Audio;
-    if (isTextUploadFile(file)) return CanvasNodeType.Text;
+    const type = fileMime(file);
+    if (type.startsWith("image/")) return CanvasNodeType.Image;
+    if (type.startsWith("audio/")) return CanvasNodeType.Audio;
+    if (type.startsWith("video/")) return CanvasNodeType.Video;
+    if (type === "text/plain" || type === "text/markdown" || ((!type || type === "text/x-markdown") && /\.(txt|md|markdown)$/i.test(file.name))) return CanvasNodeType.Text;
     return null;
 }
+
+export function canvasImportType(file: Pick<File, "name" | "type">) {
+    return uploadNodeType(file) ?? (isScriptDocumentFile(file) ? CanvasNodeType.Text : null);
+}
+
 export function uploadPercent(loaded: number, total: number): number | undefined {
     if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return undefined;
     return Math.round(Math.min(1, Math.max(0, loaded / total)) * 100);

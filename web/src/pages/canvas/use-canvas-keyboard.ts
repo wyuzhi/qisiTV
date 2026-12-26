@@ -166,9 +166,10 @@ export function useCanvasKeyboard({
                 return;
             }
             if (isTextEditingTarget) return;
-            // 画布控件上的普通快捷键交给控件自己；但复制/粘贴属于画布，不能因为
-            // 焦点停在控件按钮上就被吞掉。
-            if (!isClipboardShortcut && target?.closest("[data-canvas-no-zoom]")) return;
+            // 展开文件进度等普通按钮会保留焦点，但不能吞掉画布撤销。文本框、弹窗仍优先。
+            const historyOnButton = isModifierShortcut && !event.altKey && (key === "z" || key === "y")
+                && target?.tagName === "BUTTON" && ownsCanvasClipboard(target, document.activeElement);
+            if (!isClipboardShortcut && !historyOnButton && target?.closest("[data-canvas-no-zoom]")) return;
             if (event.altKey && event.shiftKey && !isModifierShortcut && key === "f") {
                 if (target?.closest(".ant-modal-wrap, .ant-dropdown, .ant-popover")) return;
                 event.preventDefault();
@@ -274,15 +275,9 @@ export function useCanvasKeyboard({
 
         const handlePaste = (event: ClipboardEvent) => {
             if (event.defaultPrevented || hasCanvasKeyboardHost() || !ownsCanvasClipboard(event.target, document.activeElement)) return;
-            // 节点标记写入失败或仍在写入时避开旧系统图片，其余情况保持系统内容优先。
             event.preventDefault();
-            const text = event.clipboardData?.getData("text/plain") || "";
-            if (text && restoreCopiedNodesFromText(text) && pasteCopiedNodes()) return;
-            if (shouldPreferCopiedNodes() && pasteCopiedNodes()) return;
-            void (async () => {
-                const handled = await pasteSystemClipboard(undefined, event);
-                if (!handled) pasteCopiedNodes();
-            })();
+            // An external paste must never fall back to a previously copied node.
+            void pasteSystemClipboard(undefined, event);
         };
 
         window.addEventListener("keydown", handleKeyDown, true);

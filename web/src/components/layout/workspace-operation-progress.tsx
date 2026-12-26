@@ -18,22 +18,31 @@ export function FileOperationProgress({ progress, now = Date.now() }: { progress
 
 export function WorkspaceOperationProgress() {
     const entries = useOperationProgress(state => state.entries);
-    const remove = useOperationProgress(state => state.remove);
-    const [collapsed, setCollapsed] = useState(false);
-    const [now, setNow] = useState(Date.now());
     const operations = Object.values(entries).filter(item => !item.target);
-    const active = operations.filter(item => item.phase !== "done" && item.phase !== "error").length;
+    return operations.length ? <OperationTray operations={operations} /> : null;
+}
+
+function OperationTray({ operations }: { operations: OperationProgress[] }) {
+    const remove = useOperationProgress(state => state.remove);
+    const [manuallyCollapsed, setManuallyCollapsed] = useState<boolean>();
+    const [now, setNow] = useState(Date.now());
+    const unfinished = operations.filter(item => item.phase !== "done");
+    const failed = unfinished.filter(item => item.phase === "error").length;
+    const active = unfinished.length - failed;
+    const collapsed = manuallyCollapsed ?? !unfinished.length;
+    // 批量操作时只展示待处理的文件，成功项仍可在完成后展开查看。
+    const visible = unfinished.length && manuallyCollapsed === undefined ? unfinished : operations;
+    const status = failed ? `${failed} 项未完成` : active ? `${active} 项进行中` : "已完成";
     useEffect(() => {
         if (!active) return;
         const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
     }, [active]);
-    if (!operations.length) return null;
-    return <aside className="workspace-operation-tray" aria-label="文件处理进度" data-canvas-no-zoom>
-        <button className="workspace-operation-heading" type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
-            <span>文件处理{active ? " · " + active + " 项进行中" : " · 已结束"}</span>{collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+    return <aside className="workspace-operation-tray" aria-label="文件处理进度" data-collapsed={collapsed || undefined} data-canvas-no-zoom>
+        <button className="workspace-operation-heading" type="button" aria-expanded={!collapsed} onClick={() => setManuallyCollapsed(!collapsed)}>
+            <span aria-live="polite">文件处理 · {status}</span>{collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
-        {!collapsed ? <div className="workspace-operation-list">{operations.map(item => <section key={item.id} className="workspace-operation-item" data-phase={item.phase}>
+        {!collapsed ? <div className="workspace-operation-list">{visible.map(item => <section key={item.id} className="workspace-operation-item" data-phase={item.phase}>
             <div className="workspace-operation-title">
                 {item.phase === "error" ? <TriangleAlert size={15} /> : item.phase === "done" ? <Check size={15} /> : <LoaderCircle size={15} className="file-operation-spin" />}
                 <strong title={item.title}>{item.title}</strong>

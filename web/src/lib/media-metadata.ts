@@ -3,12 +3,12 @@
 
 const PROBE_TIMEOUT_MS = 8000;
 
-function isProbeable(file: File): boolean {
+function isProbeable(file: Blob): boolean {
     return /^video\//.test(file.type) || /^audio\//.test(file.type);
 }
 
 /**
- * 返回可确认的媒体时长；非音视频、浏览器不支持解码、元数据错误或超时都返回 undefined。
+ * 返回可确认的媒体时长；非音视频、浏览器不支持解码、元数据错误或超时都允许时长缺失。
  * 这是上传附加信息而不是写入前置条件，调用方必须允许缺少时长，但不能编造默认时长。
  */
 export async function probeMediaDurationMs(file: File): Promise<number | undefined> {
@@ -17,8 +17,8 @@ export async function probeMediaDurationMs(file: File): Promise<number | undefin
 
 export type MediaMetadata = { durationMs?: number; width?: number; height?: number };
 
-export async function probeMediaMetadata(file: File): Promise<MediaMetadata | undefined> {
-    if (!isProbeable(file)) return undefined;
+export async function probeMediaMetadata(file: Blob, timeoutMs = PROBE_TIMEOUT_MS): Promise<MediaMetadata | undefined> {
+    if (!isProbeable(file) || typeof document === "undefined") return undefined;
     const url = URL.createObjectURL(file);
     const el: HTMLVideoElement | HTMLAudioElement = /^video\//.test(file.type)
         ? document.createElement("video")
@@ -29,7 +29,7 @@ export async function probeMediaMetadata(file: File): Promise<MediaMetadata | un
     el.muted = true;
     try {
         const metadata = await new Promise<MediaMetadata>((resolve, reject) => {
-            timeoutId = window.setTimeout(() => reject(new Error("媒体元数据读取超时")), PROBE_TIMEOUT_MS);
+            timeoutId = window.setTimeout(() => reject(new Error("媒体元数据读取超时")), timeoutMs);
             el.onloadedmetadata = () => {
                 const durationSeconds = el.duration;
                 resolve({ durationMs: Number.isFinite(durationSeconds) && durationSeconds > 0 ? Math.round(durationSeconds * 1000) : undefined, width: "videoWidth" in el && typeof el.videoWidth === "number" ? el.videoWidth || undefined : undefined, height: "videoHeight" in el && typeof el.videoHeight === "number" ? el.videoHeight || undefined : undefined });

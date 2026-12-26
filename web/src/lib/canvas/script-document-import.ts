@@ -1,5 +1,5 @@
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
 const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const ZIP_LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
@@ -12,22 +12,15 @@ export const SCRIPT_DOCUMENT_ACCEPT = ".docx,.txt,.md,.markdown,text/plain,text/
 export function isDocxDocumentFile(file: { name: string; type?: string }): boolean {
     const name = String(file?.name || "").trim();
     const type = String(file?.type || "").trim().toLowerCase();
-    return /\.docx$/i.test(name) || type === DOCX_MIME_TYPE;
+    return type === DOCX_MIME_TYPE || (/\.docx$/i.test(name) && (!type || type === "application/octet-stream" || type === "application/zip" || type === "application/x-zip-compressed"));
 }
 
 export function isScriptDocumentFile(file: { name: string; type?: string }): boolean {
     const name = String(file?.name || "").trim();
     const type = String(file?.type || "").trim().toLowerCase();
     if (/\.doc$/i.test(name)) return false;
-    return /\.(?:docx|txt|md|markdown)$/i.test(name) || type === "text/plain" || type === "text/markdown" || type === DOCX_MIME_TYPE;
-}
-
-export function resolveScriptOrUploadNodeType(
-    file: { name: string; type?: string },
-    fallbackType: CanvasNodeTypeId | null,
-): CanvasNodeTypeId | null {
-    if (fallbackType) return fallbackType;
-    return isScriptDocumentFile(file) ? CanvasNodeType.Text : null;
+    if (!type || type === "application/octet-stream") return /\.(?:docx|txt|md|markdown)$/i.test(name);
+    return /^text\/(plain|markdown|x-markdown)(?:;|$)/.test(type) || isDocxDocumentFile(file);
 }
 
 export async function createScriptDocumentUploadPlaceholder(

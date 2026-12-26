@@ -1,4 +1,5 @@
 import { getFrameChildIds, isFrameNode } from "./canvas-frame";
+import { isFileUploadInProgress } from "./canvas-node-metadata-contract";
 import { hasCancellableCanvasNodeTask } from "./canvas-node-task-state";
 import { removeCanvasNodes } from "./canvas-project-domain";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -16,6 +17,7 @@ export function cutCanvasSelection(
         const node = byId.get(id);
         if (!node) return "选区已变化，请重新选择节点。";
         if (isFrameNode(node)) for (const child of getFrameChildIds(id, nodes)) ids.add(child);
+        if (isFileUploadInProgress(node.metadata)) return "文件正在导入，请等原件保存完成再剪切。";
         if (node.metadata?.locked) return "选区内有锁定节点，请先解锁再剪切。";
         if (node.type === CanvasNodeType.Drawing && node.metadata?.drawingId) return "绘图原稿需单独保存，请使用复制并确认副本后再移除原稿。";
         const run = node.metadata?.reusableWorkflow;
