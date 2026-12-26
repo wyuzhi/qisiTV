@@ -56,6 +56,7 @@ export function ChannelModelSettings({
     const userModelPreferences = config.userModelPreferences;
     const testResult = activeModel ? currentModelConnectionReceipt(receipts, channel, activeModel) : undefined;
     const channelRef = useRef(channel);
+    const testInFlight = useRef(false);
     channelRef.current = channel;
     const isOfficialChannel = channel.scope === "system" || isBuiltinBeefTVChannel(channel);
 
@@ -186,7 +187,6 @@ export function ChannelModelSettings({
             });
     };
 
-    const testInFlight = useRef(false);
     const testModel = async (model: string, capability: ModelProfile["capability"], protocol: ModelProtocol) => {
         if (testInFlight.current || !capability) return;
         testInFlight.current = true;
