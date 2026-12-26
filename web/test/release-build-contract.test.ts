@@ -109,7 +109,7 @@ describe("website and headless engine release contract", () => {
         }
     });
 
-    test("retains licenses and verifies signed package bytes without overwriting an installer", () => {
+    test("retains licenses and verifies signed application bytes", () => {
         const script = read("scripts/package-engine-macos.py");
         for (const notice of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]) expect(script).toContain(`"${notice}"`);
         expect(script).toContain("verify_media_manifest");
@@ -119,9 +119,44 @@ describe("website and headless engine release contract", () => {
         expect(script).toContain('"engine-files.json"');
         expect(script).toContain('"codesign", "--verify", "--deep", "--strict"');
         expect(script).toContain("Refusing to overwrite an existing engine app");
-        expect(script).toContain("Refusing to overwrite an existing installer");
-        expect(script).toContain('"hdiutil", "verify", dmg');
-        expect(script).toContain('".dmg.sha256"');
+    });
+
+    test("a second build cannot overwrite a website installer or its checksum", () => {
+        const folder = mkdtempSync(resolve(tmpdir(), "qisitv-existing-installer-"));
+        try {
+            const dmg = resolve(folder, "qisiTV-Engine-1.0.0-darwin-arm64.dmg");
+            const checksum = dmg + ".sha256";
+            const data = "original installer";
+            const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+            const receipt = `${hash}  qisiTV-Engine-1.0.0-darwin-arm64.dmg\n`;
+            const version = resolve(folder, "VERSION");
+            writeFileSync(version, "v1.0.0");
+            const verify = () => Bun.spawnSync(["python3", "-IB", "scripts/verify-engine-installer.py", version, dmg], { cwd: root });
+            for (const file of [dmg, checksum]) {
+                writeFileSync(file, file === dmg ? data : receipt);
+                const result = Bun.spawnSync(["python3", "-IB", "-c", `
+from pathlib import Path
+from runpy import run_path
+from sys import argv
+image = Path(argv[1])
+try:
+    run_path("scripts/package-engine-macos.py")["create_installer"](image.parent / "volume", image)
+except FileExistsError:
+    pass
+else:
+    raise RuntimeError("existing file was not protected")
+`, dmg], { cwd: root });
+                expect(result.exitCode).toBe(0);
+                expect(read(file)).toBe(file === dmg ? data : receipt);
+                expect(verify().exitCode).not.toBe(0);
+                rmSync(file);
+            }
+            writeFileSync(dmg, data);
+            writeFileSync(checksum, receipt);
+            expect(verify().exitCode).toBe(0);
+            writeFileSync(dmg, "partial");
+            expect(verify().exitCode).not.toBe(0);
+        } finally { rmSync(folder, { recursive: true, force: true }); }
     });
 
     test("website build has versioned subpath assets and explicit installer links", () => {
