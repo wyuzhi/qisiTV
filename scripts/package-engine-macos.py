@@ -8,7 +8,9 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +89,46 @@ def verify_minimum_os(path):
 
 def run(*args):
     subprocess.run([str(arg) for arg in args], check=True)
+
+
+def create_installer(volume, dmg):
+    """Build beside the destination, exposing only a verified image and checksum."""
+    checksum = dmg.with_suffix(".dmg.sha256")
+    for target in (dmg, checksum):
+        if os.path.lexists(target):
+            raise FileExistsError(f"Refusing to overwrite {target.name}")
+    with tempfile.TemporaryDirectory(dir=dmg.parent, prefix=".qisitv-image-") as tmp:
+        # A busy disk image service can leave a partial file. Never reuse it or
+        # retry verification, signing or any non-transient creation error.
+        for attempt in range(3):
+            image = Path(tmp) / f"image-{attempt}.dmg"
+            try:
+                subprocess.run(
+                    ["hdiutil", "create", "-format", "UDZO", "-fs", "HFS+", "-nospotlight",
+                     "-srcfolder", str(volume), "-volname", "qisiTV Engine", str(image)],
+                    check=True, stderr=subprocess.PIPE, text=True, errors="replace",
+                    env={**os.environ, "LC_ALL": "C"},
+                )
+                break
+            except subprocess.CalledProcessError as exc:
+                error = (exc.stderr or "").strip()
+                print(f"Disk image creation failed (attempt {attempt + 1}): {error or exc.returncode}", file=sys.stderr)
+                if attempt == 2 or not re.search(r"\b(?:resource|device) busy\b", error, re.I):
+                    raise
+                image.unlink(missing_ok=True)
+                time.sleep(2 ** (attempt + 1))
+        run("hdiutil", "verify", image)
+        receipt = Path(tmp) / "checksum"
+        receipt.write_text(f"{digest(image)}  {dmg.name}\n")
+        # Exclusive hard links protect concurrent builds and dangling symlinks.
+        # Publish the image last so a visible installer always has a receipt.
+        os.link(receipt, checksum)
+        try:
+            os.link(image, dmg)
+        except OSError:
+            if os.path.lexists(checksum) and os.path.samestat(checksum.lstat(), receipt.stat()):
+                checksum.unlink()
+            raise
 
 
 def copy_plugins(resources):
@@ -183,17 +225,13 @@ def package(runtime, output, version, signing_identity, make_dmg, node_source=No
     verify_media_manifest(resources / "agent-host/media-runtime")
     if make_dmg:
         dmg = output / ("qisiTV-Engine-" + version + "-darwin-" + os.uname().machine + ".dmg")
-        if dmg.exists():
-            raise RuntimeError("Refusing to overwrite an existing installer")
         with tempfile.TemporaryDirectory(prefix="qisitv-engine-dmg-") as tmp:
             volume = Path(tmp) / "volume"
             volume.mkdir()
             run("ditto", app, volume / app.name)
             (volume / "Applications").symlink_to("/Applications")
             shutil.copy2(ROOT / "scripts/engine/安装说明.txt", volume / "安装说明.txt")
-            run("hdiutil", "create", "-quiet", "-format", "UDZO", "-srcfolder", volume, "-volname", "qisiTV Engine", dmg)
-        run("hdiutil", "verify", dmg)
-        dmg.with_suffix(".dmg.sha256").write_text(hashlib.sha256(dmg.read_bytes()).hexdigest() + "  " + dmg.name + "\n")
+            create_installer(volume, dmg)
         print(dmg)
     return app
 
