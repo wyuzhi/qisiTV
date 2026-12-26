@@ -18,7 +18,7 @@ export const AGENT_CLIENTS: readonly AgentClient[] = [
         description: "安装 qisiTV 插件，由 Codex 自动管理本地 MCP。",
         configure: [
             "检查 Git、Node.js 18+ 和 codex plugin 命令是否可用；缺失时说明需要补充的环境，不要声称已安装。",
-            "若 qisitv marketplace 已存在，执行 codex plugin marketplace upgrade qisitv 获取新版；否则执行 codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main。",
+            "若 qisitv marketplace 已存在，执行 codex plugin marketplace upgrade qisitv 获取新版，保留现有配置。首次添加时先检查 codex plugin marketplace add --help 是否支持 --sparse。支持时执行下面的命令，缺少该选项时先提示更新 Codex，避免自动下载整个仓库。\ncodex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main --sparse .agents/plugins --sparse plugins/qisitv",
             "执行 codex plugin add qisitv@qisitv",
         ],
         verify: "核对插件安装结果；不要重复添加同名独立 MCP。",
@@ -152,8 +152,8 @@ export function buildAgentInstallationPrompt(id: AgentClientId): string {
     const agent = getAgentClient(id);
     const preparation = agent.id === "codex" ? [] : [
         "确认 Agent 与 qisiTV 网页在同一台电脑运行，并具有本机终端/文件访问能力；没有时说明限制并提供人工配置步骤，不假装已安装。",
-        "检查 Git 与 Node.js 18+。创建一个新的临时目录，用 git clone --depth 1 https://github.com/wyuzhi/qisiTV.git 下载官方仓库；不要覆盖已有目录。",
-        "在仓库根目录运行 node plugins/qisitv/scripts/prepare.mjs --json。它会选择本机系统、下载并校验固定版本，把程序与许可证保存到稳定缓存，只输出 { command: 程序绝对路径, args: [\"mcp\"] }；不要自行猜测路径、跳过校验或要求用户手选系统安装包。",
+        '检查 Git 的 sparse-checkout 命令与 Node.js 18+。在新建的空临时目录依次执行以下三条命令，只检出官方插件。每步成功后再继续，不覆盖已有目录。\ngit clone --depth 1 --filter=blob:none --no-checkout --branch main https://github.com/wyuzhi/qisiTV.git qisitv-mcp\ngit -C qisitv-mcp sparse-checkout set --no-cone "plugins/qisitv/"\ngit -C qisitv-mcp checkout main',
+        "进入上述临时目录里的 qisitv-mcp 子目录，运行 node plugins/qisitv/scripts/prepare.mjs --json。它会选择本机系统、下载并校验固定版本，把程序与许可证保存到稳定缓存，只输出 { command: 程序绝对路径, args: [\"mcp\"] }；不要自行猜测路径、跳过校验或要求用户手选系统安装包。",
         "执行添加或编辑前，先检查客户端现有的 qisitv-web 配置：正确配置则复用；不同配置先说明差异再更新。修改文件前备份，保留所有无关服务器、设置与注释，不输出已有密钥。",
     ];
     return [

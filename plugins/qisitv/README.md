@@ -6,8 +6,10 @@
 
 需要 Git、Node.js 18+ 和支持 `codex plugin` 的 Codex。让 Agent 执行：
 
+首次添加前，用 `codex plugin marketplace add --help` 检查是否支持 `--sparse`。旧版请先升级 Codex。已有该市场时，第一条命令改为 `codex plugin marketplace upgrade qisitv`，保留现有配置。
+
 ```sh
-codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main
+codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main --sparse .agents/plugins --sparse plugins/qisitv
 codex plugin add qisitv@qisitv
 ```
 
@@ -15,9 +17,13 @@ codex plugin add qisitv@qisitv
 
 ## 其他 Agent
 
-网页在 Codex 后依次提供 WorkBuddy、Claude Desktop、Claude Code、OpenClaw、Hermes、Antigravity、CodeBuddy、Cursor、VS Code 和通用 MCP 的安装指令。由能在本机执行命令的 Agent 检查 Git、Node.js 18+，克隆官方仓库 `https://github.com/wyuzhi/qisiTV.git` 的 `main` 分支到临时目录，在仓库内运行：
+网页在 Codex 后依次提供 WorkBuddy、Claude Desktop、Claude Code、OpenClaw、Hermes、Antigravity、CodeBuddy、Cursor、VS Code 和通用 MCP 的安装指令。由能在本机执行命令的 Agent 检查 Git、Node.js 18+，在新建的空临时目录依次执行以下命令，只检出插件目录。需要支持 `sparse-checkout` 的 Git。每一步成功后再继续。
 
 ```sh
+git clone --depth 1 --filter=blob:none --no-checkout --branch main https://github.com/wyuzhi/qisiTV.git qisitv-mcp
+git -C qisitv-mcp sparse-checkout set --no-cone "plugins/qisitv/"
+git -C qisitv-mcp checkout main
+cd qisitv-mcp
 node plugins/qisitv/scripts/prepare.mjs --json
 ```
 

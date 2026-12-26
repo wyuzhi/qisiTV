@@ -85,7 +85,7 @@ qisitv-connect · 127.0.0.1:17372
 
 网页提供 Codex、WorkBuddy、Claude Desktop、Claude Code、OpenClaw、Hermes、CodeBuddy、Cursor、VS Code、通用 MCP 十种安装指令，WorkBuddy 紧跟 Codex。它们使用同一个 stdio 服务端，配置格式和工具加载方式分别适配，不把 Codex 插件安装命令复制给其他客户端。
 
-Codex 保留公开插件入口：Agent 检查 Git、Node.js 18+ 和 `codex plugin`，从 `https://github.com/wyuzhi/qisiTV.git` 的 `main` 分支添加 `qisitv` marketplace，安装 `qisitv@qisitv`，在新任务加载 `qisitv-web`。其他入口让 Agent 克隆同一官方仓库到临时目录，执行 `node plugins/qisitv/scripts/prepare.mjs --json`。准备程序复用固定 Release 与 SHA-256 校验，把可执行文件和完整许可证保留在用户的稳定目录，只向 stdout 输出 `{command, args: ["mcp"]}`；不启动服务，不改客户端配置。
+Codex 保留公开插件入口：Agent 检查 Git、Node.js 18+ 和 `codex plugin`，首次安装使用 `--sparse .agents/plugins --sparse plugins/qisitv`，从 `https://github.com/wyuzhi/qisiTV.git` 的 `main` 分支添加 `qisitv` marketplace，安装 `qisitv@qisitv`，在新任务加载 `qisitv-web`。其他入口让 Agent 在临时目录从同一官方仓库按需检出 `plugins/qisitv`，执行 `node plugins/qisitv/scripts/prepare.mjs --json`。准备程序复用固定 Release 与 SHA-256 校验，把可执行文件和完整许可证保留在用户的稳定目录，只向 stdout 输出 `{command, args: ["mcp"]}`；不启动服务，不改客户端配置。
 
 Agent 使用返回的真实绝对路径，通过客户端原生命令或 JSON / YAML 合并 `qisitv-web`，备份已有配置并保留无关字段。同名项先核对，不盲目覆盖。配置不依赖临时克隆目录；完成后可删除该临时目录。网页按客户端提供安装指令和官方说明，程序路径以 `prepare` 的输出为准。环境缺失、下载失败、配置失败、工具未加载分别报告，只有真正调用 `qisitv_pair` 才能提供配对码。
 

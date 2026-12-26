@@ -96,14 +96,20 @@ qisiTV 项目/
 
 Codex 使用公开插件 **`qisitv@qisitv`**，由 Agent 执行：
 
+首次添加前，用 `codex plugin marketplace add --help` 检查是否支持 `--sparse`。旧版请先升级 Codex。已有该市场时，第一条命令改为 `codex plugin marketplace upgrade qisitv`，保留现有配置。
+
 ```bash
-codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main
+codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main --sparse .agents/plugins --sparse plugins/qisitv
 codex plugin add qisitv@qisitv
 ```
 
-其他客户端使用同一份本机 MCP 程序。安装指令让 Agent 把官方仓库 `https://github.com/wyuzhi/qisiTV.git` 的 `main` 分支克隆到临时目录，在仓库内执行：
+其他客户端使用同一份本机 MCP 程序。在新建的空临时目录依次执行以下命令，只检出插件目录。需要支持 `sparse-checkout` 的 Git。每一步成功后再继续。
 
 ```bash
+git clone --depth 1 --filter=blob:none --no-checkout --branch main https://github.com/wyuzhi/qisiTV.git qisitv-mcp
+git -C qisitv-mcp sparse-checkout set --no-cone "plugins/qisitv/"
+git -C qisitv-mcp checkout main
+cd qisitv-mcp
 node plugins/qisitv/scripts/prepare.mjs --json
 ```
 

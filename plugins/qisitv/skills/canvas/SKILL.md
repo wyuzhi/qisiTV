@@ -35,8 +35,10 @@ description: 连接并操作 qisiTV 网页画布。当用户要求 qisiTV 配对
 
 需要支持插件的 Codex、Git 和 Node.js 18+。缺少依赖时先解释缺少什么，不声称安装已完成。
 
+首次添加前，用 `codex plugin marketplace add --help` 检查是否支持 `--sparse`。旧版请先升级 Codex。已有该市场时，第一条命令改为 `codex plugin marketplace upgrade qisitv`，保留现有配置。
+
 ```sh
-codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main
+codex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main --sparse .agents/plugins --sparse plugins/qisitv
 codex plugin add qisitv@qisitv
 ```
 
