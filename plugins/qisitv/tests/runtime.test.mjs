@@ -9,7 +9,7 @@ import { cacheRoot, ensureRuntime, MAX_BINARY_BYTES, selectAsset } from '../scri
 const sample = Buffer.from('a verified test runtime, never executed');
 const digest = data => createHash('sha256').update(data).digest('hex');
 const manifest = () => ({
-  version: '0.3.0', release: 'mcp-v0.3.0',
+  version: '0.3.1', release: 'mcp-v0.3.1',
   assets: Object.fromEntries(['darwin', 'linux', 'windows'].flatMap(os => ['amd64', 'arm64'].map(cpu => [
     `${os}-${cpu}`, { file: `qisitv-connect-${os}-${cpu}${os === 'windows' ? '.exe' : ''}`, sha256: digest(sample) },
   ]))),
@@ -21,6 +21,24 @@ async function isolated(t, fetchImpl) {
   return { platform: 'linux', arch: 'x64', env: { QISITV_MCP_CACHE_DIR: directory }, fetchImpl };
 }
 
+test('shipped plugin selects one pinned runtime for every supported system', async () => {
+  const metadata = JSON.parse(await readFile(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'));
+  const deployed = JSON.parse(await readFile(new URL('../runtime.json', import.meta.url), 'utf8'));
+  assert.equal(deployed.version, metadata.version);
+  assert.equal(deployed.release, 'mcp-v' + metadata.version);
+  assert.deepEqual(Object.keys(deployed.assets).sort(), Object.keys(manifest().assets).sort());
+  const digests = new Set();
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    for (const arch of ['arm64', 'x64']) {
+      const asset = selectAsset(deployed, platform, arch);
+      assert.equal(asset.version, metadata.version);
+      assert.equal(asset.url, 'https://github.com/wyuzhi/qisiTV/releases/download/' + deployed.release + '/' + asset.file);
+      digests.add(asset.sha256);
+    }
+  }
+  assert.equal(digests.size, 6);
+});
+
 test('only the six supported platform assets and immutable release are accepted', () => {
   assert.equal(selectAsset(manifest(), 'win32', 'x64').file, 'qisitv-connect-windows-amd64.exe');
   assert.equal(selectAsset(manifest(), 'darwin', 'arm64').file, 'qisitv-connect-darwin-arm64');
@@ -29,7 +47,7 @@ test('only the six supported platform assets and immutable release are accepted'
   const changed = manifest();
   changed.release = 'latest';
   assert.throws(() => selectAsset(changed, 'linux', 'x64'), /manifest does not match/);
-  changed.release = 'mcp-v0.3.0';
+  changed.release = 'mcp-v0.3.1';
   changed.assets['linux-amd64'].file = '../../arbitrary-program';
   assert.throws(() => selectAsset(changed, 'linux', 'x64'), /invalid runtime checksum or filename/);
   changed.assets['linux-amd64'].file = 'qisitv-connect-linux-amd64';
@@ -48,7 +66,7 @@ test('downloads once, verifies cached bytes every time, and repairs a corrupted 
   let requests = 0;
   const options = await isolated(t, async (url, request) => {
     requests++;
-    assert.equal(url, 'https://github.com/wyuzhi/qisiTV/releases/download/mcp-v0.3.0/qisitv-connect-linux-amd64');
+    assert.equal(url, 'https://github.com/wyuzhi/qisiTV/releases/download/mcp-v0.3.1/qisitv-connect-linux-amd64');
     assert.equal(request.redirect, 'manual');
     assert.equal(request.headers.Authorization, undefined);
     return new Response(sample);
@@ -68,7 +86,7 @@ test('downloads once, verifies cached bytes every time, and repairs a corrupted 
 test('a checksum failure discards the download before creating an executable', async t => {
   const options = await isolated(t, async () => new Response('tampered executable'));
   await assert.rejects(ensureRuntime(manifest(), options), /checksum verification failed/);
-  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.0')), []);
+  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.1')), []);
 });
 
 test('HTTP failure and excessive declared size never populate the cache', async t => {
@@ -76,7 +94,7 @@ test('HTTP failure and excessive declared size never populate the cache', async 
   await assert.rejects(ensureRuntime(manifest(), options), /HTTP 404/);
   options.fetchImpl = async () => new Response('too large', { headers: { 'content-length': String(MAX_BINARY_BYTES + 1) } });
   await assert.rejects(ensureRuntime(manifest(), options), /size limit/);
-  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.0')), []);
+  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.1')), []);
 });
 
 test('an oversized stream without Content-Length is stopped and its partial file removed', async t => {
@@ -89,7 +107,7 @@ test('an oversized stream without Content-Length is stopped and its partial file
     },
   })));
   await assert.rejects(ensureRuntime(manifest(), options), /size limit/);
-  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.0')), []);
+  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.1')), []);
 });
 
 test('only HTTPS redirects to GitHub release hosts are followed', async t => {
@@ -112,7 +130,7 @@ test('download deadline aborts the request and leaves no partial file', async t 
   const options = await isolated(t, async (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
   options.timeoutMs = 10;
   await assert.rejects(ensureRuntime(manifest(), options), /timed out/);
-  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.0')), []);
+  assert.deepEqual(await readdir(path.join(options.env.QISITV_MCP_CACHE_DIR, '0.3.1')), []);
 });
 
 test('two chats can populate the same cache without exposing partial bytes', async t => {

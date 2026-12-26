@@ -1,30 +1,30 @@
 {
-  "version": "0.3.0",
-  "release": "mcp-v0.3.0",
+  "version": "0.3.1",
+  "release": "mcp-v0.3.1",
   "assets": {
     "darwin-arm64": {
       "file": "qisitv-connect-darwin-arm64",
-      "sha256": "cff9777865e2bc85603a00dd17fb297013888d7a509e7266dd3ab27f8928f9e8"
+      "sha256": "b5ddd87bc950724c491f55815c60a85ab653eea56fda97c97ce299b106b1dbaa"
     },
     "darwin-amd64": {
       "file": "qisitv-connect-darwin-amd64",
-      "sha256": "be5fea8e707b996f791e4e0864aa4f20ca096d22864f8123b46db09b4a724ee6"
+      "sha256": "e5718c5eb6ec4a5e104044dde834da2614383b8148fcc13ff19cc8bada804953"
     },
     "linux-arm64": {
       "file": "qisitv-connect-linux-arm64",
-      "sha256": "d1d0a3e650250fe1dc3502f58632b5e55e393cbb2fe2d1a00d359bfa956d0031"
+      "sha256": "5817dc528304e04ddad7950e1b40a862e9fc0b90c0905658406cf3004d5490da"
     },
     "linux-amd64": {
       "file": "qisitv-connect-linux-amd64",
-      "sha256": "fc12d8e2aa19800773f94854299f306290b1bb396aad69086fdf659ca44e5af6"
+      "sha256": "7005b146bf6cfbd8dcc0125ff39615dcf528f6eeace440572175d18961ad512d"
     },
     "windows-arm64": {
       "file": "qisitv-connect-windows-arm64.exe",
-      "sha256": "a2c04f69840a430ea2753dc7ce35f6f1c5790a1b1d1cd4cfe2e6361e9e727935"
+      "sha256": "8eda0a0f3f648ca9b438b89ea3b2b49712414b301ec0e62f26c020b1db6b96af"
     },
     "windows-amd64": {
       "file": "qisitv-connect-windows-amd64.exe",
-      "sha256": "b51f402f027c589dc990a966d8c397adc2738862a4b22bb866f24c6ad93f1da5"
+      "sha256": "f2dba451e58e79a6699a7a33b9a1a473a5387a8a802de52252103633ac545295"
     }
   }
 }

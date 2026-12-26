@@ -22,7 +22,14 @@ import (
 )
 
 const DefaultPort = 17372
+
+// Version identifies the local bridge protocol in authenticated handshakes.
+// Keep it stable across compatible connector releases, including the optional engine.
 const Version = "0.3.0"
+
+// ConnectorVersion is the release shown by the CLI and the MCP server.
+const ConnectorVersion = "0.3.1"
+
 const MaxAssetBytes = 32 << 20
 const maxMessageBytes = 46 << 20
 

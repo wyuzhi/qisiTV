@@ -7,6 +7,14 @@ mkdir -p "$output_dir"
 output_dir="$(cd -- "$output_dir" && pwd)"
 cd "$repo_dir/backend"
 
+# Exclude build-machine uid/gid, extended attributes and AppleDouble files.
+# Keep package paths and the launch scripts portable across macOS and Linux.
+export COPYFILE_DISABLE=1
+tar_owner=(--owner=0 --group=0 --numeric-owner)
+if tar --version 2>/dev/null | grep -q 'bsdtar'; then
+  tar_owner=(--uid 0 --gid 0 --uname root --gname root)
+fi
+
 for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   target_os="${target%/*}"
   target_arch="${target#*/}"
@@ -36,18 +44,18 @@ for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 wi
     darwin)
       cp "$repo_dir/scripts/connector/install-codex.command" "$package_dir/$package_name/"
       chmod +x "$package_dir/$package_name/"*.command
-      (cd "$package_dir" && zip -q -r "$package_name.zip" "$package_name")
+      (cd "$package_dir" && zip -X -q -r "$package_name.zip" "$package_name")
       mv -f "$package_dir/$package_name.zip" "$output_dir/$package_name.zip"
       ;;
     windows)
       awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$repo_dir/scripts/connector/install-codex.cmd" > "$package_dir/$package_name/install-codex.cmd"
-      (cd "$package_dir" && zip -q -r "$package_name.zip" "$package_name")
+      (cd "$package_dir" && zip -X -q -r "$package_name.zip" "$package_name")
       mv -f "$package_dir/$package_name.zip" "$output_dir/$package_name.zip"
       ;;
     linux)
       cp "$repo_dir/scripts/connector/install-codex.command" "$package_dir/$package_name/install-codex.sh"
       chmod +x "$package_dir/$package_name/"*.sh
-      tar -czf "$output_dir/$package_name.tar.gz" -C "$package_dir" "$package_name"
+      tar --format=ustar "${tar_owner[@]}" -czf "$output_dir/$package_name.tar.gz" -C "$package_dir" "$package_name"
       ;;
   esac
   # Remove only the temporary packaging directory created in this loop.

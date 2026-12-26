@@ -1,20 +1,20 @@
 {
   "name": "qisitv",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "通过本地 MCP 控制 qisiTV 网页画布，项目与素材保存在自己的电脑。",
   "author": {
     "name": "qisiTV",
     "url": "https://github.com/wyuzhi"
   },
-  "homepage": "https://cheeser.link/qisitv/#/local",
+  "homepage": "https://cheeser.link/qisitv/#/agents",
   "repository": "https://github.com/wyuzhi/qisiTV",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": ["qisitv", "canvas", "video", "local", "mcp"],
   "skills": "./skills/",
   "interface": {
     "displayName": "qisiTV",
     "shortDescription": "用 Codex 操作本地视频创作画布",
-    "longDescription": "连接 cheeser.link 的 qisiTV 画布，读取选区、编排节点、导入素材。插件自动准备并管理本地 MCP；网页需保持打开，项目和素材写入用户选择的本机文件夹。无需 qisiTV 账号。生成须使用网页中配置的 LikeAI，并事先获得费用授权。需要 Node.js 18+。",
+    "longDescription": "连接 cheeser.link 的 qisiTV 画布，读取选区、编排节点、导入素材。首次使用时插件才会下载并校验本机程序。连接期间请保持网页打开，项目和素材写入你选择的本机文件夹。无需 qisiTV 账号。使用网页配置的模型服务生成前，须先确认费用和生成范围。需要 Node.js 18+。",
     "developerName": "qisiTV",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],

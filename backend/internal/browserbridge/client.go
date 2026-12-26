@@ -76,8 +76,12 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// Preserve the read result without exposing the user's configuration path.
+		return Config{}, fmt.Errorf("qisiTV MCP has not started yet; enable qisitv-web in your Agent: %w", os.ErrNotExist)
+	}
 	if err != nil {
-		return Config{}, errors.New("qisiTV MCP has not started yet; enable qisitv-web in your Agent")
+		return Config{}, errors.New("cannot read qisiTV MCP configuration; check local file permissions")
 	}
 	var config Config
 	if json.Unmarshal(data, &config) != nil || len(config.AgentToken) < 32 {

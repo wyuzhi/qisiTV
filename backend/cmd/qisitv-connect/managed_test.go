@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -21,6 +22,53 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"qisitv/backend/internal/browserbridge"
 )
+
+// A client may observe a missing configuration and then be descheduled
+// while another client finishes publishing it. The first observation must
+// keep its meaning, even when the file exists at the time it is handled.
+func TestMissingConfigurationWhileAnotherClientPublishes(t *testing.T) {
+	t.Setenv("QISITV_CONNECT_CONFIG_DIR", t.TempDir())
+	_, missing := browserbridge.LoadConfig()
+	published, err := browserbridge.SaveConfig("http://127.0.0.1:7721")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(missing, os.ErrNotExist) {
+		t.Fatalf("first client lost the missing-file condition: %v", missing)
+	}
+	current, err := browserbridge.LoadConfig()
+	if err != nil || current != published {
+		t.Fatalf("could not reuse the published configuration: %v", err)
+	}
+}
+
+func TestExistingBridgeRejectsUnreadableOrMalformedConfiguration(t *testing.T) {
+	for _, kind := range []string{"directory", "invalid JSON"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("QISITV_CONNECT_CONFIG_DIR", root)
+			config, err := browserbridge.ConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "directory" {
+				err = os.Mkdir(config, 0700)
+			} else {
+				err = os.WriteFile(config, []byte("bad-config-content"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := existingBridge(context.Background(), 0)
+			if err == nil || client != nil || errors.Is(err, os.ErrNotExist) {
+				t.Fatal("existing configuration was treated as missing")
+			}
+			if strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "bad-config-content") {
+				t.Fatal("configuration diagnostic disclosed local details")
+			}
+		})
+	}
+}
 
 func TestMCPColdStartConcurrentClientsAndIdleCleanup(t *testing.T) {
 	if testing.Short() {
@@ -87,8 +135,14 @@ func TestMCPColdStartConcurrentClientsAndIdleCleanup(t *testing.T) {
 		t.Fatalf("fresh service address: %s %v", config.Address, err)
 	}
 	identity, err := browserbridge.NewClient(config).Authenticate(ctx)
-	if err != nil || !identity.Managed {
+	if err != nil || !identity.Managed || identity.Version != browserbridge.Version {
 		t.Fatalf("managed service identity: %+v %v", identity, err)
+	}
+	for i, session := range sessions {
+		info := session.InitializeResult().ServerInfo
+		if info == nil || info.Name != "qisitv-web" || info.Version != browserbridge.ConnectorVersion {
+			t.Fatalf("unexpected MCP build reported by client %d: %+v", i, info)
+		}
 	}
 	list, err := sessions[0].ListTools(ctx, nil)
 	if err != nil {

@@ -71,14 +71,12 @@ func runMCP(ctx context.Context, args []string) error {
 
 func existingBridge(ctx context.Context, port int) (*browserbridge.Client, error) {
 	config, err := browserbridge.LoadConfig()
+	// Another MCP client can publish the file immediately after our read.
+	// Use the original result and let startup discover the shared listener.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		path, pathErr := browserbridge.ConfigPath()
-		if pathErr != nil {
-			return nil, pathErr
-		}
-		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	if port != 0 {

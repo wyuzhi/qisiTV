@@ -45,7 +45,7 @@ func run(ctx context.Context, args []string) error {
 	case "open":
 		return openWebsite(ctx, args)
 	case "version", "--version":
-		fmt.Println("qisitv-connect", browserbridge.Version)
+		fmt.Println("qisitv-connect", browserbridge.ConnectorVersion)
 		return nil
 	case "help", "--help", "-h":
 		fmt.Println("qisitv-connect install-codex Register qisitv-web MCP in Codex (only when you run this command)\nqisitv-connect mcp          Run MCP stdio; the local bridge starts and stops automatically\nqisitv-connect pair-code    Issue a new one-use browser pairing code\nqisitv-connect status       Show connected browser projects\nqisitv-connect call NAME JSON  Call an Agent tool from the terminal\nqisitv-connect serve        Manually run the local bridge for debugging\nqisitv-connect version")
@@ -151,7 +151,7 @@ func serve(ctx context.Context, args []string, managed bool) error {
 		idle = bridge.ManageIdle(ctx, browserbridge.ManagedIdleGrace, browserbridge.ManagedLeaseTTL)
 	} else {
 		code, expiry := bridge.NewPairCode()
-		fmt.Fprintf(os.Stderr, "qisiTV local bridge %s (manual debug mode)\nOpen https://cheeser.link/qisitv/#/local\nPairing code: %s\nValid until: %s (one use)\nKeep this debug window open. Normal Codex use starts this service automatically.\n", browserbridge.Version, code, expiry.Format(time.RFC3339))
+		fmt.Fprintf(os.Stderr, "qisiTV local bridge %s (manual debug mode)\nOpen https://cheeser.link/qisitv/#/agents\nPairing code: %s\nValid until: %s (one use)\nKeep this debug window open. Normal Codex use starts this service automatically.\n", browserbridge.ConnectorVersion, code, expiry.Format(time.RFC3339))
 	}
 	server := &http.Server{Handler: bridge, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	go func() {
