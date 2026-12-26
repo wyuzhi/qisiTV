@@ -19,10 +19,11 @@ class FakeSocket {
     onerror?: () => void;
     onmessage?: (event: { data: string }) => void;
     sent: string[] = [];
+    closeCode?: number;
     constructor(public url: string, public protocols: string[]) { sockets.push(this); }
     send(value: string) { this.sent.push(value); }
     open() { this.readyState = 1; this.onopen?.(); }
-    close(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }
+    close(code = 1006) { this.closeCode = code; this.readyState = 3; this.onclose?.({ code }); }
 }
 beforeEach(() => {
     disconnectBrowserAgent(); sockets.length = 0; storage.clear(); requests.length = 0;
@@ -64,6 +65,27 @@ test("manual disconnect revokes authorization; stale callbacks cannot reset a ne
     expect(getBrowserAgentConnection().status).toBe("disconnected");
     expect(sockets.length).toBe(2);
 });
+test("disconnect immediately rejects old commands and closes the live socket after HTTP revocation fails", async () => {
+    await connectBrowserAgent("test-code");
+    const old = sockets[0];
+    old.open();
+    const sent = old.sent.length;
+    let fail!: () => void;
+    globalThis.fetch = (() => new Promise<Response>((_, reject) => {
+        fail = () => reject(new TypeError("lost revoke response"));
+    })) as unknown as typeof fetch;
+    disconnectBrowserAgent();
+    expect(getBrowserAgentConnection().status).toBe("disconnected");
+    expect(storage.size).toBe(0);
+    expect(old.closeCode).toBeUndefined();
+    old.onmessage?.({ data: JSON.stringify({ id: "stale", operation: "canvas_current" }) });
+    fail();
+    await tick();
+    expect(old.sent.length).toBe(sent);
+    expect(old.closeCode).toBe(4000);
+    expect(getBrowserAgentConnection().canResume).toBe(false);
+});
+
 test("bad pair code creates no socket or stored authorization", async () => {
     globalThis.fetch = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
     await expect(connectBrowserAgent("expired")).rejects.toThrow("配对未成功");

@@ -49,6 +49,7 @@ import { useCanvasHistory } from "./use-canvas-history";
 import { useCanvasPreferences } from "./use-canvas-preferences";
 import { useCanvasProjectActions } from "./use-canvas-project-actions";
 import { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
+import { useCanvasAgentInteraction } from "./use-canvas-agent-interaction";
 import { useCanvasProjectLifecycle } from "./use-canvas-project-lifecycle";
 import { useCanvasProjectGroupSwitcher } from "./use-canvas-project-group-switcher";
 import { useCanvasProjectMediaAndSelection } from "./use-canvas-project-media-and-selection";
@@ -227,6 +228,8 @@ function InfiniteCanvasPage() {
         adoptExternalSnapshot,
         cleanupCanvasFiles,
     });
+
+    useCanvasAgentInteraction(projectId, projectLoaded && !!currentProject && !loadError, selectedNodeIds, viewport, currentProject?.title);
 
     const readLiveCanvasContent = useCallback(() => ({
         nodes: nodesRef.current,

@@ -8,7 +8,7 @@ import {
 } from "@/services/workspace-asset-read";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 
-const canvasRefreshListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined) => void>();
+export { notifyCanvasRefresh, subscribeCanvasRefresh } from "@/services/canvas-workspace-events";
 
 export async function loadCanvasProjectForEditing(
     id: string,
@@ -23,17 +23,6 @@ export async function loadCanvasProjectForEditing(
     if (project?.summaryOnly) throw new Error("画布尚未完整加载，请重试");
     if (project) options.onLoad?.(project);
     return project || undefined;
-}
-
-// 画布内容被其他写入者（远端刷新、任务回写）替换后通知本地编辑器合并。
-export function subscribeCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined) => void) {
-    canvasRefreshListeners.add(listener);
-    return () => { canvasRefreshListeners.delete(listener); };
-}
-
-/** 外部写入已投影到本地存储后，把这次替换交给正在编辑的页面。 */
-export function notifyCanvasRefresh(project: CanvasProject, previous: CanvasProject | undefined) {
-    for (const listener of [...canvasRefreshListeners]) listener(project, previous);
 }
 
 /**

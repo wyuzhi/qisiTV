@@ -30,7 +30,10 @@ function fixture(options: { lostCreateResponse?: boolean; watch?: boolean } = {}
         cancelTask: async (taskId) => ({ ...tasks.find((task) => task.id === taskId)!, status: "cancelled" }),
         applyResult: async (nodes, task, nodeId) => ({ nodes: nodes.map((node) => node.id === nodeId ? { ...node, metadata: { ...node.metadata, content: "saved-result", taskId: task.id, status: "success" } } : node), updated: true, nodeId: nodeId!, node: nodes[0] }),
         importImage: async () => ({ url: "blob:safe", storageKey: "image:local:import", width: 640, height: 480, bytes: 3, mimeType: "image/png" }),
-        importMedia: async () => { throw new Error("unused"); },
+        importMedia: async () => ({
+            url: "blob:clip", storageKey: "video:local:import", width: 1280, height: 720, durationMs: 4800, bytes: 3, mimeType: "video/mp4",
+            preview: { url: "blob:preview", storageKey: "image:local:cover", width: 320, height: 180, bytes: 2, mimeType: "image/jpeg" },
+        }),
         subscribeTasks: options.watch ? (_ids, listener) => { observer = listener; return () => { observer = undefined; }; } : undefined,
     });
     const context: BrowserAgentCommandContext = {
@@ -123,12 +126,26 @@ describe("website local Agent commands", () => {
         const f = fixture();
         await f.call("asset_import", { nodeId: "image", base64: "AQID", mime: "image/png", name: "ref.png", kind: "image" });
         expect(f.state().nodes[0].metadata?.storageKey).toBe("image:local:import");
+        expect(f.state().nodes[0]).toMatchObject({ width: 640, height: 480 });
+        expect(f.state().nodes[0].createdAt).toBeTruthy();
         await f.call("canvas_add_node", { node: { id: "target", type: CanvasNodeType.Video } });
         await f.call("canvas_set_reference", { sourceNodeId: "image", targetNodeId: "target", role: "first-frame" });
         await f.call("canvas_delete_node", { nodeId: "image" });
         expect(f.state().connections).toEqual([]);
         expect(f.state().nodes[0].metadata?.videoStartFrameNodeId).toBeUndefined();
         await expect(f.call("asset_import", { base64: "AQID", mime: "image/png", name: "../secret.png", kind: "image" })).rejects.toThrow("名称");
+    });
+
+    test("imports a video at its fitted ratio with the local poster and rejects injected poster objects", async () => {
+        const f = fixture();
+        await f.call("asset_import", { nodeId: "clip", base64: "AQID", mime: "video/mp4", name: "shot.mp4", kind: "video" });
+        expect(f.state().nodes[0]).toMatchObject({
+            width: 720, height: 405,
+            metadata: { durationMs: 4800, videoPreview: { storageKey: "image:local:cover", width: 320, height: 180 } },
+        });
+        await expect(f.call("canvas_update_node", { nodeId: "clip", patch: { metadata: { videoPreview: { content: "invalid" } } } }))
+            .rejects.toThrow("videoPreview");
+        expect(f.writes()).toBe(1);
     });
 
     test("detects user changes while preparing references and never submits after a conflict", async () => {

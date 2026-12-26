@@ -8,6 +8,8 @@ import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { applyUserSession } from "@/lib/user-session";
 import { getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
+import { initializeBrowserAgentConnection } from "@/services/browser-agent-connection";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { getCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { hydrateLocalModelConfig, isApplyingHydratedModelConfig, shouldPersistHydratedModelConfig } from "@/services/local-model-config-hydrator";
 import { hydrateLocalCanvasProjectsFromBackend } from "@/services/local-workspace-repository";
@@ -65,6 +67,9 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
                 restoreModelConfig: hydrateLocalModelConfig,
             });
             if (isCancelled()) return;
+            // Check for an invitation before the setup route removes it from the hash.
+            // Without a live authorization in this tab this only registers lifecycle listeners.
+            if (isBrowserWorkspace()) initializeBrowserAgentConnection();
             modelConfigReady.current = true;
             setStartupFailure(null);
             setRestoreStatus("ready");

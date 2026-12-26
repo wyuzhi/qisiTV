@@ -154,6 +154,50 @@ test("a canvas is usable without directory support and reports only browser pers
     expect(await hydrateBrowserCanvases()).toBe(false);
 });
 
+test("an Agent commit and editor autosave share one directory acknowledgement for the same document", async () => {
+    projects = [project("script")];
+    folder = { ...folder, supported: true, ready: true, status: "ready", rootName: "Shots" };
+    let duringAcknowledgement: Promise<void> | undefined;
+    flush = async () => {
+        if (projects[0].revision === 7 && !duringAcknowledgement) duringAcknowledgement = persistBrowserCanvas("script");
+    };
+    const first = persistBrowserCanvas("script");
+    expect(persistBrowserCanvas("script")).toBe(first);
+    await first;
+    expect(duringAcknowledgement).toBe(first);
+    expect(writes).toHaveLength(1);
+    expect(projects[0].revision).toBe(7);
+});
+
+test("coalescing never hides an edit, a draft binding or a failed directory write", async () => {
+    projects = [{ ...project("draft"), browserDraftOnly: true }];
+    folder = { ...folder, supported: true, ready: true, status: "ready", rootName: "Shots" };
+    const cache = persistBrowserCanvas("draft");
+    const bind = persistBrowserCanvas("draft", { bindDraft: true });
+    expect(bind).not.toBe(cache);
+    await Promise.all([cache, bind]);
+    expect(writes).toHaveLength(1);
+    expect(projects[0].browserDraftOnly).toBeUndefined();
+    let edited: Promise<void> | undefined;
+    write = async (saved) => {
+        if (!edited) {
+            projects = [{ ...projects[0], title: "手动改名" }];
+            edited = persistBrowserCanvas("draft");
+        }
+        return { revision: (saved.revision ?? 0) + 1, directoryName: "draft" };
+    };
+    await persistBrowserCanvas("draft");
+    await edited;
+    expect(writes.map(({ project }) => project.title)).toEqual(["网页草稿", "网页草稿", "手动改名"]);
+    expect(projects[0].revision).toBe(9);
+    write = async () => { throw new Error("disk full"); };
+    const failures = await Promise.allSettled([persistBrowserCanvas("draft"), persistBrowserCanvas("draft")]);
+    expect(failures.map(result => result.status)).toEqual(["rejected", "rejected"]);
+    expect(writes).toHaveLength(4);
+    expect(projects[0].revision).toBe(9);
+    expect(progress.get("browser-test\0draft")?.phase).toBe("error");
+});
+
 test("a real directory acknowledgement advances revision without overwriting newer live edits", async () => {
     projects = [project("folder")];
     folder = { ...folder, supported: true, ready: true, status: "ready", rootName: "Projects" };

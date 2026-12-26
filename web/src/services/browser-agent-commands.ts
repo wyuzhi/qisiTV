@@ -3,7 +3,8 @@ import { useConfigStore, encodeChannelModel, likeAIWorkspaceConfig, type AiConfi
 import { syncLocalCanvasProjectToBackend } from "@/services/local-workspace-repository";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { createGenerationTask, listGenerationTasks, queryGenerationTask, cancelGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
-import { publishCanvasRefresh } from "@/services/canvas-workspace-events";
+import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { notifyCanvasRefresh } from "@/services/canvas-workspace-events";
 import { uploadImage } from "@/services/image-storage";
 import { uploadMediaFile } from "@/services/file-storage";
 import { applyGenerationTaskResultToNodes, generationTaskNodeId, imageMetadata, videoMetadata, audioMetadata } from "@/lib/canvas/canvas-generation-task-sync";
@@ -105,7 +106,8 @@ function newNode(input: unknown): CanvasNodeData {
     const type = string(data.type, "节点类型");
     if (!["text", "image", "video", "audio"].includes(type)) fail("invalid_arguments", "仅支持文字、图片、视频和音频节点");
     const { id: requestedId, type: _, ...patch } = data;
-    return patchNode({ id: requestedId === undefined ? crypto.randomUUID() : id(requestedId, "node.id"), type: type as CanvasNodeType, title: type, position: { x: 0, y: 0 }, width: 320, height: type === "audio" ? 120 : 240, metadata: { status: "idle" } }, patch);
+    const now = new Date().toISOString();
+    return patchNode({ createdAt: now, updatedAt: now, id: requestedId === undefined ? crypto.randomUUID() : id(requestedId, "node.id"), type: type as CanvasNodeType, title: type, position: { x: 0, y: 0 }, width: 320, height: type === "audio" ? 120 : 240, metadata: { status: "idle" } }, patch);
 }
 function requireNode(project: CanvasProject, nodeId: string) {
     const node = project.nodes.find((item) => item.id === nodeId);
@@ -191,7 +193,7 @@ const defaults: Dependencies = {
         const previous = useCanvasStore.getState().projects.find((item) => item.id === project.id);
         // The active editor has its own immediate refs; notify it before replacing
         // the cached document so same-field edits can reject this command.
-        publishCanvasRefresh(project, previous);
+        notifyCanvasRefresh(project, previous);
         useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => item.id === project.id ? project : item) }));
     },
     config: () => likeAIWorkspaceConfig(useConfigStore.getState().config),
@@ -303,6 +305,7 @@ export function createBrowserAgentCommandExecutor(deps: Dependencies = defaults)
         checkRevision(project, args.baseRevision);
         await writable(context, project.id);
         let operations: unknown;
+        let importedPreview: CanvasNodeMetadata["videoPreview"];
         switch (operation) {
             case "canvas_add_node": operations = [{ op: "add", node: args.node }]; break;
             case "canvas_update_node": operations = [{ op: "update", nodeId: args.nodeId, patch: args.patch }]; break;
@@ -328,12 +331,26 @@ export function createBrowserAgentCommandExecutor(deps: Dependencies = defaults)
                 if (bytes.length > 32 * 1024 * 1024) fail("asset_too_large", "Agent 导入单个素材不能超过 32 MiB，请从网页导入大文件");
                 const file = new File([new Uint8Array(bytes)], name, { type: mime });
                 const uploaded = kind === "image" ? await deps.importImage(file) : await deps.importMedia(file, kind);
-                const metadata = kind === "image" ? imageMetadata(uploaded as Awaited<ReturnType<typeof uploadImage>>) : kind === "video" ? videoMetadata(uploaded) : audioMetadata(uploaded);
-                operations = [{ op: "add", node: { id: args.nodeId || crypto.randomUUID(), type: kind, title: args.title || name, position: args.position || { x: 0, y: 0 }, metadata: { ...metadata, nodeRole: "result", resultOrigin: "imported" } } }]; break;
+                const { videoPreview, ...metadata } = kind === "image" ? imageMetadata(uploaded as Awaited<ReturnType<typeof uploadImage>>) : kind === "video" ? videoMetadata(uploaded) : audioMetadata(uploaded);
+                // Use the same fitted dimensions as a manual drop. Otherwise the first
+                // decoded frame silently resizes the node and invalidates the revision.
+                const size = metadata.naturalWidth && metadata.naturalHeight
+                    ? fitNodeSize(metadata.naturalWidth, metadata.naturalHeight) : {};
+                importedPreview = videoPreview;
+                operations = [{ op: "add", node: {
+                    id: args.nodeId || crypto.randomUUID(), type: kind, title: args.title || name, position: args.position || { x: 0, y: 0 },
+                    ...size, metadata: { ...metadata, nodeRole: "result", resultOrigin: "imported" },
+                } }];
+                break;
             }
             default: fail("unknown_operation", "不支持的 Agent 操作");
         }
         const next = planBrowserAgentBatch(project, operations);
+        // Only the local importer may supply the preview, never an arbitrary nested MCP patch.
+        if (importedPreview) {
+            const added = next.nodes[next.nodes.length - 1];
+            added.metadata = { ...added.metadata, videoPreview: importedPreview };
+        }
         const saved = await commit(project, next, context);
         return { project: publicValue(saved) };
     };

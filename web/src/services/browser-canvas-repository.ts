@@ -8,7 +8,13 @@ import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from 
 import { useCanvasHistoryStore, type DeletedCanvasHistoryItem } from "@/stores/canvas/use-canvas-history-store";
 import { projectSyncProgress, useSyncProgressStore } from "@/stores/use-sync-progress-store";
 
-const saves = new Map<string, Promise<void>>();
+type PendingSave = {
+    completion: Promise<void>;
+    snapshot: CanvasProject | null;
+    selection?: number;
+    bindDraft: boolean;
+};
+const saves = new Map<string, PendingSave>();
 const deleting = new Set<string>();
 
 function assertOwner(scope: string) {
@@ -38,6 +44,15 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
     const selection = getProjectFolderState().selectionVersion;
     const assertSelection = () => assertBrowserSelection(scope, selection);
     const key = `${scope}\0${id}`;
+    const pending = saves.get(key);
+    const snapshot = useCanvasStore.getState().openProject(id);
+    const bindDraft = options.bindDraft === true;
+    // A live Agent update also wakes the editor's autosave. Share its acknowledgement
+    // only for the exact same immutable document and directory operation. A later edit
+    // or an explicit draft binding must still queue behind the current write.
+    if (pending && snapshot && pending.snapshot === snapshot && pending.selection === selection
+        && pending.bindDraft === bindDraft && !deleting.has(key) && isBrowserWorkspace()) return pending.completion;
+
     const writeSnapshot = async () => {
         assertSelection();
         if (deleting.has(key)) throw new Error("网页画布正在删除");
@@ -66,6 +81,8 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
             const live = readBrowserCanvas(id);
             if (!live || (live.revision ?? 0) !== (project.revision ?? 0)) throw new Error("保存期间画布版本已改变，请重新打开项目。");
             const acknowledged = { ...live, browserDraftOnly: undefined, revision: saved.revision };
+            const currentSave = saves.get(key);
+            if (currentSave?.completion === tail && live === project) currentSave.snapshot = acknowledged;
             useCanvasStore.setState((state) => ({ projects: state.projects.map((current) => current === live ? acknowledged : current) }));
             await flushCanvasStorePersistence();
             assertSelection();
@@ -77,20 +94,20 @@ export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean 
         }
         return true;
     };
-    const run = (saves.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const run = (pending?.completion ?? Promise.resolve()).catch(() => undefined).then(async () => {
         // Only retry a successfully committed but superseded local snapshot.
         // No write error or provider request is retried by this loop.
         for (let attempt = 0; attempt < 3; attempt++) {
             if (await writeSnapshot()) return;
-            if (saves.get(key) !== tail) return;
+            if (saves.get(key)?.completion !== tail) return;
         }
         throw new Error("画布仍在编辑，请稍后保存最新修改。");
     });
     const tail = run.catch((error: unknown) => {
         if (selection === getProjectFolderState().selectionVersion) useSyncProgressStore.getState().setProjectProgress(id, { phase: "error", storageTarget: undefined, message: error instanceof Error ? error.message : "网页画布保存失败" }, scope);
         throw error;
-    }).finally(() => { if (saves.get(key) === tail) saves.delete(key); });
-    saves.set(key, tail);
+    }).finally(() => { if (saves.get(key)?.completion === tail) saves.delete(key); });
+    saves.set(key, { completion: tail, snapshot, selection, bindDraft });
     return tail;
 }
 
@@ -188,7 +205,7 @@ export async function deleteBrowserCanvases(ids: readonly string[], recordHistor
         deleting.add(key);
         try {
             assertBrowserSelection(scope, selection);
-            await saves.get(key)?.catch(() => undefined);
+            await saves.get(key)?.completion.catch(() => undefined);
             assertBrowserSelection(scope, selection);
             const project = readBrowserCanvas(id);
             if (!project) continue;

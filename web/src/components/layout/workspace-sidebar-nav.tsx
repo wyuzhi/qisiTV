@@ -268,7 +268,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const slug = rawSlug === "project" || rawSlug === "projects" ? "canvas" : ["launch", "home", "create"].includes(rawSlug) ? "new" : rawSlug;
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
     const activeId = matchedPluginNav ? matchedPluginNav.payload.id : isCanvasEditorPath(pathname) ? "" : slug;
-    const settingsActive = settingsOpen || slug === "settings" || slug === "agents";
+    const settingsActive = settingsOpen || slug === "settings";
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const [scrollState, setScrollState] = useState({ hasTopFade: false, hasBottomFade: false });

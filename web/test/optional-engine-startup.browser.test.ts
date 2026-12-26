@@ -88,10 +88,10 @@ test("a fresh engine-capable website opens the browser namespace without contact
     } finally { await context.close(); }
 }, 30000);
 
-test("legacy browser bridge invitations remain browser-owned", async () => {
+for (const setup of ["local", "agents"]) test(`browser bridge invitations at /${setup} remain browser-owned`, async () => {
     const context = await contextWithDocuments();
     try {
-        const page = await started(context, "#/local?pair=LEGACY-123");
+        const page = await started(context, `#/${setup}?pair=LEGACY-123`);
         expect(await page.locator("body").getAttribute("data-scope")).toBe("local");
         expect(page.url()).toContain("pair=LEGACY-123");
         expect(requests).toEqual([]);

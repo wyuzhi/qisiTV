@@ -17,6 +17,8 @@ beforeAll(async () => {
             export async function hydrateLocalCanvasProjectsFromBackend() {
                 window.backendHydrateScopes.push(getActiveUserScope());
             }`,
+        // The desktop lifecycle must never start the browser MCP transport or its generation modules.
+        "@/services/browser-agent-connection": "export function initializeBrowserAgentConnection() { window.browserAgentStarted = true; }",
         "@/services/appearance-bootstrap": "export async function bootstrapAppearance() {}",
         "@/services/api/workspace": `import { configureSameOriginDesktopFallback } from "@/services/desktop-runtime";
             export async function getWorkspaceBootstrap() {
@@ -334,6 +336,7 @@ test("desktop boot failure avoids importing application stores, prevents cross-s
 
         expect(await page.evaluate(() => (window as any).applicationMountedCount)).toBe(1);
         expect(await page.evaluate(() => (window as any).retryCalls)).toBe(1);
+        expect(await page.evaluate(() => (window as any).browserAgentStarted)).toBeUndefined();
         expect(await page.evaluate(() => localStorage.getItem("infinite-canvas:active-user-scope"))).toBe("canonical-win10-workspace");
         expect(await page.evaluate(() => (window as any).backendHydrateScopes)).toEqual(["canonical-win10-workspace"]);
         expect(await page.evaluate(() => (window as any).appliedSessions)).toEqual(["canonical-win10-workspace"]);
