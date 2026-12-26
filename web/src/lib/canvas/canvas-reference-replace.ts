@@ -57,6 +57,8 @@ export function migrateCanvasNodeReferenceMetadata(
         if (!replacement?.isImage) patch.videoMiddleFrameTime = undefined;
         changed = true;
     }
+    const linked = remapOrDrop(metadata.referenceNodeIds, Boolean(replacement?.isMediaOrCharacter));
+    if (linked) patch.referenceNodeIds = linked.length ? linked : undefined;
     const nextOrder = remapOrDrop(metadata.videoReferenceOrder, Boolean(replacement?.isMediaOrCharacter));
     if (nextOrder) patch.videoReferenceOrder = nextOrder;
     const nextAudioOnly = remapOrDrop(metadata.videoAudioOnlyNodeIds, Boolean(replacement?.isVideo));
@@ -75,6 +77,7 @@ function hasReferenceMetadataToClean(metadata: CanvasNodeData["metadata"] | unde
         || metadata.videoStartFrameNodeId
         || metadata.videoEndFrameNodeId
         || metadata.videoMiddleFrameNodeId
+        || metadata.referenceNodeIds?.length
         || metadata.videoReferenceOrder?.length
         || metadata.videoAudioOnlyNodeIds?.length
         || (metadata.workflowKind === "shot" && metadata.referenceAssetNodeIds?.length),

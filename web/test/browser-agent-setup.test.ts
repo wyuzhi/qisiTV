@@ -15,3 +15,30 @@ test("agent instructions keep the requested order and distinguish the marketplac
     expect(buildAgentInstallationPrompt("codex")).toContain("codex plugin add qisitv@qisitv");
     expect(buildAgentInstallationPrompt("antigravity")).toContain("agy mcp add qisitv-web --");
 });
+
+test("first-time setup limits the checkout and preserves an installed Codex marketplace", () => {
+    const repo = "https://github.com/wyuzhi/qisiTV.git";
+    for (const client of AGENT_CLIENTS) {
+        const prompt = buildAgentInstallationPrompt(client.id);
+        expect(prompt.match(/https:\/\/github\.com\/wyuzhi\/qisiTV\.git/g)).toHaveLength(1);
+        if (client.id === "codex") {
+            expect(prompt).toContain("codex plugin marketplace upgrade qisitv");
+            expect(prompt).toContain(`codex plugin marketplace add ${repo} --ref main --sparse .agents/plugins --sparse plugins/qisitv`);
+            expect(prompt).not.toContain("git clone");
+        } else {
+            const steps = [
+                `git clone --depth 1 --filter=blob:none --no-checkout --branch main ${repo} qisitv-mcp`,
+                'git -C qisitv-mcp sparse-checkout set --no-cone "plugins/qisitv/"',
+                "git -C qisitv-mcp checkout main",
+                "node plugins/qisitv/scripts/prepare.mjs --json",
+            ];
+            let last = -1;
+            for (const step of steps) {
+                const at = prompt.indexOf(step);
+                expect(at).toBeGreaterThan(last);
+                last = at;
+            }
+            expect(prompt).not.toContain("codex plugin");
+        }
+    }
+});

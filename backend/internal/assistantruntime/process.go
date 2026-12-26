@@ -21,7 +21,8 @@ import (
 	"qisitv/backend/internal/localipc"
 )
 
-const defaultReadyTimeout = 20 * time.Second
+// DefaultReadyTimeout bounds cold startup for a managed assistant process.
+const DefaultReadyTimeout = 20 * time.Second
 
 // childProcess 绑定单次启动的子进程句柄与显式生命周期标记，防止迟退出的旧进程
 // 误判为新进程崩溃，也消除 health 通过到 endpoint 公布之间的窄窗口竞态。
@@ -416,7 +417,7 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 	s.mu.Unlock()
 
 	if timeout <= 0 {
-		timeout = defaultReadyTimeout
+		timeout = DefaultReadyTimeout
 	}
 	if err := waitChildReady(ctx, baseURL, listenPipe, nonce, token, timeout, owned.done); err != nil {
 		s.mu.Lock()

@@ -38,6 +38,7 @@ describe("Bug 6: first/last frame removal & stale edge cleanup", () => {
                 videoStartFrameNodeId: "img-1",
                 videoEndFrameNodeId: "img-2",
                 videoReferenceOrder: ["img-1", "img-2"],
+                referenceNodeIds: ["img-1", "img-2"],
             },
         };
         const previousConnections: CanvasConnection[] = [
@@ -51,6 +52,8 @@ describe("Bug 6: first/last frame removal & stale edge cleanup", () => {
         expect(updatedVideo?.metadata?.videoStartFrameNodeId).toBe("img-1");
         expect(updatedVideo?.metadata?.videoEndFrameNodeId).toBeUndefined();
         expect(updatedVideo?.metadata?.videoReferenceOrder).toEqual(["img-1"]);
+        expect(updatedVideo?.metadata?.referenceNodeIds).toEqual(["img-1"]);
+        expect(video.metadata?.referenceNodeIds).toEqual(["img-1", "img-2"]);
 
         // Config-backed topology: Video -> Config, img1 -> Config, img2 -> Config.
         const configNode: CanvasNodeData = {

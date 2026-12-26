@@ -306,7 +306,7 @@ func (h *Host) readyTimeout() time.Duration {
 	if h != nil && h.opts.ReadyTimeout > 0 {
 		return h.opts.ReadyTimeout
 	}
-	return defaultReadyTimeout
+	return DefaultReadyTimeout
 }
 
 // TestingUseOwnedEndpoint injects a loopback child for handler tests. Production

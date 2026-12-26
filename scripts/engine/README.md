@@ -43,6 +43,13 @@ The Node source directory must contain the exact staged `bin/node` and its full
 shipped Pi packages.
 Other npm package notices remain beside their installed package files.
 
+The output directory must support hard links. The packager creates the image in
+a private staging directory on the same volume. It verifies the image, then
+publishes the checksum and installer without overwriting existing files. A busy
+device or resource during image creation triggers at most two retries with a
+fresh file. Verification, signing and disk space failures stop the build.
+Use a fresh output directory when restarting a failed package build.
+
 The packager never overwrites an existing App or DMG. Ad-hoc signing is the
 default and is **not Apple notarization**. A Developer ID identity may be supplied
 explicitly, but notarization is a separate release step. Media binary hashes are

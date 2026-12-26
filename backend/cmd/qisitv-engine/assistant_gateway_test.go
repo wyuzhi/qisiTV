@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"qisitv/backend/internal/assistantruntime"
 	"qisitv/backend/internal/bootstrap"
 	"qisitv/backend/internal/browserbridge"
 )
@@ -192,9 +193,11 @@ func TestPairedWebAssistantToolPersistsProjectFolder(t *testing.T) {
 	if status, raw := request("PUT", "/engine/api/canvas-projects/web-assistant", `{"project":{"id":"web-assistant","title":"Web assistant fixture","revision":0,"nodes":[],"connections":[]}}`); status != 200 {
 		t.Fatal("canvas creation failed", status, string(raw))
 	}
-	// The web composer checks status before dispatch. This also starts the host
-	// on demand when the engine's first attempt to warm it up timed out.
-	for attempt := 1; ; attempt++ {
+	// A cold host may still be loading its modules after ten seconds. Only
+	// host_starting is transient here. Use the supervisor's real startup
+	// deadline and keep all admission, tool and persistence checks below.
+	readyDeadline := time.Now().Add(assistantruntime.DefaultReadyTimeout)
+	for {
 		status, raw := request("GET", "/engine/api/assistant/status", "")
 		var health struct {
 			Data struct {
@@ -208,7 +211,7 @@ func TestPairedWebAssistantToolPersistsProjectFolder(t *testing.T) {
 		if health.Data.Available {
 			break
 		}
-		if health.Data.Reason != "host_starting" || attempt >= 20 {
+		if health.Data.Reason != "host_starting" || !time.Now().Before(readyDeadline) {
 			t.Fatal("assistant did not become ready", health.Data.Reason)
 		}
 		time.Sleep(500 * time.Millisecond)

@@ -65,15 +65,17 @@ qisiTV 同时提供项目库、个人资产库、异步任务、模型渠道和�
 
 需要创作助手、工作流或原生媒体处理时，再从「本机引擎」连接；安装包按需下载。网页与引擎工作区分别保存，切换会重新加载，失联不自动切换写入者。引擎项目需连接引擎后打开；完整备份同时保留项目目录和引擎数据目录。网页版本 `VERSION` 与可选引擎安装包版本 `ENGINE_VERSION` 独立，网页更新不要求重装未改变的引擎。
 
-需要外部 Agent 时，在网页的「Agent」页选择 Codex、WorkBuddy、Claude Desktop / Code、OpenClaw、Hermes、Antigravity、CodeBuddy、Cursor、VS Code 或通用 MCP，生成独立授权的 `qisitv` 配置并合并到客户端原配置。Agent 与引擎必须运行在同一台电脑。`qisitv-connect open` 可独立启动和配对，不要求先安装 MCP。旧 `qisitv-web` 在新版引擎模式只负责启动、配对和会话发现；旧画布工具会要求改用原生 `qisitv`，不会写入另一份浏览器项目。
+操作**网页画布**时，打开 [qisiTV MCP](https://cheeser.link/qisitv/#/agents)，选择 Codex、WorkBuddy 或其他本机客户端。首次按「复制安装指令」操作。装好后，在新对话中粘贴「复制连接指令」的内容，打开返回的链接，选择项目文件夹并确认连接。工具名为 `qisitv-web`。先用「复制试用指令」添加文字节点，无需调用生成模型。点击画布顶部的保存状态可以断开连接。
+
+操作**本机引擎项目**时，在「qisiTV MCP」页底部打开「本机引擎 MCP 设置」，为客户端生成独立授权的 `qisitv` 配置并合并到原配置。Agent 与引擎必须运行在同一台电脑。`qisitv-connect open` 可独立启动和配对，不要求先安装 MCP。旧 `qisitv-web` 在新版引擎模式只负责启动、配对和会话发现；旧画布工具会要求改用原生 `qisitv`，不会写入另一份浏览器项目。
 
 <details>
-<summary>用过旧版 qisitv-web？查看升级步骤</summary>
+<summary>从网页画布改用本机引擎时查看迁移步骤</summary>
 
 1. 在用过的 Agent 客户端中停用旧 `qisitv-web` 连接，并关闭手动启动旧连接器的终端窗口。
 2. 等待约 30 秒，让旧服务退出；如果上次异常退出，可能需要约 75 秒。
 3. 打开新版 qisiTV 本机引擎，按网页提示完成连接。
-4. 在网页的「qisiTV MCP」页选择自己的 Agent，按页面提示配置新的 `qisitv` 连接。
+4. 在本机引擎工作区的 MCP 设置页选择自己的 Agent，按页面提示配置新的 `qisitv` 连接。
 
 </details>
 

@@ -303,3 +303,42 @@ export function findNonOverlappingNodeCenter(
     const maxRight = Math.max(...obstacles.map((node) => node.position.x + node.width));
     return { x: Math.round(maxRight + gap + width / 2), y: Math.round(center.y) };
 }
+
+export type AgentCanvasView = { x: number; y: number; k: number; width: number; height: number };
+
+/** Place only new unpositioned nodes. Sweep free rows in screen order before
+ * falling back to the standard expanding search on a full or inactive canvas. */
+export function placeAgentNode(nodes: CanvasNodeData[], size: { width: number; height: number }, view?: AgentCanvasView): Position {
+    const gap = 48;
+    const { width, height } = size;
+    const centered = { x: width / 2, y: height / 2 };
+    if (view && Number.isFinite(view.k) && view.k > 0 && Number.isFinite(view.x) && Number.isFinite(view.y) && view.width > 0 && view.height > 0) {
+        centered.x = (view.width / 2 - view.x) / view.k;
+        centered.y = (view.height / 2 - view.y) / view.k;
+        // Keep the header, the node title and the bottom toolbar clear. On
+        // small screens center an oversized item along the constrained axis.
+        const left = Math.min((36 - view.x) / view.k, centered.x - width / 2);
+        const top = Math.min((136 - view.y) / view.k, centered.y - height / 2);
+        const right = Math.max((view.width - 36 - view.x) / view.k, left + width);
+        const bottom = Math.max((view.height - 84 - view.y) / view.k, top + height);
+        const nearby = nodes.filter(n => n.position.x < right + gap && n.position.x + n.width + gap > left
+            && n.position.y < bottom + gap && n.position.y + n.height + gap > top).sort((a, b) => a.position.x - b.position.x);
+        let y = top;
+        for (let row = 0; row < 64 && y + height <= bottom; row++) {
+            let x = left;
+            let next = Infinity;
+            for (const n of nearby) {
+                if (n.position.x >= x + width + gap) break;
+                const edge = n.position.y + n.height + gap;
+                if (edge <= y || n.position.y >= y + height + gap || n.position.x + n.width + gap <= x) continue;
+                next = Math.min(next, edge);
+                x = n.position.x + n.width + gap;
+                if (x + width > right) break;
+            }
+            if (x + width <= right) return { x, y };
+            y = next;
+        }
+    }
+    const free = findNonOverlappingNodeCenter(centered, size, nodes, gap);
+    return { x: free.x - width / 2, y: free.y - height / 2 };
+}

@@ -1,4 +1,21 @@
-MIT License
+qisiTV licensing
+================
+
+Historical MIT material and independent qisiTV contributions remain under
+the MIT License below. It does not override the license of later upstream
+additions or third-party components.
+
+Starting with qisiTV v1.5.17, selected additions adapted from BeefTV commit
+8a14a160afa4e248eddaf966857b920038a15e64, and in the 2.0 web-engine integration
+the additions from BeefTV v2.0.3 (e13263c948fbbada3724442fc2c9ee6aaea6cfa2),
+are covered by Part A of the
+BeefTV Source Available License 1.0, reproduced in full in
+licenses/BeefTV-Source-Available-1.0.txt. See NOTICE and
+docs/upstream-sync-20261024.md and docs/design/web-feature-parity.md for provenance.
+Those portions are not offered under MIT. Separate deployment permissions
+do not grant downstream recipients broader rights unless expressly stated.
+
+MIT License (historical material and independent qisiTV contributions)
 
 Copyright (c) 2026 @beefnoode and BeefTV contributors
 Copyright (c) 2026 basketikun
@@ -13,6 +30,51 @@ furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Open Storyboard Canvas notice (reproduced verbatim from
+https://github.com/ganbo-gab/open-storyboard-canvas/blob/b7b05ff920b830b0e97744757ef0e41e956bb4e3/LICENSE
+for web/src/lib/canvas/camera-prompt-library.ts, ported via ddcat-ai/open-ai-canvas):
+
+MIT License
+
+Open Storyboard Canvas additions:
+Copyright (c) 2026 ganbo-gab and contributors
+
+Original project attribution:
+Storyboard-Copilot by henjicc / 痕继痕迹
+https://github.com/henjicc/Storyboard-Copilot
+
+This project is based on the original Storyboard-Copilot project. The original
+author has granted written chat authorization to continue development and open
+source publication on the condition that the original author name and original
+project link are retained. See NOTICE and
+docs/legal/upstream-author-authorization-2026-05-31.jpg for the attribution
+record.
+
+The MIT terms below apply to the new original code and resources in this
+repository to the extent ganbo-gab and contributors own the rights to license
+those contributions.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice, this permission notice, and the original project
+attribution above shall be included in all copies or substantial portions of
+the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

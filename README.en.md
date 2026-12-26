@@ -29,17 +29,19 @@ The engine reuses the upstream workspace, task queue, assistant host and media A
 
 ## External Agents
 
-On the website's Agent page, choose Codex, WorkBuddy, Claude Desktop / Code, OpenClaw, Hermes, Antigravity, CodeBuddy, Cursor, VS Code or a generic stdio client. Generate a scoped `qisitv` MCP configuration and merge it into the client's existing configuration. The Agent and engine must run on the same computer.
+For a **browser canvas**, open [qisiTV MCP](https://cheeser.link/qisitv/#/agents) in desktop Chrome or Edge and choose Codex, WorkBuddy or another local MCP client. Copy the installation instructions into a local Agent once. Start a new conversation, paste the connection instructions and open the link the Agent returns. Choose a dedicated project folder and confirm the connection. Try the sample text-node prompt with `qisitv-web` before using a generation model. Open the save status at the top of the canvas to disconnect.
+
+For a **local engine project**, choose **本机引擎 MCP 设置** at the bottom of the qisiTV MCP page. Generate a scoped `qisitv` configuration and merge it into the existing client configuration. The Agent and engine must run on the same computer.
 
 `qisitv-connect open` starts and pairs the engine without requiring MCP first. In native engine mode, the older `qisitv-web` MCP is only a startup, pairing and session-discovery helper. Its old canvas tools refuse writes and direct users to the native `qisitv` configuration.
 
 <details>
-<summary>Previously used qisitv-web? Upgrade steps</summary>
+<summary>Moving a browser project to the local engine</summary>
 
 1. Disable the old `qisitv-web` connection in each Agent client you used, and close any terminal running the old connector manually.
 2. Wait about 30 seconds for the old service to exit. After an abnormal exit, this may take about 75 seconds.
 3. Open the new qisiTV local engine and follow the website's connection prompts.
-4. Select your Agent on the website's **qisiTV MCP** page and follow its instructions to configure the new `qisitv` connection.
+4. Select your Agent in the local engine MCP settings and follow its instructions to configure the new `qisitv` connection.
 
 </details>
 

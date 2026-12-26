@@ -1,8 +1,9 @@
 import { App, Button, Popover } from "antd";
-import { CheckCircle2, CircleAlert, Monitor, LoaderCircle, Undo2 } from "lucide-react";
+import { CheckCircle2, CircleAlert, Monitor, LoaderCircle, Plug, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
+import { disconnectBrowserAgent, getBrowserAgentConnection, subscribeBrowserAgentConnection } from "@/services/browser-agent-connection";
 import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { getProjectFolderState, subscribeProjectFolderState, type ProjectFolderState } from "@/services/browser-project-folder";
 import { engineRequest, getEngineSession } from "@/services/engine-session";
@@ -63,6 +64,10 @@ export function browserFolderSyncView(view: CanvasSyncStatusView, progress: Pick
                 : "关闭隐私窗口或清理网站数据可能丢失草稿。请先点击「下载当前内容」，将画布和素材一起备份。",
         };
     }
+    if (folder.status === "permission-required") return {
+        label: "文件夹需重新授权", tone: "failed", detail: "项目文件夹的访问权限已失效。",
+        note: "请重新授权原文件夹，再确认画布已保存。已有文件仍在本机，暂时不要清除网站数据。",
+    };
     if (!folder.supported) return { label: "网页画布 · 暂存待确认", tone: "saving", detail: "尚未确认浏览器已保存本次内容。", note: "请等待保存完成，关闭窗口前可下载当前内容。" };
     return { label: "网页画布 · 文件夹保存待确认", tone: "saved", detail: "尚未确认本次内容已写入项目文件夹。", note: folder.ready ? "请等待保存完成；暂时不要清理网站数据。" : "基础画布可继续使用。需要长期保存时，选择本机项目文件夹。" };
 }
@@ -76,6 +81,9 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
     const [statusOpen, setStatusOpen] = useState(false);
     const engine = isEngineWebsite();
     const browser = isBrowserWorkspace();
+    const agent = useSyncExternalStore(subscribeBrowserAgentConnection, getBrowserAgentConnection, getBrowserAgentConnection);
+    const agentStatus = !browser ? "" : agent.status === "connected" ? "Agent 已连接"
+        : agent.status === "reconnecting" ? "Agent 重连中" : agent.canResume ? "Agent 已断线" : "";
     const browserFolder = useSyncExternalStore(subscribeProjectFolderState, getProjectFolderState);
     const folder = useQuery({
         queryKey: ["engine-project-folder", getEngineSession()?.sessionId, projectId],
@@ -174,8 +182,8 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
     // Browser and engine users need the storage target even after a save.
     const showSaveStatus = browser || engine || !localOnly || view.tone === "failed";
     useEffect(() => { if (!showSaveStatus) setStatusOpen(false); }, [showSaveStatus]);
-    const label = view.label;
-    const tooltip = view.diskFolder ? `${view.label} · ${view.diskFolder}` : label;
+    const label = agentStatus ? `${view.label} · ${agentStatus}` : view.label;
+    const tooltip = view.diskFolder ? `${label} · ${view.diskFolder}` : label;
     const run = async (operation: () => Promise<unknown>) => {
         setBusy(true);
         try {
@@ -258,9 +266,17 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                     <div className="max-w-80 space-y-3" data-canvas-no-zoom>
                         <p role="status" className="text-sm">{view.detail}</p>
                         {view.note ? <p className="text-xs text-muted-foreground">{view.note}</p> : null}
+                        {agentStatus ? <div className="space-y-2 border-y border-border py-2">
+                            <p role="status" className="text-xs leading-5">{agent.message}</p>
+                            {agent.activeCommands > 0 ? <p className="text-xs leading-5">正在执行指令。断开连接不会取消已提交的操作。</p> : null}
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button size="small" onClick={disconnectBrowserAgent}>断开连接</Button>
+                                <Link to="/agents" className="text-xs underline underline-offset-2">管理 Agent</Link>
+                            </div>
+                        </div> : null}
                         <div className="flex flex-wrap gap-2">
                             {engine ? <Link to="/engine"><Button size="small">查看项目文件夹</Button></Link> : null}
-                            {browser && browserFolder.supported ? <Link to="/local"><Button size="small">{browserFolder.ready ? "查看项目文件夹" : "选择项目文件夹"}</Button></Link> : null}
+                            {browser && browserFolder.supported ? <Link to="/local"><Button size="small">{browserFolder.status === "permission-required" ? "重新授权文件夹" : browserFolder.ready ? "查看项目文件夹" : "选择项目文件夹"}</Button></Link> : null}
                             {view.action === "retry-save" ? <Button size="small" type="primary" loading={busy} onClick={() => void run(() => syncLocalCanvasProjectToBackend(projectId))}>重试保存</Button> : null}
                             <Button
                                 size="small"
@@ -334,7 +350,11 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                     aria-label={`画布保存状态：${label}`}
                     icon={browser && view.tone === "saved" && !view.diskFolder ? <Monitor className="size-3.5" /> : syncStatusIcon(view.tone)}
                 >
-                    <span className="canvas-sync-status-label text-xs">{label}</span>
+                    <span className="canvas-sync-status-label text-xs">{view.label}</span>
+                    {agentStatus ? <span className="inline-flex shrink-0 items-center gap-1 text-xs">
+                        <Plug className="size-3.5" aria-hidden />
+                        <span className="hidden lg:inline">{agentStatus}</span>
+                    </span> : null}
                 </Button>
             </Popover> : null}
         </>

@@ -26,6 +26,10 @@ test("浏览器暂存与项目目录落盘分别确认，不把目录选择或�
     expect(browserFolderSyncView(view, { phase: "done", storageTarget: "project-folder" }, unselected, "canvas").label).not.toBe("已写入项目文件夹");
     expect(browserFolderSyncView(view, undefined, folder, "canvas").label).not.toBe("已写入项目文件夹");
     expect(browserFolderSyncView(canvasSyncStatusView({ phase: "error" }), { phase: "error", storageTarget: "browser-cache" }, folder, "canvas").tone).toBe("failed");
+    const expired: ProjectFolderState = { ...folder, ready: false, status: "permission-required" };
+    expect(browserFolderSyncView(view, { phase: "done", storageTarget: "project-folder" }, expired, "canvas"))
+        .toMatchObject({ label: "文件夹需重新授权", tone: "failed" });
+    expect(browserFolderSyncView(view, { phase: "done", storageTarget: "browser-cache" }, expired, "draft").label).toBe("仅保存在此浏览器");
     const denied = { phase: "error" as const, message: "项目文件夹权限已失效，请点击重新授权后再保存" };
     expect(browserFolderSyncView(canvasSyncStatusView(denied), denied, folder, "canvas")).toMatchObject({ tone: "failed", detail: denied.message, action: "retry-save" });
 });

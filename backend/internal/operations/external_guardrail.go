@@ -116,21 +116,38 @@ func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) (
 }
 
 func externalEstimatedSpend(db *gorm.DB, userID string, now time.Time, statuses []string) (float64, error) {
+	return dailyExternalSpend(db, userID, now, statuses, "")
+}
+
+// When reserving a quote we must actually count its running receipt. For
+// example an operation started yesterday can finish quoting after midnight.
+func dailyExternalSpend(db *gorm.DB, userID string, now time.Time, statuses []string, reservationID string) (float64, error) {
 	if db == nil || strings.TrimSpace(userID) == "" {
 		return 0, errors.New("无法读取工作区的生成费用记录")
 	}
-	loc := now.Location()
-	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	// SQLite sorts stored timestamp text by wall time. The operation store
+	// writes both UTC and offset timestamps. Use a coarse date range only to
+	// limit reads (two offsets can differ by 26h), then compare calendar dates
+	// in the caller's zone. This also handles DST days and sub-second boundaries.
+	year, month, day := now.Date()
+	calendar := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	from := calendar.AddDate(0, 0, -2).Format(time.DateOnly)
+	until := calendar.AddDate(0, 0, 3).Format(time.DateOnly)
 	var rows []model.AgentOpRecord
-	err := db.Select("result_json").
-		Where("user_id = ? AND caller_kind = ? AND op IN ? AND status IN ? AND created_at >= ?",
-			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, statuses, startOfDay).
+	err := db.Select("op_id", "created_at", "result_json").
+		Where("user_id = ? AND caller_kind = ? AND op IN ? AND status IN ? AND created_at >= ? AND created_at < ?",
+			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, statuses, from, until).
 		Find(&rows).Error
 	if err != nil {
 		return 0, err
 	}
 	total := 0.0
+	included := reservationID == ""
 	for _, row := range rows {
+		y, m, d := row.CreatedAt.In(now.Location()).Date()
+		if y != year || m != month || d != day {
+			continue
+		}
 		var receipt struct {
 			EstimatedCNY *float64 `json:"estimatedCny"`
 		}
@@ -139,7 +156,11 @@ func externalEstimatedSpend(db *gorm.DB, userID string, now time.Time, statuses 
 		}
 		if !math.IsNaN(*receipt.EstimatedCNY) && !math.IsInf(*receipt.EstimatedCNY, 0) && *receipt.EstimatedCNY > 0 {
 			total += *receipt.EstimatedCNY
+			included = included || row.OpID == reservationID
 		}
+	}
+	if !included {
+		return 0, PreconditionFailed("external_budget_date_changed", "询价期间本机日期发生变化，未提交任务。请确认日期后重新询价", nil)
 	}
 	return roundCNY(total), nil
 }
@@ -300,7 +321,7 @@ func ReserveExternalQuotedPaidGuardrail(
 			if row.RowsAffected != 1 {
 				return Conflict("operation_superseded", "未能确认本次操作的费用回执，请先读取任务状态", nil)
 			}
-			total, err := externalEstimatedSpend(tx, userID, now, []string{"running", "succeeded"})
+			total, err := dailyExternalSpend(tx, userID, now, []string{"running", "succeeded"}, operationID)
 			if err != nil || total <= cfg.DailyBudgetCNY {
 				return err
 			}

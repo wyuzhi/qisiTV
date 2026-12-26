@@ -2,15 +2,18 @@ qisiTV
 Copyright (C) 2026 qisiTV contributors
 Copyright (C) 2026 BeefTV contributors
 
-qisiTV is distributed under the MIT License. The complete license text is
-provided in LICENSE.
+qisiTV includes historical MIT material and independent qisiTV contributions,
+plus later BeefTV additions under its Source Available License 1.0.
+LICENSE describes the boundary; the complete upstream terms are retained in
+licenses/BeefTV-Source-Available-1.0.txt. Do not treat the new covered portions
+as MIT or assume that deployment permissions transfer to downstream users.
 
 Project scope
 -------------
 
-qisiTV is a local-first, single-user desktop workspace for AI-assisted video
-creation. The desktop application uses a React user interface embedded by
-Wails and a Go backend that listens on loopback. Projects, canvas state,
+qisiTV is a local-first, single-user workspace for AI-assisted video
+creation. The web-engine edition uses a browser React interface and a paired
+Go backend listening on loopback; the desktop edition uses Wails. Projects, canvas state,
 generated assets, model-channel settings, and durable task state are stored in
 the user's local workspace. Requests leave the device only when a user invokes
 an externally configured model provider or another explicitly networked tool.
@@ -31,26 +34,77 @@ This repository contains code derived from:
   Base version: v0.5.0
   Base commit: 568f0f1838df8de31fe885a4e130e2f346dd14ab
 
-The upstream project is maintained under the basketikun account. Upstream
-authors and contributors retain copyright in their respective contributions.
-The upstream project was relicensed to MIT in commit
+Infinite Canvas, maintained by basketikun, provides the upstream infinite
+canvas architecture and portions of the canvas implementation used by BeefTV,
+including node dragging and zooming, connections, undo/redo, and canvas
+import/export. The project was relicensed to MIT in commit
 890ba95858bbb13496d23978003716656109abb2. Its copyright and permission notice
-are preserved in LICENSE.
+are preserved in Part B of LICENSE.
+
+  影策 Open AI Canvas (ddcat-ai/open-ai-canvas)
+  https://github.com/ddcat-ai/open-ai-canvas
+  Base version: v1.3.0 (2026-09-15)
+  Base commit: b7484c56789a7cf1ea7c062084d56af5c3dd18cd
+
+BeefTV is developed on top of ddcat's Open AI Canvas, an AI filmmaking and
+short drama workspace. Foundational capabilities derived from this project
+include canvas node workflows, declarative model protocol definitions, and task
+and asset management (with the community-contributed application plugins
+migrated to the external Sunnyender-org/beeftv-plugins repository), which BeefTV
+adapts and extends for its local desktop application. The referenced release uses the MIT
+License; its upstream copyright notices for basketikun and for ddcat and Open AI
+Canvas contributors are set out in Part B of LICENSE.
+
+  Open Storyboard Canvas (ganbo-gab/open-storyboard-canvas)
+  https://github.com/ganbo-gab/open-storyboard-canvas
+  Upstream commit: b7b05ff920b830b0e97744757ef0e41e956bb4e3
+  Original project attribution: Storyboard-Copilot by henjicc / 痕继痕迹
+  https://github.com/henjicc/Storyboard-Copilot
+
+The camera and lens prompt library in web/src/lib/canvas/camera-prompt-library.ts
+(inherited via ddcat-ai/open-ai-canvas) is ported from Open Storyboard Canvas
+under MIT terms with an additional original-project attribution condition; its
+verbatim copyright notice, Storyboard-Copilot attribution, and permission clause
+are preserved in Part B of LICENSE.
+
+We thank these projects' authors, maintainers, and contributors. They retain
+copyright in their respective contributions. BeefTV's source-available
+restrictions do not replace the upstream licenses or the upstream authors'
+rights.
+
+Selected later BeefTV fixes are tracked in docs/upstream-maintenance.md.
+The 2026-10-22 adaptation uses MIT-published changes from e126cf93,
+f6735161 and 5e74aaa3, all present in the MIT snapshot
+2327ee2d80282b10dd8bef0f26b48990d46f5c3b. It does not incorporate the new
+material covered by BeefTV's subsequent Source Available License.
+
+Starting with qisiTV v1.5.17, the video prompt-limit, stable media-reference
+and video task-recovery adaptations incorporate selected changes from
+8a14a160afa4e248eddaf966857b920038a15e64 under Part A of that license.
+Affected components and verification are recorded in
+docs/upstream-sync-20261024.md. This is a modified qisiTV release and does not
+imply endorsement by BeefTV or change the licenses of historical material.
+
+The 2.0 web-engine integration incorporates BeefTV v2.0.3 at
+e13263c948fbbada3724442fc2c9ee6aaea6cfa2, including its assistant, workflows,
+skills client, media processing, director and provider infrastructure.
+Later upstream additions retain the complete Source Available terms.
 
 BeefTV changes
 --------------
 
-BeefTV adds and maintains the local Go application layer, SQLite and local
-asset persistence, durable generation tasks, provider and protocol adapters,
-the Wails desktop shell, media workflows, timeline tools, the local Agent, and
-substantial canvas and workspace UI changes.
+BeefTV adapts and extends the upstream workspace into a local single-user
+desktop application, including the Wails desktop shell, local SQLite and asset
+workspace isolation, the durable Pi-based local Agent runtime, expanded media,
+provider, and protocol integrations, and ongoing canvas, timeline, and
+workspace UI updates.
 
 Third-party software and assets
 -------------------------------
 
 Dependencies and bundled assets remain subject to the licenses and notices of
 their respective authors. Important runtime components include Wails,
-FFmpeg.wasm, Excalidraw, MediaPipe, React, Gin, GORM, and SQLite bindings.
+FFmpeg, FFmpeg.wasm, React, Gin, GORM, and SQLite bindings.
 Provider and product names are used only to identify compatible protocols or
 services and do not imply affiliation or endorsement.
 

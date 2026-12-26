@@ -56,7 +56,7 @@ const agentAssistantTurnMaxBody = 8 << 20
 const maxHostJSONBytes = 32 << 20
 
 // hostStartGrace 是宿主从拉起到健康的宽限期：这段时间里状态是「正在启动」而不是「不可达」。
-const hostStartGrace = 20 * time.Second
+const hostStartGrace = assistantruntime.DefaultReadyTimeout
 
 // agentHostClient 不跟随重定向：避免宿主凭据被转发到其他地址。
 func agentHostClient(host *assistantruntime.Host, timeout time.Duration) *http.Client {

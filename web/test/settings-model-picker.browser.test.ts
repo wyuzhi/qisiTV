@@ -108,33 +108,43 @@ test("设置弹窗里的模型下拉在淡入时保持贴合", async () => {
         await page.getByRole("button", { name: "打开验证弹窗" }).click();
         await page.locator('[data-testid="overlay-motion-state"][data-modal-settled="true"]').waitFor({ state: "attached" });
         const select = page.locator(".ant-modal .model-default-select").first();
-        const [frames] = await Promise.all([
-            page.evaluate(async () => {
-                const readings: { left: number; top: number; width: number; opacity: number }[] = [];
-                const deadline = performance.now() + 1200;
-                while (performance.now() < deadline) {
-                    await new Promise(requestAnimationFrame);
-                    const popup = document.querySelector(".model-default-select-popup-image:not(.ant-select-dropdown-hidden)");
-                    if (!popup) continue;
-                    const { left, top, width } = popup.getBoundingClientRect();
-                    const opacity = Number(getComputedStyle(popup).opacity);
-                    if (left < 0 || top < 0 || width === 0 || opacity < 0.05) continue;
-                    readings.push({ left, top, width, opacity });
-                    if (opacity === 1 && readings.length >= 6) break;
-                }
-                return readings;
-            }),
-            select.click(),
-        ]);
-        expect(frames.some(frame => frame.opacity < 0.99)).toBe(true);
-        const settled = frames.at(-1)!;
+        // A busy renderer can miss the entire short fade between two animation
+        // frames. Seek the real CSS animation without changing its keyframes.
+        const selector = ".model-default-select-popup-image:not(.ant-select-dropdown-hidden)";
+        const pause = await page.addStyleTag({ content: `${selector} { animation-play-state: paused !important; }` });
+        await select.click();
+        const popup = page.locator(selector);
+        const frames = await popup.evaluate(async element => {
+            const findFade = () => element.getAnimations().find(animation =>
+                animation.effect instanceof KeyframeEffect && animation.effect.getKeyframes().some(frame => frame.opacity != null));
+            const deadline = performance.now() + 1200;
+            while (!findFade() && performance.now() < deadline) await new Promise(requestAnimationFrame);
+            const fade = findFade();
+            if (!fade?.effect || fade.playState !== "paused") throw new Error("Missing picker fade");
+            const timing = fade.effect.getComputedTiming();
+            const duration = Number(timing.duration);
+            if (!(duration > 0)) throw new Error("Picker fade has zero duration");
+            const readings = [0.1, 0.25, 0.4, 0.55, 0.7, 0.9].map(progress => {
+                fade.currentTime = timing.delay + duration * progress;
+                const { x, y, width } = element.getBoundingClientRect();
+                return { x, y, width, opacity: Number(getComputedStyle(element).opacity) };
+            });
+            fade.finish();
+            return readings;
+        });
+        await pause.evaluate(style => style.remove());
+        expect(frames[0].opacity).toBeGreaterThan(0);
+        expect(frames[0].opacity).toBeLessThan(0.99);
+        expect(frames.at(-1)!.opacity).toBeGreaterThan(frames[0].opacity);
+        const geometry = await readSettledPicker(page, select, popup);
+        const settled = geometry.popupBox;
         const drift = Math.max(...frames.map(frame => Math.max(
-            Math.abs(frame.left - settled.left),
-            Math.abs(frame.top - settled.top),
+            Math.abs(frame.x - settled.x),
+            Math.abs(frame.y - settled.y),
             Math.abs(frame.width - settled.width),
         )));
         expect(drift).toBeLessThanOrEqual(1);
-        expectPickerAttached(await readSettledPicker(page, select, page.locator(".model-default-select-popup-image:not(.ant-select-dropdown-hidden)")));
+        expectPickerAttached(geometry);
     } finally { await page.close(); }
 }, 15000);
 
