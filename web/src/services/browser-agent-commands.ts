@@ -3,6 +3,8 @@ import { useConfigStore, encodeChannelModel, likeAIWorkspaceConfig, type AiConfi
 import { syncLocalCanvasProjectToBackend } from "@/services/local-workspace-repository";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { createGenerationTask, listGenerationTasks, queryGenerationTask, cancelGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { placeAgentNode, type AgentCanvasView } from "@/lib/canvas/canvas-layout";
+import { cleanupRemovedConnectionsReferenceMetadata } from "@/lib/canvas/canvas-reference-replace";
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { notifyCanvasRefresh } from "@/services/canvas-workspace-events";
 import { uploadImage } from "@/services/image-storage";
@@ -101,13 +103,15 @@ function patchNode(node: CanvasNodeData, input: unknown): CanvasNodeData {
     if (patch.metadata !== undefined) next.metadata = patchMetadata(node.metadata, patch.metadata);
     return next;
 }
-function newNode(input: unknown): CanvasNodeData {
+function newNode(input: unknown, nodes: CanvasNodeData[], view?: AgentCanvasView): CanvasNodeData {
     const data = record(input, "node");
     const type = string(data.type, "节点类型");
     if (!["text", "image", "video", "audio"].includes(type)) fail("invalid_arguments", "仅支持文字、图片、视频和音频节点");
     const { id: requestedId, type: _, ...patch } = data;
     const now = new Date().toISOString();
-    return patchNode({ createdAt: now, updatedAt: now, id: requestedId === undefined ? crypto.randomUUID() : id(requestedId, "node.id"), type: type as CanvasNodeType, title: type, position: { x: 0, y: 0 }, width: 320, height: type === "audio" ? 120 : 240, metadata: { status: "idle" } }, patch);
+    const node = patchNode({ createdAt: now, updatedAt: now, id: requestedId === undefined ? crypto.randomUUID() : id(requestedId, "node.id"), type: type as CanvasNodeType, title: type, position: { x: 0, y: 0 }, width: 320, height: type === "audio" ? 120 : 240, metadata: { status: "idle" } }, patch);
+    if (patch.position === undefined && !node.parentId) node.position = placeAgentNode(nodes, node, view);
+    return node;
 }
 function requireNode(project: CanvasProject, nodeId: string) {
     const node = project.nodes.find((item) => item.id === nodeId);
@@ -143,13 +147,14 @@ function validateGraph(project: CanvasProject) {
 }
 
 /** Validate a whole batch on a clone; an invalid operation never mutates the real store. */
-export function planBrowserAgentBatch(project: CanvasProject, operations: unknown): CanvasProject {
+export function planBrowserAgentBatch(project: CanvasProject, operations: unknown, view?: AgentCanvasView): CanvasProject {
     if (!Array.isArray(operations) || operations.length < 1 || operations.length > 100) fail("invalid_arguments", "批量操作数量必须为 1 到 100");
     const next = structuredClone(project);
+    const disconnected: CanvasConnection[] = [];
     for (const item of operations) {
         const operation = record(item, "operation");
         switch (operation.op) {
-            case "add": { const node = newNode(operation.node); if (next.nodes.some((existing) => existing.id === node.id)) fail("duplicate_id", "节点 ID 已存在"); next.nodes.push(node); break; }
+            case "add": { const node = newNode(operation.node, next.nodes, view); if (next.nodes.some((existing) => existing.id === node.id)) fail("duplicate_id", "节点 ID 已存在"); next.nodes.push(node); break; }
             case "update": { const nodeId = id(operation.nodeId, "nodeId"); const node = requireNode(next, nodeId); next.nodes = next.nodes.map((item) => item.id === nodeId ? patchNode(node, operation.patch) : item); break; }
             case "delete": {
                 const nodeId = id(operation.nodeId, "nodeId"); requireNode(next, nodeId);
@@ -163,10 +168,20 @@ export function planBrowserAgentBatch(project: CanvasProject, operations: unknow
                 next.connections = next.connections.filter((edge) => edge.fromNodeId !== nodeId && edge.toNodeId !== nodeId); break;
             }
             case "connect": next.connections.push(newConnection(next, operation.connection)); break;
-            case "disconnect": { const connectionId = id(operation.connectionId, "connectionId"); if (!next.connections.some((edge) => edge.id === connectionId)) fail("connection_not_found", "连线不存在"); next.connections = next.connections.filter((edge) => edge.id !== connectionId); break; }
+            case "disconnect": {
+                const connectionId = id(operation.connectionId, "connectionId");
+                const edge = next.connections.find((item) => item.id === connectionId);
+                if (!edge) fail("connection_not_found", "连线不存在");
+                disconnected.push(edge);
+                next.connections = next.connections.filter((item) => item.id !== connectionId);
+                break;
+            }
             case "project": { const patch = record(operation.patch, "project.patch"); allowedKeys(patch, ["title", "canvasTitle"], "项目补丁"); if (patch.title !== undefined) next.title = string(patch.title, "title", 240); if (patch.canvasTitle !== undefined) next.canvasTitle = string(patch.canvasTitle, "canvasTitle", 240); break; }
             default: fail("invalid_arguments", "不支持的批量操作");
         }
+    }
+    if (disconnected.length) {
+        next.nodes = cleanupRemovedConnectionsReferenceMetadata(next.nodes, [...next.connections, ...disconnected], next.connections);
     }
     validateGraph(next);
     next.updatedAt = new Date().toISOString();
@@ -338,14 +353,18 @@ export function createBrowserAgentCommandExecutor(deps: Dependencies = defaults)
                     ? fitNodeSize(metadata.naturalWidth, metadata.naturalHeight) : {};
                 importedPreview = videoPreview;
                 operations = [{ op: "add", node: {
-                    id: args.nodeId || crypto.randomUUID(), type: kind, title: args.title || name, position: args.position || { x: 0, y: 0 },
+                    id: args.nodeId || crypto.randomUUID(), type: kind, title: args.title || name, position: args.position,
                     ...size, metadata: { ...metadata, nodeRole: "result", resultOrigin: "imported" },
                 } }];
                 break;
             }
             default: fail("unknown_operation", "不支持的 Agent 操作");
         }
-        const next = planBrowserAgentBatch(project, operations);
+        const live = context.getCurrentInteraction?.();
+        const surface = live?.canvasId === project.id && live.viewport && typeof document !== "undefined"
+            ? document.querySelector<HTMLElement>("#canvas-main [data-canvas-viewport]") : null;
+        const view = surface && live?.viewport ? { ...live.viewport, width: surface.clientWidth, height: surface.clientHeight } : undefined;
+        const next = planBrowserAgentBatch(project, operations, view);
         // Only the local importer may supply the preview, never an arbitrary nested MCP patch.
         if (importedPreview) {
             const added = next.nodes[next.nodes.length - 1];
@@ -395,7 +414,13 @@ export function createBrowserAgentCommandExecutor(deps: Dependencies = defaults)
         const channel = channels[0], profile = channel.modelProfiles?.find((item) => item.model === model);
         if (profile?.capability !== mode) fail("model_not_configured", "配置模型的能力与生成类型不一致");
         const referencesExplicit = input.referenceNodeIds !== undefined;
-        const refIds = referencesExplicit ? input.referenceNodeIds : [...project.connections.filter((edge) => edge.toNodeId === nodeId).map((edge) => edge.fromNodeId), ...(node.metadata?.referenceNodeIds || []), node.metadata?.videoStartFrameNodeId, node.metadata?.videoEndFrameNodeId].filter(Boolean);
+        // Only incoming media are implicit inputs. Text notes and workflow
+        // annotations are neither uploads nor additions to the approved prompt.
+        const mediaIds = new Set(project.nodes.filter((n) => ["image", "video", "audio"].includes(n.type)).map((n) => n.id));
+        const refIds = referencesExplicit ? input.referenceNodeIds : [
+            ...project.connections.filter((edge) => edge.toNodeId === nodeId && mediaIds.has(edge.fromNodeId)).map((edge) => edge.fromNodeId),
+            ...(node.metadata?.referenceNodeIds || []), node.metadata?.videoStartFrameNodeId, node.metadata?.videoEndFrameNodeId,
+        ].filter(Boolean);
         if (!Array.isArray(refIds) || refIds.length > 50 || refIds.some((item) => typeof item !== "string" || item === nodeId)) fail("invalid_reference", "参考节点列表无效（最多 50 个）");
         const refs = [...new Set(refIds as string[])].map((refId) => requireNode(project, refId));
         const referenceImages: ReferenceImage[] = [], referenceVideos: ReferenceVideo[] = [], referenceAudios: ReferenceAudio[] = [];

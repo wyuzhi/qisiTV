@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createBrowserAgentCommandExecutor, type BrowserAgentCommandContext } from "../src/services/browser-agent-commands";
+import { createBrowserAgentCommandExecutor, planBrowserAgentBatch, type BrowserAgentCommandContext } from "../src/services/browser-agent-commands";
 import { createModelChannel, defaultConfig } from "../src/stores/use-config-store";
 import { CanvasNodeType } from "../src/types/canvas";
 import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
@@ -59,6 +59,106 @@ describe("website local Agent commands", () => {
         expect(f.state().revision).toBe(8);
         expect(f.writes()).toBe(4);
         expect(await f.call("canvas_current")).toMatchObject({ interaction: { canvasId: "project", selectedNodeIds: ["image"], revision: 8 } });
+    });
+
+    test("finds visible rows on a panned and zoomed canvas, keeping explicit coordinates and existing nodes", () => {
+        const view = { x: 1250, y: -448, k: 2, width: 1120, height: 830 };
+        const source = project();
+        const plan = planBrowserAgentBatch(source, ["a", "b", "c", "d"].map(id => ({
+            op: "add", node: { id, type: "text", width: 210, height: 120 },
+        })), view);
+        expect(source.nodes).toEqual([]);
+        for (const node of plan.nodes) {
+            expect(node.position.x * view.k + view.x).toBeGreaterThanOrEqual(0);
+            expect(node.position.y * view.k + view.y).toBeGreaterThanOrEqual(80);
+            expect((node.position.x + node.width) * view.k + view.x).toBeLessThanOrEqual(view.width);
+            expect((node.position.y + node.height) * view.k + view.y).toBeLessThanOrEqual(view.height);
+        }
+        const [a, b, c, d] = plan.nodes;
+        expect(a.position.x + a.width).toBeLessThan(b.position.x);
+        expect(b.position.y + b.height).toBeLessThan(c.position.y);
+        expect(c.position.x + c.width).toBeLessThan(d.position.x);
+        const next = planBrowserAgentBatch(plan, [{ op: "add", node: { type: "text", id: "pinned", position: { x: 0, y: 0 } } }], view);
+        expect(next.nodes[4].position).toEqual({ x: 0, y: 0 });
+        expect(next.nodes.slice(0, 4)).toEqual(plan.nodes);
+    });
+
+    test("a failed batch does not detach an active reference", async () => {
+        const f = fixture();
+        await f.call("canvas_add_node", { node: imageNode });
+        await f.call("canvas_add_node", { node: { id: "target", type: "image" } });
+        await f.call("canvas_set_reference", { sourceNodeId: "image", targetNodeId: "target", role: "reference" });
+        const original = structuredClone(f.state());
+        await expect(f.call("canvas_batch_apply", { operations: [
+            { op: "disconnect", connectionId: original.connections[0].id },
+            { op: "connect", connection: { fromNodeId: "absent", toNodeId: "target" } },
+        ] })).rejects.toThrow("节点");
+        expect(f.state()).toEqual(original);
+        expect(f.writes()).toBe(3);
+    });
+
+    test("unpositioned MCP edits use open space, including media inferred sizes and previous edits in the batch", async () => {
+        const f = fixture();
+        await f.call("canvas_batch_apply", { operations: [
+            { op: "add", node: { id: "one", type: "text" } },
+            { op: "add", node: { id: "two", type: "video" } },
+        ] });
+        await f.call("asset_import", { nodeId: "pic", base64: "AQID", mime: "image/png", name: "ref.png", kind: "image" });
+        const items = f.state().nodes;
+        expect(items).toHaveLength(3);
+        for (const [i, a] of items.entries()) {
+            for (const b of items.slice(i + 1)) {
+                expect(a.position.x + a.width <= b.position.x || b.position.x + b.width <= a.position.x
+                    || a.position.y + a.height <= b.position.y || b.position.y + b.height <= a.position.y).toBe(true);
+            }
+        }
+        const position = { ...items[0].position };
+        await f.call("canvas_add_node", { node: { id: "placed", type: "audio", position } });
+        expect(f.state().nodes[3].position).toEqual(position);
+        expect(f.state().nodes.slice(0, 3)).toEqual(items);
+        expect(f.writes()).toBe(3);
+    });
+
+    test("disconnecting the last parallel link forgets that reference before another submission", async () => {
+        const f = fixture();
+        await f.call("canvas_add_node", { node: imageNode });
+        await f.call("canvas_add_node", { node: { id: "target", type: "image" } });
+        await f.call("canvas_set_reference", { sourceNodeId: "image", targetNodeId: "target", role: "reference" });
+        const original = f.state().connections[0].id;
+        await f.call("canvas_connect_nodes", { connection: { id: "extra", fromNodeId: "image", toNodeId: "target" } });
+        await f.call("canvas_disconnect", { connectionId: original });
+        expect(f.state().nodes[1].metadata?.referenceNodeIds).toEqual(["image"]);
+        await f.call("canvas_disconnect", { connectionId: "extra" });
+        expect(f.state().nodes[1].metadata?.referenceNodeIds || []).toEqual([]);
+        await f.call("task_submit", generation);
+        expect(f.prepared[0]).toMatchObject({ referenceImages: [] });
+    });
+
+    test("disconnecting a first frame clears the assignment and keeps other frames", async () => {
+        const f = fixture();
+        await f.call("canvas_add_node", { node: imageNode });
+        await f.call("canvas_add_node", { node: { ...imageNode, id: "other" } });
+        await f.call("canvas_add_node", { node: { id: "target", type: "video" } });
+        await f.call("canvas_set_reference", { sourceNodeId: "image", targetNodeId: "target", role: "first-frame" });
+        await f.call("canvas_set_reference", { sourceNodeId: "other", targetNodeId: "target", role: "last-frame" });
+        await f.call("canvas_batch_apply", { operations: [{ op: "disconnect", connectionId: f.state().connections[0].id }] });
+        expect(f.state().nodes[2].metadata?.videoStartFrameNodeId).toBeUndefined();
+        expect(f.state().nodes[2].metadata?.videoEndFrameNodeId).toBe("other");
+    });
+
+    test("a connected note is not an implicit upload or prompt, explicit non-media references still fail", async () => {
+        const f = fixture();
+        await f.call("canvas_add_node", { node: imageNode });
+        await f.call("canvas_add_node", { node: { id: "note", type: "text", metadata: { content: "private storyboard note" } } });
+        await f.call("canvas_add_node", { node: { id: "target", type: "image" } });
+        for (const fromNodeId of ["note", "image"]) {
+            await f.call("canvas_connect_nodes", { connection: { fromNodeId, toNodeId: "target" } });
+        }
+        await expect(f.call("task_submit", { ...generation, input: { referenceNodeIds: ["note"] } })).rejects.toThrow("媒体");
+        expect(f.submissions()).toBe(0);
+        await f.call("task_submit", generation);
+        expect(f.prepared[0]).toMatchObject({ prompt: generation.prompt, referenceImages: [{ id: "image" }] });
+        expect(JSON.stringify(f.prepared[0])).not.toContain("private storyboard note");
     });
 
     test("validates an entire batch without partially applying an earlier valid mutation", async () => {

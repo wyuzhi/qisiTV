@@ -157,8 +157,8 @@ async function checkCanvas(page, call, sessionId) {
     await write("canvas_add_node", { node: { type: "text", id: "script", metadata: { content: "第一镜" } } });
     const stale = await call("canvas_add_node", { sessionId, canvasId, baseRevision: initial.revision, node: { type: "text" } }, true);
     assert.equal(stale, "revision_conflict");
-    await write("asset_import", { kind: "image", nodeId: "cover", path: path.join(dist, "qisitv-logo.jpg"), position: { x: 100, y: 300 } });
-    await write("canvas_add_node", { node: { type: "video", id: "clip", position: { x: 720, y: 200 } } });
+    await write("asset_import", { kind: "image", nodeId: "cover", path: path.join(dist, "qisitv-logo.jpg") });
+    await write("canvas_add_node", { node: { type: "video", id: "clip" } });
     await write("canvas_set_reference", { sourceNodeId: "cover", targetNodeId: "clip", role: "first-frame" });
     await write("canvas_connect_nodes", { connection: { id: "prompt", fromNodeId: "script", toNodeId: "clip" } });
     await page.waitForFunction(() => document.querySelectorAll("[data-node-id]").length === 3);
@@ -174,6 +174,18 @@ async function checkCanvas(page, call, sessionId) {
     assert.equal(restored.nodes.find(n => n.id === "script").metadata.content, "第一镜");
     assert.equal(restored.nodes.find(n => n.id === "clip").metadata.videoStartFrameNodeId, "cover");
     assert.equal(restored.connections.length, 2);
+    for (const [i, a] of restored.nodes.entries()) {
+        for (const b of restored.nodes.slice(i + 1)) {
+            assert(a.position.x + a.width <= b.position.x || b.position.x + b.width <= a.position.x
+                || a.position.y + a.height <= b.position.y || b.position.y + b.height <= a.position.y,
+                "nodes added without positions should not overlap");
+        }
+    }
+    const frame = restored.connections.find(edge => edge.fromNodeId === "cover");
+    await write("canvas_disconnect", { connectionId: frame.id });
+    const detached = await get();
+    assert.equal(detached.nodes.find(n => n.id === "clip").metadata.videoStartFrameNodeId, undefined);
+    assert.deepEqual(detached.connections.map(edge => edge.id), ["prompt"]);
     await page.evaluate(() => {
         const check = FileSystemDirectoryHandle.prototype.queryPermission;
         FileSystemDirectoryHandle.prototype.queryPermission = function (options) {
@@ -224,7 +236,7 @@ try {
     await page.getByRole("button", { name: "手动输入配对码" }).waitFor();
     assert.equal((await list()).length, 0);
     assert.deepEqual(counts, ["/pair", "/resume", "/unpair"]);
-    console.log("PASS browser MCP: permission, graph, selection, revisions, resume, revocation");
+    console.log("PASS browser MCP: permission, graph, selection, revisions, resume, placement, clear detached frame, revocation");
 } finally {
     await browser?.close();
     for (const process of children.reverse()) {
