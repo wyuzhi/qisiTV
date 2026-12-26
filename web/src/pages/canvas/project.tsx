@@ -34,6 +34,7 @@ import { CanvasTopBar, formatCanvasTopBarTitle } from "./canvas-project-top-bar"
 import { CanvasRefreshShell } from "./canvas-refresh-shell";
 import { CanvasSyncStatus } from "./canvas-sync-status";
 import { CanvasResourceReloadStatus } from "./canvas-project-status-dialogs";
+import { CANVAS_UPLOAD_ACCEPT } from "@/lib/canvas/canvas-file-upload";
 import { CANVAS_VERSION_SIDEBAR_WIDTH, CanvasVersionHistory, useCanvasVersionHistory } from "./canvas-version-history";
 import { CanvasVersionPreview } from "./canvas-version-preview";
 import { CanvasWorkflowWorkspace, type CanvasWorkflowsHandle } from "./canvas-workflow-workspace";
@@ -166,8 +167,10 @@ function InfiniteCanvasPage() {
     const activeTasks = activeTaskQuery.tasks;
     const selectedNodeIdsRef = useRef(selectedNodeIds);
 
-    const { adoptExternalSnapshot, getHistoryCleanupContext, historyPausedRef, historyState, redoCanvas, resetHistory, undoCanvas } = useCanvasHistory({
+    const { adoptExternalSnapshot, beginFileBatch, getHistoryCleanupContext, historyPausedRef, historyState, redoCanvas, resetHistory, undoCanvas } = useCanvasHistory({
         pageUi,
+        nodesRef,
+        connectionsRef,
         projectId,
         projectLoaded,
         nodes,
@@ -445,6 +448,8 @@ function InfiniteCanvasPage() {
     });
 
     const uploads = useCanvasUpload({
+        beginFileBatch,
+        onMediaPasted: viewportController.followCanvasNodes,
         pageUi,
         canvasId: projectId,
         domainProjectId: linkedProjectId,
@@ -682,7 +687,7 @@ function InfiniteCanvasPage() {
                             />
 
                             <CanvasUploadModal open={uploads.uploadModalOpen} onClose={uploads.closeUploadModal} onUpload={uploads.handleUploadFiles} onImportUrl={uploads.handleImportUrl} />
-                            <input ref={uploads.imageInputRef} type="file" accept="image/*,video/*,.mp4,.mov,.m4v,audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav,.txt,.md,.markdown" multiple className="hidden" onChange={uploads.handleImageInputChange} />
+                            <input ref={uploads.imageInputRef} type="file" accept={CANVAS_UPLOAD_ACCEPT} multiple className="hidden" onChange={uploads.handleImageInputChange} />
 
                             <CanvasProjectEditorDialogs
                                 projectId={projectId}

@@ -27,6 +27,7 @@ test("a failed clipboard write never removes the original or acts on a stale sel
 
 test("locked children, drafts, active batches and implicit deletions block the whole cut", () => {
     const cases = [
+        [node("a", { metadata: { fileUpload: "uploading" } })],
         [node("a", { type: CanvasNodeType.Frame }), node("b", { parentId: "a", metadata: { locked: true } })],
         [node("a", { type: CanvasNodeType.Drawing, metadata: { drawingId: "doc" } })],
         [node("a", { metadata: { generationBatches: [{ items: [{ status: "queued" }] } as never] } })],

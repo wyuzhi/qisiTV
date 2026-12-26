@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CANVAS_MAIN_DOCK_CLEARANCE, getNodePanelPosition } from "@/lib/canvas/canvas-viewport";
+import { CANVAS_MAIN_DOCK_CLEARANCE, getNodePanelPosition, viewportForBounds } from "@/lib/canvas/canvas-viewport";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { createCanvasStageOverlayProps, makeCanvasNode } from "./helpers/canvas-stage-overlays-fixture";
 
@@ -91,4 +91,62 @@ describe("canvas media prompt panel placement", () => {
         expect(position.top).toBe(900 - 104 - CANVAS_MAIN_DOCK_CLEARANCE);
         expect(position.top + 104).toBeLessThanOrEqual(900 - CANVAS_MAIN_DOCK_CLEARANCE);
     });
+
+    test("flips an expanded prompt panel above a compact lower node instead of burying card buttons", () => {
+        const audioNode = {
+            id: "audio-1",
+            type: CanvasNodeType.Audio,
+            position: { x: 240, y: 420 },
+            width: 420,
+            height: 180,
+        } as CanvasNodeData;
+        const position = getNodePanelPosition(
+            audioNode,
+            { x: 0, y: 0, k: 1 },
+            { width: 1280, height: 800 },
+            660,
+            260,
+            undefined,
+            true,
+            true,
+            { flipAboveOnOverlap: true, aboveTopClearance: 56 },
+        );
+
+        expect(position.placement).toBe("above");
+        expect(position.top + 260).toBeLessThanOrEqual(audioNode.position.y - 16);
+    });
+
+    test("keeps tall portrait media prompt panels attached below near the bottom dock", () => {
+        const tallNode = {
+            id: "image-tall",
+            type: CanvasNodeType.Image,
+            position: { x: 240, y: 140 },
+            width: 320,
+            height: 520,
+        } as CanvasNodeData;
+        const position = getNodePanelPosition(
+            tallNode,
+            { x: 0, y: 0, k: 1 },
+            { width: 1280, height: 800 },
+            660,
+            220,
+            undefined,
+            true,
+            true,
+            { flipAboveOnOverlap: true },
+        );
+
+        expect(position.placement).toBe("below");
+        expect(position.top).toBe(800 - 220 - CANVAS_MAIN_DOCK_CLEARANCE);
+    });
+});
+
+test("宽幅素材在窄窗口保留可用画面，桌面留白和自定义缩放仍有效", () => {
+    const bounds = { left: 0, top: 0, right: 1120, bottom: 520 };
+    const narrow = viewportForBounds(bounds, { width: 320, height: 780 }, { padding: 120 });
+    expect(narrow.x).toBeCloseTo(32);
+    expect(narrow.k * 1120).toBeCloseTo(256);
+    const desktop = viewportForBounds(bounds, { width: 1280, height: 850 }, { padding: 120 });
+    expect(desktop.x).toBeCloseTo(120);
+    expect(viewportForBounds(bounds, { width: 320, height: 700 }, { padding: 0 }).x).toBeCloseTo(0);
 });

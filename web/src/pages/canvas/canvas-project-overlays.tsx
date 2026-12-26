@@ -220,6 +220,8 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     };
     const { renderCanvasNodePanel, retryCanvasNode } = actions;
     const isUpscalePanel = dialogNode?.type === CanvasNodeType.Upscale;
+    const mediaPrompt = dialogNode?.type === CanvasNodeType.Image || dialogNode?.type === CanvasNodeType.Video || dialogNode?.type === CanvasNodeType.Audio;
+    const avoidDock = isUpscalePanel || mediaPrompt || dialogNode?.type === CanvasNodeType.Text;
 
     return (
         <>
@@ -324,11 +326,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     panelMinWidth={isUpscalePanel ? 300 : undefined}
                     panelMaxWidth={isUpscalePanel ? 420 : undefined}
                     allowOverflow={dialogNode.type !== CanvasNodeType.Config}
-                    // Media composers follow the LibTV layout: keep the prompt
-                    // panel attached below the node, while clamping above the
-                    // bottom floating dock so tall 9:16 nodes never get covered.
-                    keepBelowNode={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || Boolean(dialogNode.metadata?.videoReversePrompt?.factIR)}
-                    avoidBottomDock={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || dialogNode.type === CanvasNodeType.Text}
+                    keepBelowNode={isUpscalePanel || mediaPrompt || Boolean(dialogNode.metadata?.videoReversePrompt?.factIR)}
+                    avoidBottomDock={avoidDock}
+                    flipAboveOnOverlap={avoidDock}
+                    aboveTopClearance={isCanvasMediaResultNode(dialogNode) && toolbarNode?.id === dialogNode.id && !isMediaGenerating ? 56 : 0}
                     dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
                 >

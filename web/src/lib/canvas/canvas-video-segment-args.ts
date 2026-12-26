@@ -1,3 +1,5 @@
+import { ascii4, readIsoBox, u32 } from "@/lib/iso-bmff";
+
 // 视频片段处理（裁切/提音轨）的 ffmpeg 参数构造，纯函数便于单测。
 // 精确裁切：-ss 放在 -i 之后并重编码。输入 seek + stream copy 只会落到关键帧，
 // 任意部分区间不能靠 -c:v copy 保证切点。
@@ -98,35 +100,6 @@ const MAX_ISO_BOXES = 8192;
 const MAX_ISO_DEPTH = 16;
 
 type IsoTrack = { handler: string; samples: number };
-
-function u32(bytes: Uint8Array, offset: number) {
-    if (offset + 4 > bytes.byteLength) return 0;
-    return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0);
-}
-
-function ascii4(bytes: Uint8Array, offset: number) {
-    if (offset + 4 > bytes.byteLength) return "";
-    return String.fromCharCode(bytes[offset]!, bytes[offset + 1]!, bytes[offset + 2]!, bytes[offset + 3]!);
-}
-
-function readIsoBox(bytes: Uint8Array, offset: number, end: number) {
-    if (offset + 8 > end) return undefined;
-    let size = u32(bytes, offset);
-    const type = ascii4(bytes, offset + 4);
-    let header = 8;
-    if (size === 1) {
-        if (offset + 16 > end) return undefined;
-        const high = u32(bytes, offset + 8);
-        const low = u32(bytes, offset + 12);
-        if (high > 0x1fffff) return undefined;
-        size = high * 0x100000000 + low;
-        header = 16;
-    } else if (size === 0) {
-        size = end - offset;
-    }
-    if (size < header || offset + size > end) return undefined;
-    return { type, size, start: offset, payloadStart: offset + header, payloadEnd: offset + size };
-}
 
 function inspectIsoBmff(bytes: Uint8Array) {
     let hasFtyp = false;

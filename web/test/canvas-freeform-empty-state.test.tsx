@@ -25,10 +25,25 @@ describe("qisiTV freeform canvas empty state", () => {
         expect(markup).toContain("点击可显示/隐藏画布上的连线");
         expect(markup).toContain('aria-label="关闭连线提示"');
         for (const label of ["故事脚本生成", "角色三视图", "全能参考生视频", "音频生视频"]) expect(markup).not.toContain(label);
-        expect(markup).toContain('aria-label="添加第一项"');
+        expect(markup).not.toContain('aria-label="添加第一项"');
         // 空状态只是视觉引导，不能把中心空白区域标成 no-zoom，否则会吞掉
         // InfiniteCanvas 用来打开 LibTV 添加节点面板的双击事件。
         expect(markup).not.toContain("data-canvas-no-zoom");
+    });
+
+    test("专注模式提供可操作的入口，隐藏不可用命令和指向已收起工具栏的提示", () => {
+        const options: CanvasCreateCommand[] = [
+            { id: "text", icon: null, label: "文本", section: "node", onClick: () => {} },
+            { id: "upload", icon: null, label: "上传", section: "resource", onClick: () => {} },
+        ];
+        const html = renderToStaticMarkup(<CanvasFreeformEmptyState commands={options} focusMode />);
+        expect(html).toContain("导入素材");
+        expect(html).toContain("添加文本");
+        expect(html).not.toContain("关闭连线提示");
+        expect(html).not.toContain("sr-only");
+        const disabled = renderToStaticMarkup(<CanvasFreeformEmptyState commands={[{ ...options[0]!, disabledReason: "只读" }]} />);
+        expect(disabled).not.toContain("添加文本");
+        expect(disabled).not.toContain("导入素材");
     });
 
     test("does not reintroduce quick starts when an optional command is unavailable", () => {
