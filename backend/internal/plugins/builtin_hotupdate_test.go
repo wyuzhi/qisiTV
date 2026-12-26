@@ -194,6 +194,10 @@ func TestBuiltinHotUpdateRetainsPreviousRevDefersReferencedRemovalAndRejectsSyml
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Set the intended starting mode explicitly, even with a restrictive umask.
+	if err := os.Chmod(outsideFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	symlinkStage := filepath.Join(t.TempDir(), "stage-symlink")
 	writePluginFolder(t, symlinkStage, map[string]string{
 		"package.json": `{"name":"beeftv-plugin-ysdui","version":"9.9.3","beeftv":{"client":"./client/index.js"}}`,
