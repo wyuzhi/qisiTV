@@ -57,13 +57,18 @@ function remember(session?: BrowserSession) {
     if (session) expiryTimer = setTimeout(() => endAuthorization("连接授权已到期，请让 Agent 获取新的连接链接。"), Math.max(0, Date.parse(session.expiresAt) - Date.now()));
 }
 
-function stopTransport(closeCode = 1000) {
+function stopTransport(closeCode = 1000, retiringSession?: BrowserSession) {
     generation++;
     clearTimeout(retryTimer);
     clearSocketTimers();
     const previous = socket;
     socket = undefined;
-    previous?.close(closeCode, "Connection closed");
+    clearSocketTimers = () => {};
+    const close = () => previous?.close(closeCode, "Connection closed");
+    // Invalidate command handlers immediately. A 4000 close also revokes the
+    // session, so send it as a fallback after /unpair instead of racing that call.
+    if (retiringSession) void revoke(retiringSession).finally(close);
+    else close();
     return generation;
 }
 
@@ -73,11 +78,15 @@ function endAuthorization(message: string) {
     update({ status: "disconnected", message });
 }
 
-function revoke(session?: BrowserSession) {
-    if (!session) return;
+async function revoke(session: BrowserSession) {
     // The close frame also revokes a live connection. This covers an inactive
     // session; failure cannot restore the credential cleared from this tab.
-    void fetch(`${CONNECTOR_URL}/unpair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: session.token }), credentials: "omit", keepalive: true, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    try {
+        await fetch(`${CONNECTOR_URL}/unpair`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: session.token }),
+            credentials: "omit", keepalive: true, signal: AbortSignal.timeout(5000),
+        });
+    } catch { /* The live socket still receives the explicit close. */ }
 }
 
 function hello() {
@@ -94,9 +103,8 @@ export function setBrowserAgentInteraction(next: Interaction, title = "") {
 export function disconnectBrowserAgent() {
     invitationPending = false;
     const previous = authorizationOwned ? authorization : undefined;
-    stopTransport(4000);
+    stopTransport(4000, previous);
     remember();
-    revoke(previous);
     update({ status: "disconnected", message: "已断开并取消本标签页授权。再次连接时让 Agent 提供新链接。" });
 }
 
@@ -143,6 +151,11 @@ function openSocket(attempt: number, session: BrowserSession) {
                     import("@/services/browser-agent-commands"), import("@/services/browser-project-folder"),
                     import("@/services/local-workspace-repository"), import("@/stores/canvas/use-canvas-store"),
                 ]);
+                if (attempt !== generation) return;
+                // A tab may resume before the directory has been restored or after
+                // the browser revoked access. Never fall back to an unbound draft.
+                await folder.initializeProjectFolder();
+                await folder.ensureFolderReady();
                 if (attempt !== generation) return;
                 const result = await executeBrowserAgentCommand(request.operation!, request.args || {}, {
                     getCurrentInteraction: getBrowserAgentInteraction,
@@ -234,14 +247,16 @@ export async function connectBrowserAgent(code: string) {
         });
         const data = await response.json().catch(() => ({})) as Partial<BrowserSession>;
         if (!response.ok || !isValidSession(data)) throw new Error("配对未成功。请让 Agent 再次调用 qisitv_pair 获取新链接。");
-        if (attempt !== generation) { revoke(data); return; }
+        if (attempt !== generation) { void revoke(data); return; }
         remember({ ...data, resumable: data.resumable === true });
         authorizationOwned = true;
         retries = 0;
         openSocket(attempt, authorization!);
     } catch (error) {
         if (attempt !== generation) return;
-        update({ status: "error", message: error instanceof TypeError ? "未连接到本机服务。请保持 Agent 打开，并允许浏览器访问本地网络。" : error instanceof Error ? error.message : "连接失败" });
+        update({ status: "error", message: error instanceof DOMException && error.name === "TimeoutError"
+            ? "连接超时。请检查浏览器的本地网络权限，保持 Agent 打开后重新获取链接。"
+            : error instanceof TypeError ? "未连接到本机服务。请保持 Agent 打开，并允许浏览器访问本地网络。" : error instanceof Error ? error.message : "连接失败" });
         throw new Error(state.message);
     }
 }

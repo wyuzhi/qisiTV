@@ -152,10 +152,13 @@ test("vendor shortcuts are discoverable and async address details do not shift t
         const deepSeek = shortcuts.getByRole("button", { name: "DeepSeek", exact: true });
         expect(await deepSeek.count()).toBe(0);
         await more.click();
+        // React may commit the expanded list on the next frame, especially after a resize.
+        await deepSeek.waitFor({ state: "visible" });
         expect(await shortcuts.locator(".model-service-vendor").count()).toBe(protocol.presets.length);
         await deepSeek.click();
         expect(await page.getByRole("textbox", { name: "服务地址" }).inputValue()).toBe("https://api.deepseek.com");
         await more.click();
+        await deepSeek.waitFor({ state: "detached" });
         expect(await deepSeek.count()).toBe(0);
         // The opening animation scales the whole dialog. Measure the layout only once it is at full size.
         const frameSelector = ".model-service-modal .ant-modal-container";

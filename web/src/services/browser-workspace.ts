@@ -9,9 +9,10 @@ function initialWebsiteMode(): WebsiteMode {
     if (!isEngineCapableWebsite()) return "browser";
     if (typeof location !== "undefined") {
         const params = new URLSearchParams(location.hash.split("?")[1] || "");
-        // The legacy qisitv-web bridge pairs the browser-owned workspace at
-        // /local. Its invitation must not be sent to the native engine.
-        if (params.has("pair") && location.hash.split("?")[0] === "#/local") return "browser";
+        // Both the existing MCP link and the dedicated setup route pair the browser.
+        // An invitation for the native engine uses the root route.
+        const route = location.hash.split("?")[0];
+        if (params.has("pair") && (route === "#/local" || route === "#/agents")) return "browser";
         if (params.has("pair")) return "engine";
         if (params.get("workspace") === "engine") return "engine";
         if (params.get("workspace") === "browser") return "browser";

@@ -137,7 +137,7 @@ export const router = createWorkspaceRouter([
             { path: "/settings", element: deferred(<SettingsPage />) },
             { path: "/engine", element: deferred(<EnginePage />) },
             { path: "/local", element: isEngineWebsite() ? <Navigate to="/engine" replace /> : deferred(<LocalSetupPage />) },
-            { path: "/agents", element: isBrowserWorkspace() ? deferred(<LocalSetupPage />) : <Navigate to="/settings?section=mcp" replace /> },
+            { path: "/agents", element: isBrowserWorkspace() ? deferred(<LocalSetupPage focusAgent />) : <Navigate to="/settings?section=mcp" replace /> },
             {
                 path: "/projects",
                 element: deferred(<CanvasPage />),
