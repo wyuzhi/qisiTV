@@ -474,7 +474,12 @@ for (const failure of ["connection-reset", "http-503"] as const) test(`unknown s
         expect(lookupMethods.length).toBeGreaterThan(beforeRepeat);
         expect(state.posts).toHaveLength(1);
         await page.goto(page.url() + "&recover");
+        // The harness restores the saved project asynchronously after navigation.
+        await page.getByRole("button", { name: "生成视频", exact: true }).waitFor({ timeout: 5000 });
         await page.waitForFunction(() => (window as any).__customer.nodes.find((node: any) => node.id === "target").metadata.generationSubmissionState === "unknown");
+        const restored = await page.evaluate(() => (window as any).__customer.nodes.find((node: any) => node.id === "target"));
+        expect(restored.metadata.taskClientOperationId).toBe(operationId);
+        expect(state.posts).toHaveLength(1);
         const beforeReopenedRepeat = lookupMethods.length;
         await start(page);
         await page.waitForFunction(() => (window as any).__customer.settled);
