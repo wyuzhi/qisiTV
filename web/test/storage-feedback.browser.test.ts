@@ -209,6 +209,63 @@ for (const width of [1440, 390])
                 await page.close();
             }
         }, 30000);
+test("file import detaches video previews before releasing URLs on remove, cancel and submit", async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 810 } });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    try {
+        await page.goto(server.url + "?dark");
+        const open = page.getByRole("button", { name: "添加测试素材" });
+        const dialog = page.getByRole("dialog");
+        const pick = async () => {
+            await open.click();
+            await dialog.locator('input[type="file"]').first().setInputFiles(["one.mp4", "two.mp4"].map(name => ({
+                name, mimeType: "video/mp4", buffer: Buffer.from(name),
+            })));
+            await dialog.locator("video[src]").nth(1).waitFor();
+            // Observe the original elements even after React removes them from the dialog.
+            return page.evaluateHandle(() => {
+                const videos = Array.from(document.querySelectorAll<HTMLVideoElement>('[role="dialog"] video[src]'));
+                const urls = videos.map(video => video.src);
+                const reset = new Set<HTMLVideoElement>();
+                for (const video of videos) {
+                    const load = video.load.bind(video);
+                    video.load = () => {
+                        if (!video.hasAttribute("src")) reset.add(video);
+                        load();
+                    };
+                }
+                const releases: { index: number; detached: boolean }[] = [];
+                const revoke = URL.revokeObjectURL;
+                URL.revokeObjectURL = (url) => {
+                    const index = urls.indexOf(url);
+                    if (index !== -1) {
+                        releases.push({ index, detached: reset.has(videos[index]) && !videos[index].hasAttribute("src") });
+                    }
+                    revoke.call(URL, url);
+                };
+                return { releases, restore: () => { URL.revokeObjectURL = revoke; } };
+            });
+        };
+        for (const confirm of [false, true]) {
+            const tracker = await pick();
+            await dialog.getByRole("button", { name: "移除 one.mp4" }).click();
+            await page.waitForFunction(state => state.releases.length > 0, tracker);
+            expect(await tracker.evaluate(state => state.releases)).toEqual([{ index: 0, detached: true }]);
+            expect(await dialog.locator("video[src]").count()).toBe(1);
+            await dialog.getByRole("button", { name: confirm ? /添加到画布/ : /取\s*消/ }).click();
+            await dialog.waitFor({ state: "hidden" });
+            await page.waitForFunction(state => state.releases.length >= 2, tracker);
+            expect(await tracker.evaluate(state => state.releases)).toEqual([{ index: 0, detached: true }, { index: 1, detached: true }]);
+            await tracker.evaluate(state => state.restore());
+            await tracker.dispose();
+        }
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 30000);
+
 test("enabled own storage supplies links and public-read failures allow manual HTTPS retry", async () => {
     for (const reject of [false, true]) {
         const page = await browser.newPage();

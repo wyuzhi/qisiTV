@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { App, Button, Input, Upload, type UploadFile } from "antd";
 import { Select } from "@/components/ui/base/select";
 import { isReferenceHTTPSLink } from "@/services/api/reference-link-replacement";
@@ -154,22 +154,30 @@ export function CanvasUploadModal({ open, onClose, onUpload, onImportUrl }: Canv
 function CanvasUploadFilePreview({ file }: { file: UploadFile }) {
     const source = file.originFileObj;
     const type = source && canvasImportType(source);
-    const [previewUrl, setPreviewUrl] = useState("");
-
-    useEffect(() => {
-        if (!source || (type !== "image" && type !== "video")) return;
+    const bindPreview = useCallback((element: HTMLImageElement | HTMLVideoElement | null) => {
+        if (!element || !source) return;
         const objectUrl = URL.createObjectURL(source);
-        setPreviewUrl(objectUrl);
-        return () => URL.revokeObjectURL(objectUrl);
-    }, [source, type]);
+        element.src = objectUrl;
+        return () => {
+            // A detached video can still issue range requests until the source is reset.
+            if (element instanceof HTMLVideoElement) {
+                element.pause();
+                element.removeAttribute("src");
+                element.load();
+            } else {
+                element.removeAttribute("src");
+            }
+            URL.revokeObjectURL(objectUrl);
+        };
+    }, [source]);
 
-    if (type === "image" && previewUrl) {
-        return <img src={previewUrl} alt={`预览：${file.name}`} className="size-full object-cover" />;
+    if (type === "image") {
+        return <img ref={bindPreview} alt={`预览：${file.name}`} className="size-full object-cover" />;
     }
-    if (type === "video" && previewUrl) {
+    if (type === "video") {
         return (
             <>
-                <video src={previewUrl} aria-label={`预览：${file.name}`} muted playsInline preload="metadata" className="size-full object-cover" />
+                <video ref={bindPreview} aria-label={`预览：${file.name}`} muted playsInline preload="metadata" className="size-full object-cover" />
                 <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/65 p-1 text-white"><Film className="size-4" aria-hidden="true" /></span>
             </>
         );
