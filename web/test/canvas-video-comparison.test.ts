@@ -117,6 +117,68 @@ describe("同步审片", () => {
         expect([a.paused, b.paused, clock.playing]).toEqual([true, true, false]);
         expect(clock.notice).toContain("播放中断");
     });
+    function localClip() {
+        return { ...track(), currentSrc: "blob:clip", readyState: 4, networkState: 1, buffered: { length: 1, start: () => 0, end: () => 5 } };
+    }
+
+    test("两段本机视频在重播开头停住，已缓冲时只重新定位一次并保留倍速", async () => {
+        const a = localClip(),
+            b = localClip();
+        const clock = new VideoPairClock(a, b);
+        clock.setRate(2);
+        clock.seek(5);
+        await clock.play();
+        a.currentTime = b.currentTime = 0.09;
+        a.readyState = b.readyState = 2;
+        clock.tick(400); // 刚有进度，不能重置
+        clock.tick(150);
+        expect([a.paused, b.paused, clock.time]).toEqual([false, false, 0.09]);
+        clock.tick(350);
+        expect([a.paused, b.paused, clock.time, clock.playing]).toEqual([true, true, 0, true]);
+        a.seeking = true;
+        clock.tick(400);
+        expect([a.starts, b.starts]).toEqual([1, 1]);
+        a.seeking = false;
+        clock.tick(450);
+        await Promise.resolve();
+        await Promise.resolve();
+        clock.tick(900);
+        clock.tick(1000);
+        expect([a.starts, b.starts, a.playbackRate, b.playbackRate]).toEqual([2, 2, 2, 2]);
+    });
+    test("重播自动恢复也服从用户暂停", async () => {
+        const a = localClip(),
+            b = localClip();
+        const clock = new VideoPairClock(a, b);
+        clock.seek(5);
+        await clock.play();
+        a.readyState = 2;
+        clock.tick(350);
+        expect([a.paused, b.paused, clock.playing]).toEqual([true, true, true]);
+        clock.pause();
+        clock.tick(400);
+        expect([a.starts, b.starts, clock.playing]).toEqual([1, 1, false]);
+    });
+    test("首次播放、远程片源、缓冲不足或片头已过时不自动重播", async () => {
+        for (const cause of ["initial", "remote", "loading", "gap", "short", "later", "seeking"]) {
+            const a = localClip(),
+                b = localClip();
+            const clock = new VideoPairClock(a, b);
+            if (cause !== "initial") clock.seek(5);
+            await clock.play();
+            a.currentTime = b.currentTime = cause === "later" ? 1 : 0.1;
+            b.readyState = 2;
+            if (cause === "remote") a.currentSrc = "https://example.invalid/a.mp4";
+            if (cause === "loading") b.networkState = 2;
+            if (cause === "gap") b.buffered.start = () => 1;
+            if (cause === "short") b.buffered.end = () => 0.15;
+            if (cause === "seeking") a.seeking = true;
+            clock.tick();
+            clock.tick(400);
+            clock.tick(800);
+            expect([a.paused, b.paused, a.starts, b.starts]).toEqual([false, false, 1, 1]);
+        }
+    });
     test("拖动暂停双侧。过片尾继续时仅播放较长的一侧，向回拖动会恢复双侧", async () => {
         const a = track(6),
             b = track(2);

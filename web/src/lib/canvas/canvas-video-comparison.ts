@@ -17,7 +17,7 @@ export function comparisonPair(sources: readonly CanvasNodeData[], selection?: r
     return second ? ([first, second] as const) : null;
 }
 
-export type PlaybackTrack = Pick<HTMLVideoElement, "duration" | "currentTime" | "paused" | "ended" | "seeking" | "playbackRate" | "play" | "pause"> & { readonly readyState?: number };
+export type PlaybackTrack = Pick<HTMLVideoElement, "duration" | "currentTime" | "paused" | "ended" | "seeking" | "playbackRate" | "play" | "pause"> & Partial<Pick<HTMLVideoElement, "readyState" | "networkState" | "currentSrc" | "buffered">>;
 
 function clamp(seconds: number, duration: number) {
     return Math.min(duration, Math.max(0, seconds));
@@ -28,11 +28,23 @@ function align(track: PlaybackTrack, seconds: number) {
     if (track.currentTime !== target) track.currentTime = target;
 }
 
+// 本机视频已有后续数据，播放器却在第一帧停止解码。网络资源和正常等待数据的情况不适用。
+function bufferedButWaiting(track: PlaybackTrack) {
+    if (track.readyState !== 2 || track.networkState !== 1) return false; // HAVE_CURRENT_DATA + NETWORK_IDLE
+    const ranges = track.buffered;
+    if (!ranges) return false;
+    for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= track.currentTime && ranges.end(i) > track.currentTime + 0.25) return true;
+    }
+    return false;
+}
+
 // 以长片实际播放进度为准。短片只到自己的末帧，不循环、不拉伸。
 export class VideoPairClock {
     private readonly leader: PlaybackTrack;
     private readonly other: PlaybackTrack;
     private epoch = 0;
+    private canRestartReplay = false;
     private phase: "paused" | "rewinding" | "starting" | "playing" = "paused";
     time = 0;
     notice = "";
@@ -68,6 +80,7 @@ export class VideoPairClock {
 
     private stop() {
         this.epoch++;
+        this.canRestartReplay = false;
         this.phase = "paused";
         this.leader.pause();
         this.other.pause();
@@ -82,7 +95,10 @@ export class VideoPairClock {
 
     async play() {
         if (this.playing || !this.duration) return;
-        if (this.time >= this.duration) this.seek(0);
+        if (this.time >= this.duration) {
+            this.seek(0);
+            this.canRestartReplay = true;
+        }
         this.notice = "";
         // Firefox 在回到片头的寻址过程中调用 play() 可能一直停在第一帧。
         // 用已有的同步时钟等待两边完成。暂停、拖动或关闭时 stop() 会直接取消等待。
@@ -104,7 +120,18 @@ export class VideoPairClock {
         }
     }
 
-    tick() {
+    private restartStalledReplay() {
+        const tracks = [this.leader, this.other];
+        if (this.phase !== "playing" || tracks.some((v) => v.paused || v.ended || v.seeking || !v.currentSrc?.startsWith("blob:"))) return false;
+        if (!tracks.some(bufferedButWaiting)) return false;
+
+        // seek 会清除 canRestartReplay，重复卡住时仍走正常的缓冲超时提示。
+        this.seek(0);
+        this.phase = "rewinding";
+        return true;
+    }
+
+    tick(stalledMs = 0) {
         if (!this.playing) return;
         const { leader, other, duration } = this;
         if (!duration || !Number.isFinite(leader.currentTime)) {
@@ -115,6 +142,8 @@ export class VideoPairClock {
             if (!leader.seeking && !other.seeking) void this.start();
             return;
         }
+        if (leader.currentTime >= 0.25) this.canRestartReplay = false;
+        if (this.canRestartReplay && stalledMs > 320 && leader.currentTime === this.time && this.restartStalledReplay()) return;
         // 一侧的 play 可能一直等待网络或系统授权。停在两边都到达过的位置，避免丢掉一段动作。
         const sharedUntil = Math.min(leader.currentTime, other.currentTime);
         const waiting = this.phase === "starting" || [leader, other].some((video) => (video.readyState ?? 4) < 3);
