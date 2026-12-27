@@ -1,7 +1,8 @@
 import { createClientId } from "@/lib/client-id";
 import { Button } from "antd";
 import { ArrowDown, ArrowRight, Sparkles, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { lazyCanvasDialog } from "@/components/canvas/lazy-canvas-tool";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
 import { CreativeBibleDrawer } from "@/components/project/creative-bible-drawer";
 import type { InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
@@ -96,8 +97,8 @@ type Props = {
     onSetBatchPrimary?: (child: CanvasNodeData) => void;
 };
 
-const AssetPickerModal = lazy(() => import("@/components/canvas/asset-picker-modal").then(({ AssetPickerModal }) => ({ default: AssetPickerModal })));
-const AssistantSkillEditor = lazy(() => import("@/pages/skills/skill-editor-drawer").then(({ SkillEditorDrawer }) => ({ default: SkillEditorDrawer })));
+const AssetPickerModal = lazyCanvasDialog("素材库", () => import("@/components/canvas/asset-picker-modal").then(module => module.AssetPickerModal));
+const AssistantSkillEditor = lazyCanvasDialog("技能编辑器", () => import("@/pages/skills/skill-editor-drawer").then(module => module.SkillEditorDrawer));
 
 export function CanvasAssistantSidebar(props: Props) {
     if (isBrowserWorkspace()) {
@@ -857,12 +858,12 @@ function ConnectedCanvasAssistantSidebar(props: Props) {
                     输入框已有内容。请选择追加模板，或替换当前草稿。
                 </AppModal>
             ) : null}
-            {assetPickerGeneration !== null ? <Suspense fallback={null}>
+            {assetPickerGeneration !== null ? (
                 <AssetPickerModal open purpose="reference" onClose={() => setAssetPickerGeneration(null)} onInsert={confirmAssetReferences} />
-            </Suspense> : null}
-            {skillCreateOpen ? <Suspense fallback={null}>
+            ) : null}
+            {skillCreateOpen ? (
                 <AssistantSkillEditor open skill={null} onClose={() => setSkillCreateOpen(false)} onSaved={() => { setSkillCreateOpen(false); void loadSkills(); }} />
-            </Suspense> : null}
+            ) : null}
             <SkillInstallModal open={skillInstallOpen} onClose={() => setSkillInstallOpen(false)} onInstalled={skill => {
                 if (skillInstallGeneration !== inputGeneration.current) return;
                 setSkillInstallOpen(false);

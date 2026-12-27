@@ -1,14 +1,13 @@
 import { Button } from "antd";
 import { ArrowLeft } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { lazyCanvasTool, CanvasToolError } from "./lazy-canvas-tool";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { CanvasNodeData } from "@/types/canvas";
 
-const Comparison = lazy(() =>
-    import("./canvas-video-comparison").catch(() => ({
-        default: () => <p role="alert">对比工具加载失败。请先确认画布已保存，再刷新网页重试。</p>,
-    })),
+const Comparison = lazyCanvasTool(
+    () => import("./canvas-video-comparison").then(module => module.default),
+    (_, retry) => retry ? <CanvasToolError retry={retry} title="对比工具" /> : <div role="status">正在打开对比工具…</div>,
 );
 
 export function CanvasVideoCompareDialog({ sources, onClose, onBack, onSetPrimary }: { sources: CanvasNodeData[]; onClose: () => void; onBack?: () => void; onSetPrimary?: (nodeId: string) => void }) {
@@ -30,9 +29,7 @@ export function CanvasVideoCompareDialog({ sources, onClose, onBack, onSetPrimar
             onCancel={onClose}
             styles={{ body: { maxHeight: "calc(100dvh - 132px)", overflowY: "auto", overscrollBehavior: "contain" } }}
         >
-            <Suspense fallback={<div role="status">正在打开对比工具…</div>}>
-                <Comparison sources={sources} onSetPrimary={onSetPrimary} />
-            </Suspense>
+            <Comparison sources={sources} onSetPrimary={onSetPrimary} />
         </AppModal>
     );
 }

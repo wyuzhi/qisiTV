@@ -8,6 +8,9 @@ title: 本地后端代码地图
 
 - `web/src/services/browser-project-folder.ts` 管理目录授权、修订和旧版画布。分组布局、按需读取视频和整库备份分别在 `browser-project-layout.ts`、`browser-folder-media.ts` 和 `browser-project-backup.ts`。
 - `web/src/services/browser-task-folder-receipts.ts` 按原任务身份合并本机回执。`browser-qisi-video.ts` 和 `web/src/lib/qisi-video.ts` 处理视频报价和原订单查询。付费请求先经过 `qisi-video-confirmation.tsx`，上游密钥由独立服务管理。
+- `web/src/components/canvas/lazy-canvas-tool.tsx` 统一处理按需导入、等待时关闭和导入失败提示。只缓存正在加载的请求和成功组件。失败后不自动重试，关闭后不回写已卸载的界面。
+- `web/canvas-tool-imports.ts` 只处理网站构建中工具的动态组件路径。首次导入保留原来的依赖和样式预载。导入失败后，用户再次尝试时才给同一构建文件加上数字参数，避免浏览器继续复用失败的模块。计数限于当前标签页，禁用存储时只在内存中保留。
+- `web/src/pages/canvas/canvas-project-media-dialogs.tsx` 按节点和当前原件解析放大来源。`canvas-node-upscale-dialog.tsx` 从实际显示的原图读取像素尺寸，只有成功解码且小于目标边长才允许提交。
 - `web/src/components/canvas/canvas-video-compare-dialog.tsx` 接收多选工具栏或版本列表提供的片源，仅在打开后加载播放器。两侧复用 `useResourceVideoPlayback` 处理本机文件、媒体票据和兼容播放，`web/src/lib/canvas/canvas-video-comparison.ts` 负责计时、定位和停播。星标沿用画布原有的主版本操作。
 - `web/src/lib/agent-setup.ts` 提供网页 MCP 配置，连接页位于 `web/src/pages/local-setup/`。`browser-agent-connection.ts` 负责配对与恢复，`use-canvas-agent-interaction.ts` 提供当前选区，`browser-agent-commands.ts` 通过 `canvas-workspace-events.ts` 将变更送入编辑器。网页工作区由浏览器写入项目文件夹，已迁移的引擎工作区通过 `backend/internal/projectfolder` 管理。
 

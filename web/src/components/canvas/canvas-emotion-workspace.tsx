@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { lazyCanvasDialog } from "./lazy-canvas-tool";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { LoaderCircle, RotateCw, ScanFace, X } from "lucide-react";
 
@@ -9,9 +10,7 @@ import type {
 } from "@/components/canvas/canvas-node-emotion-panel";
 import { CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
 
-const LazyCanvasNodeEmotionPanel = lazy(() =>
-    import("@/components/canvas/canvas-node-emotion-panel").then((module) => ({ default: module.CanvasNodeEmotionPanel })),
-);
+const LazyCanvasNodeEmotionPanel = lazyCanvasDialog("情绪调节", () => import("@/components/canvas/canvas-node-emotion-panel").then(module => module.CanvasNodeEmotionPanel));
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -224,26 +223,24 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
             <AnimatePresence>
                 {dataUrl && activeCharacter && (status === "editing" || status === "generating") ? (
                     <CanvasNodePanelOverlay node={node} viewport={viewport} containerRef={containerRef} panelWidth={580} panelHeight={303} dragOffset={dragOffset} isDragging={isDragging}>
-                        <Suspense fallback={null}>
-                            <LazyCanvasNodeEmotionPanel
-                                dataUrl={dataUrl}
-                                imageWidth={imageSize.width}
-                                imageHeight={imageSize.height}
-                                characters={characters}
-                                activeCharacterId={activeCharacterId}
-                                preset={preset}
-                                generating={status === "generating"}
-                                error={error}
-                                onSelectCharacter={(id) => {
-                                    setActiveCharacterId(id);
-                                    setError("");
-                                }}
-                                onManualSelect={beginManualSelection}
-                                onPresetChange={setPreset}
-                                onClose={onClose}
-                                onConfirm={() => void confirmGeneration()}
-                            />
-                        </Suspense>
+                        <LazyCanvasNodeEmotionPanel
+                            dataUrl={dataUrl}
+                            imageWidth={imageSize.width}
+                            imageHeight={imageSize.height}
+                            characters={characters}
+                            activeCharacterId={activeCharacterId}
+                            preset={preset}
+                            generating={status === "generating"}
+                            error={error}
+                            onSelectCharacter={(id) => {
+                                setActiveCharacterId(id);
+                                setError("");
+                            }}
+                            onManualSelect={beginManualSelection}
+                            onPresetChange={setPreset}
+                            onClose={onClose}
+                            onConfirm={() => void confirmGeneration()}
+                        />
                     </CanvasNodePanelOverlay>
                 ) : null}
             </AnimatePresence>

@@ -16,7 +16,7 @@ import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode, type ViewportTransform } from "@/types/canvas";
-import { buildImageToolbarTools } from "./canvas-image-toolbar-tools";
+import { availableImageTools, buildImageToolbarTools, resolveImageToolbarGroups } from "./canvas-image-toolbar-tools";
 import { canConvertCanvasVideoDraft } from "@/lib/canvas/canvas-video-draft";
 import { groupToolbarToolsBySection, resolveMediaNodeSettingsTools, resolveVideoToolbarSections, type ToolbarTool } from "./canvas-video-toolbar-tools";
 import { CanvasGridSplitPicker } from "./canvas-grid-split-picker";
@@ -355,8 +355,7 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "view" || tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
-    const activeImageTools = hasImage ? imageTools : storageOnlyImageTools;
+    const activeImageTools = availableImageTools(imageTools, hasImage, hasStorageOnlyImage);
     const allTools: ToolbarTool[] = activeImageTools.length && !simpleMode ? [...registryToolbarTools, ...activeImageTools] : registryToolbarTools;
     const compact = containerWidth < 640;
     const narrow = containerWidth < 420;
@@ -366,35 +365,18 @@ export function CanvasNodeToolbar({
     // Image nodes use a deliberately small, stable action hierarchy:
     // 画质提升 | 局部重绘 | 基础编辑（裁切/标注/调色）| 图片调整（表情/角度/打光）| 图片工具 | 图片设置
     const imagePrimaryTools = primary.filter((tool) => tool.id === "maskEdit");
-    const portraitTools = inGroup("portrait");
-    const viewpointLightingTools = [...inGroup("viewpoint"), ...inGroup("lighting")];
-    const imageBasicEditTools = isImage
-        ? ["crop", "annotation", "colorGrade"].flatMap((id) => {
-            const tool = allTools.find((entry) => entry.id === id);
-            return tool ? [tool] : [];
-        })
-        : [];
-    const imageAdjustmentTools = isImage ? [
-        { id: "emotion", label: "表情调整" },
-        { id: "angle", label: "角度调整" },
-        { id: "lighting", label: "打光调整" },
-    ].flatMap(({ id, label }) => {
-        const tool = allTools.find((entry) => entry.id === id);
-        return tool ? [{ ...tool, label }] : [];
-    }) : [];
+    const portraitTools = isImage ? [] : inGroup("portrait");
+    const viewpointLightingTools = isImage ? [] : [...inGroup("viewpoint"), ...inGroup("lighting")];
     const panoramaTools = compact || isImage ? [] : inGroup("panorama");
-    const processTools = compact
-        ? [
-            ...imageBasicEditTools,
-            ...[...portraitTools, ...viewpointLightingTools]
-                .filter((tool) => !imageAdjustmentTools.some((adjustment) => adjustment.id === tool.id)),
-            ...inGroup("panorama"),
-            ...inGroup("process").filter((tool) => !imageBasicEditTools.some((basic) => basic.id === tool.id)),
-            ...(isImage ? allTools.filter((tool) => tool.id === "reversePrompt") : []),
-        ]
-        : isImage
-          ? [...inGroup("process").filter((tool) => ["matting", "layerSplit", "split"].includes(tool.id)), ...allTools.filter((tool) => tool.id === "reversePrompt")]
-          : inGroup("process");
+    const { imageBasicEditTools, imageAdjustmentTools, processTools } = isImage
+        ? resolveImageToolbarGroups(allTools, inGroup, compact)
+        : {
+              imageBasicEditTools: [],
+              imageAdjustmentTools: [],
+              processTools: compact
+                  ? [...portraitTools, ...viewpointLightingTools, ...inGroup("panorama"), ...inGroup("process")]
+                  : inGroup("process"),
+          };
     const allWorkspaceTools = inGroup("workspace");
     const workspaceTools = narrow ? [] : allWorkspaceTools;
     const utilityTools = inGroup("utility");

@@ -121,6 +121,25 @@ for (const scenario of [
         } finally { await page.close(); }
     });
 }
+test("upscaling a storage-only image resolves the original and adds exactly one connected child", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString());
+        await page.waitForFunction(() => Boolean((window as any).__mediaTest?.start));
+        await page.evaluate(() => (window as any).__mediaTest.start("upscaleImageNode", 1, { storageOnly: true }));
+        await page.waitForFunction(() => Boolean((window as any).__mediaTest.release) || (window as any).__mediaTest.done);
+        await page.evaluate(() => (window as any).__mediaTest.release?.());
+        await page.waitForFunction(() => (window as any).__mediaTest.done);
+        await page.waitForFunction(() => (window as any).__mediaTest.snapshot().connections.length > 0);
+        const result = await page.evaluate(() => (window as any).__mediaTest.snapshot());
+        expect(result.error).toBeNull();
+        expect(result.calls.slice(0, 3)).toEqual(["resolveImageUrl", "upscaleDataUrl", "uploadImage"]);
+        const children = result.nodes.filter((node: any) => node.id !== "n0" && node.id !== "n1");
+        expect(children.length).toBe(1);
+        expect(result.connections.filter((link: any) => link.fromNodeId === "n0" && link.toNodeId === children[0].id).length).toBe(1);
+    } finally { await page.close(); }
+});
+
 test("image editing reuses backend storageKey and accepts url-only outputs without re-uploading", async () => {
     const page = await browser.newPage();
     try {
