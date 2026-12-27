@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +47,6 @@ const videoBytes = new Uint8Array([9, 8, 7, 6]);
 const audioBytes = new Uint8Array([5, 4, 3, 2, 1]);
 const drawingPreviewBytes = new Uint8Array([11, 12, 13, 14, 15]);
 const folderCoverBytes = new Uint8Array([16, 17, 18, 19]);
-let built = false;
 
 type RunningServer = {
     dataDir: string;
@@ -61,21 +60,18 @@ function resetStores() {
     resetCanvasOperationJournalMemory();
 }
 
-async function buildServer() {
-    if (built) return;
+// Cold Go dependency and compiler caches belong to suite setup, not the
+// first restore. Each restore still has its own three-minute deadline.
+beforeAll(async () => {
     const build = spawn(["go", "build", "-o", serverBin, "./cmd/server"], {
         cwd: backendDir,
-        stdout: "pipe",
+        stdout: "ignore",
         stderr: "pipe",
         env: { ...process.env, CGO_ENABLED: "1" },
     });
-    const code = await build.exited;
-    if (code !== 0) {
-        const err = await new Response(build.stderr).text();
-        throw new Error(`go build failed: ${err}`);
-    }
-    built = true;
-}
+    const [code, err] = await Promise.all([build.exited, new Response(build.stderr).text()]);
+    if (code !== 0) throw new Error(`go build failed: ${err}`);
+}, 300_000);
 
 async function waitReady(port: number, process: Subprocess) {
     const deadline = Date.now() + 60_000;
@@ -105,7 +101,6 @@ function freePort() {
 }
 
 async function startServer(dataDir: string): Promise<RunningServer> {
-    await buildServer();
     const port = freePort();
     const child = spawn([serverBin], {
         cwd: backendDir,
@@ -120,8 +115,14 @@ async function startServer(dataDir: string): Promise<RunningServer> {
             CANVAS_CORS_ORIGINS: "*",
         },
     });
-    await waitReady(port, child);
-    return { dataDir, port, process: child };
+    const server = { dataDir, port, process: child };
+    try {
+        await waitReady(port, child);
+        return server;
+    } catch (error) {
+        await stopServer(server);
+        throw error;
+    }
 }
 
 async function stopServer(server: RunningServer | undefined) {
