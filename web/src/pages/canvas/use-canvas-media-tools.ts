@@ -44,6 +44,7 @@ export { useCanvasVideoTools, type UseCanvasVideoToolsOptions };
 export { useCanvasImageTools, type UseCanvasImageToolsOptions };
 
 export type UseCanvasMediaToolsOptions = {
+    revealImageResults?: UseCanvasImageToolsOptions["revealImageResults"];
     pageUi: CanvasPageUiStoreHook;
     projectId: string;
     domainProjectId?: string;
@@ -60,6 +61,7 @@ export type UseCanvasMediaToolsOptions = {
 };
 
 export function useCanvasMediaTools({
+    revealImageResults,
     pageUi,
     projectId,
     domainProjectId,
@@ -657,6 +659,7 @@ export function useCanvasMediaTools({
     });
 
     const { clearDeletedImageNodes, ...imageTools } = useCanvasImageTools({
+        revealImageResults,
         pageUi,
         projectId,
         nodesRef,
