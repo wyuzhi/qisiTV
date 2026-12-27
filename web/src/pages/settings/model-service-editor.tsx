@@ -22,6 +22,7 @@ import { createModelChannel, type ModelCapability, type ModelChannel } from "@/s
 import { ChannelRequestAddressBlocks } from "./channel-request-addresses";
 import { ModelServiceCatalogStep } from "./model-service-catalog-step";
 import { useModelConnectionTests } from "@/stores/use-model-connection-tests";
+import { QisiCatalogProgress } from "./qisi-catalog-progress";
 import "./model-service-editor.css";
 import { getTransportFailureKind } from "@/services/api/request";
 
@@ -267,6 +268,14 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         setNotice(result.models.length ? "" : qisiBrowser ? "密钥已连接，当前账号没有可用模型。请联系管理员核对模型权限。" : "服务没有返回模型，在下面填写模型 ID 再点「添加」。");
         setStep(1);
     };
+    const stopCatalogRead = () => {
+        const request = catalogRequest.current;
+        if (!request) return;
+        catalogRequest.current = null;
+        request.abort();
+        setBusy(false);
+        setNotice("已停止读取，原有配置不变。");
+    };
     const fetchModels = async () => {
         if (isTopazUpscaleChannel(draft)) return;
         const cleaned = sanitizeDraftConnection(draft);
@@ -288,7 +297,12 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     ? `火山方舟不提供 OpenAI 格式的模型目录，${step === 0 ? "点「手动添加模型」" : "在下面填写模型 ID"}手动填写。`
                     : `读不到模型目录时仍可手动添加模型 ID，${step === 0 ? "点「手动添加模型」" : "在下面填写"}继续；生成仍需要正确的服务地址、凭证和接口格式。`);
             }
-        } finally { if (alive.current) setBusy(false); }
+        } finally {
+            if (catalogRequest.current === request) {
+                catalogRequest.current = null;
+                if (alive.current) setBusy(false);
+            }
+        }
     };
     const withSiblingProtocol = (channel: ModelChannel, profile: NonNullable<ModelChannel["modelProfiles"]>[number]): NonNullable<ModelChannel["modelProfiles"]>[number] => {
         if (profile.protocol) return profile;
@@ -520,6 +534,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         ? partnerSyncIssues.map((item) => `${item.name}：${item.error}`).join("；")
         : "";
     const qisiBrowser = browser && presetId === "qisi-api";
+    const readingQisi = qisiBrowser && busy && !saving;
     const activeKeysUrl = qisiBrowser ? QISI_API_CONSOLE_URL + "keys" : !pluginService && !vendor ? presetKeysUrl(presetId) : undefined;
     const activePromoText = !pluginService && !vendor ? presetPromoText(presetId) : undefined;
     const activePartnerIdsKey = partnerList.map((item) => item.id).join(",");
@@ -611,7 +626,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     </h3>{presetId === "compatible" && <p>填入接口地址和 API Key，点击「读取模型」就能勾选使用（兼容性以第三方服务商为准）。</p>}{builtinPresetIntro(presetId) && <p>{builtinPresetIntro(presetId)}</p>}{activePromoText && <p>{activePromoText}</p>}{isBuiltinPresetService(presetId) && <p>已预置 {presetModelCount(presetId)} 款{builtinPresetDescription(presetId)}模型及协议，填写 API Key 后可直接「一键保存并启用」，或点「读取模型」拉取在线目录</p>}</div></>}</div>
                     <Form.Item
                         label="服务地址"
-                        help={qisiBrowser ? "这里使用 cheeser.link 的 qisi API 服务地址，无需修改。" : urlSanitizedHint ? "已自动整理为基础地址，可直接读取模型。" : "直接粘贴服务商提供的接口地址，多粘了 /chat/completions 或 /models 也会自动整理。"}
+                        help={qisiBrowser ? undefined : urlSanitizedHint ? "已自动整理为基础地址，可直接读取模型。" : "直接粘贴服务商提供的接口地址，多粘了 /chat/completions 或 /models 也会自动整理。"}
                     >
                         <Input
                             aria-label="服务地址"
@@ -623,7 +638,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                             onBlur={() => { sanitizeDraftConnection(draft); }}
                         />
                     </Form.Item>
-                    <Form.Item className={activeKeysUrl ? "model-service-key-item" : undefined} label={activeKeysUrl ? <span className="model-service-key-label"><span>{credential.apiKeyLabel}</span><a href={activeKeysUrl} target="_blank" rel="noopener noreferrer" className="model-service-key-link" onClick={openPartnerKeysPage}>获取 API Key<ExternalLink size={12} aria-hidden /></a></span> : credential.apiKeyLabel} help={qisiBrowser ? "请填写你自己的 qisi API 密钥，首次连接可能需要约 1 分钟。" : likeAITransportHelp(draft.baseUrl, !isBrowserWorkspace()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} aria-hidden />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
+                    <Form.Item className={activeKeysUrl ? "model-service-key-item" : undefined} label={activeKeysUrl ? <span className="model-service-key-label"><span>{credential.apiKeyLabel}</span><a href={activeKeysUrl} target="_blank" rel="noopener noreferrer" className="model-service-key-link" onClick={openPartnerKeysPage}>获取 API Key<ExternalLink size={12} aria-hidden /></a></span> : credential.apiKeyLabel} help={qisiBrowser ? "请填写自己的 qisi API 密钥。" : likeAITransportHelp(draft.baseUrl, !isBrowserWorkspace()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} aria-hidden />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
                     <Form.Item label={<span className="model-service-optional-label"><span>连接名称</span><small>选填</small></span>}><Input aria-label="连接名称" placeholder={suggestedName || "例如：我的创作账号"} value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></Form.Item>
                     {!qisiBrowser && <button type="button" className="model-service-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Settings2 size={15} aria-hidden />高级设置<ChevronDown size={14} aria-hidden /></button>}
                     {!qisiBrowser && advanced && <div className="model-service-advanced-fields">
@@ -634,7 +649,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                         <ChannelHeadersEditor value={draft.headers} onChange={(headers) => patch({ headers })} />
                     </div>}
                     {!pluginService && !qisiBrowser && <ChannelRequestAddressBlocks channel={draft} />}
-                    <div className="model-service-note"><ShieldCheck size={16} aria-hidden /><p>{qisiBrowser ? <>密钥保存在本机。请在 <a href={QISI_API_CONSOLE_URL + "wallet"} target="_blank" rel="noopener noreferrer" className="underline">qisi API 钱包</a> 查看余额，充值请联系管理员。</> : "密钥保存在这台设备上。生成费用由服务商结算。"}</p></div>
+                    <div className="model-service-note"><ShieldCheck size={16} aria-hidden /><p>{qisiBrowser ? <>密钥保存在本机。<a href={QISI_API_CONSOLE_URL + "wallet"} target="_blank" rel="noopener noreferrer" className="underline">查看 qisi API 余额</a></> : "密钥保存在这台设备上。生成费用由服务商结算。"}</p></div>
                 </Form>
             </div> : (
                 <ModelServiceCatalogStep
@@ -701,7 +716,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             )}
         </div>}
         <div className="model-service-footer">
-            {step === 1 && (
+            {readingQisi && <QisiCatalogProgress onStop={stopCatalogRead} />}
+            {!readingQisi && step === 1 && (
                 missingProtocolModels.length > 0 ? (
                     <button
                         type="button"
@@ -714,7 +730,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     <span>保存后，可在创作页选择这些模型</span>
                 )
             )}
-            <div>
+            {!readingQisi && <div>
                 {step === 0 ? (
                     <>
                         {!qisiBrowser && <Button
@@ -740,7 +756,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                             </Button>
                         )}
                         <Button type="primary" loading={busy} disabled={protocolLoading} onClick={() => void fetchModels()}>
-                            {busy && qisiBrowser ? "正在连接 qisi API…" : "读取模型"}
+                            读取模型
                         </Button>
                     </>
                 ) : (
@@ -753,7 +769,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                         </Button>
                     </>
                 )}
-            </div>
+            </div>}
         </div>
     </AppModal>;
 }

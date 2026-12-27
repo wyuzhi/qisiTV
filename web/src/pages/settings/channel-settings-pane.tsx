@@ -14,6 +14,7 @@ import { ensureModelProfilesWithUiDefaults } from "@/lib/model-protocols";
 import { fetchChannelModels } from "@/services/api/image";
 import { channelHasGenerationCredential, channelHasManagedBeefTVCredential, createModelChannel, defaultBaseUrlForApiFormat, isBuiltinBeefTVChannel, normalizeConfigSnapshot, useConfigStore, type ModelChannel } from "@/stores/use-config-store";
 import { ChannelModelSettings } from "./channel-model-settings";
+import { QisiCatalogProgress } from "./qisi-catalog-progress";
 import { ModelServiceEditor } from "./model-service-editor";
 import { ChannelRequestAddressLines } from "./channel-request-addresses";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
@@ -38,6 +39,8 @@ export { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, shouldRefreshBee
 import "./channel-settings-editor.css";
 
 type UserChannelConnection = "openai" | "gemini" | "likeai";
+type QisiReadState = "reading" | { error: string };
+
 type ChannelSettingsPaneProps = {
     onOpenDiagnostics?: () => void;
     onOpenModels?: () => void;
@@ -60,7 +63,32 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
     const deleting = useRef(new Set<string>());
     const [deleteFailures, setDeleteFailures] = useState<Record<string, string>>({});
     useEffect(() => () => requests.current.cancelAll(), []);
+    const [qisiReads, setQisiReads] = useState<ReadonlyMap<string, QisiReadState>>(new Map());
+    const showQisiRead = (id: string, state?: QisiReadState) => setQisiReads((current) => {
+        if (!state && !current.has(id)) return current;
+        const next = new Map(current);
+        if (state) next.set(id, state);
+        else next.delete(id);
+        return next;
+    });
+    const readChannelCatalog = async (channel: ModelChannel, request: AbortController) => {
+        if (!browserQisiCatalog(channel)) return fetchChannelModels(channel, true, request.signal);
+        showQisiRead(channel.id, "reading");
+        let error: string | undefined;
+        try {
+            const result = await fetchChannelModels(channel, true, request.signal);
+            if (!result.models.length) error = "没有可用模型，已保留原有选择。请核对当前密钥的模型权限。";
+            return result;
+        } catch (failure) {
+            error = channelModelFetchErrorMessage(failure, channel);
+            throw failure;
+        } finally {
+            // A late reply must not hide the stop button or error of a newer read.
+            if (requests.current.current(channel.id, request)) showQisiRead(channel.id, error ? { error } : undefined);
+        }
+    };
     const cancelCatalog = (id: string) => {
+        showQisiRead(id);
         requests.current.cancel(id);
         setLoadingChannelIds((items) => items.filter((item) => item !== id));
     };
@@ -182,7 +210,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
         const hadUnsavedLocalEdit = getModelConfigPersistenceState().dirty;
         const request = requests.current.start(channel.id);
         try {
-            const result = await fetchChannelModels(channel, true, request.signal);
+            const result = await readChannelCatalog(channel, request);
             if (!requests.current.current(channel.id, request)) return;
             if (!result.models.length) {
                 message.warning(`${channel.name || "当前渠道"}未返回模型，已保留现有手工模型`);
@@ -229,7 +257,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
             }
             message.success(`${latestChannel.name || "当前渠道"}模型列表已更新`);
         } catch (error) {
-            if (requests.current.current(channel.id, request)) message.error(channelModelFetchErrorMessage(error));
+            if (requests.current.current(channel.id, request)) message.error(channelModelFetchErrorMessage(error, channel));
         } finally {
             if (requests.current.current(channel.id, request)) setChannelLoading(channel.id, false);
             requests.current.finish(channel.id, request);
@@ -255,12 +283,12 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                     const request = requests.current.start(channel.id);
                     batch.set(channel.id, request);
                     try {
-                        const result = await fetchChannelModels(channel, true, request.signal);
+                        const result = await readChannelCatalog(channel, request);
                         if (!requests.current.current(channel.id, request)) return { channel, result: { models: [], catalog: [] }, error: "", cancelled: true };
                         return { channel, result, error: "" };
                     } catch (error) {
                         if (!requests.current.current(channel.id, request)) return { channel, result: { models: [], catalog: [] }, error: "", cancelled: true };
-                        return { channel, result: { models: [], catalog: [] }, error: channelModelFetchErrorMessage(error) };
+                        return { channel, result: { models: [], catalog: [] }, error: channelModelFetchErrorMessage(error, channel) };
                     }
                 }),
             );
@@ -385,6 +413,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                 <div className="settings-channel-list space-y-2">
                     {userChannels.map((channel) => {
                         const editing = editingChannelId === channel.id;
+                        const qisiRead = qisiReads.get(channel.id);
                         const builtinBeefTV = isBuiltinBeefTVChannel(channel);
                         const topazUpscale = isTopazUpscaleChannel(channel);
                         const pluginChannel = Boolean(channel.interfaceType && pluginServiceIds.has(channel.interfaceType));
@@ -423,17 +452,19 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
 
                                             />
                                         ) : null}
-                                        {!topazUpscale ? (
-                                        <Button
-                                            className="h-10 sm:h-8"
-                                            size="small"
-                                            icon={<RefreshCw className="size-3.5" />}
-                                            loading={loadingChannelIds.includes(channel.id)}
-                                            disabled={loadingChannelIds.includes("all") || (builtinBeefTV && beefConnection?.state !== "connected")}
-                                            onClick={() => void refreshChannelModels(channel)}
-                                        >
-                                            拉取模型
-                                        </Button>
+                                        {qisiRead === "reading" ? (
+                                            <QisiCatalogProgress onStop={() => cancelCatalog(channel.id)} />
+                                        ) : !topazUpscale ? (
+                                            <Button
+                                                className="h-10 sm:h-8"
+                                                size="small"
+                                                icon={<RefreshCw className="size-3.5" />}
+                                                loading={loadingChannelIds.includes(channel.id)}
+                                                disabled={loadingChannelIds.includes("all") || (builtinBeefTV && beefConnection?.state !== "connected")}
+                                                onClick={() => void refreshChannelModels(channel)}
+                                            >
+                                                拉取模型
+                                            </Button>
                                         ) : null}
                                         <Button
                                             size="small"
@@ -462,6 +493,9 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                                         ) : null}
                                     </div>
                                 </div>
+                                {qisiRead && qisiRead !== "reading" && (
+                                    <Alert type="warning" showIcon title={qisiRead.error} closable onClose={() => showQisiRead(channel.id)} />
+                                )}
                                 {editing && (
                                     <ModelEditorModal
                                         open
@@ -672,7 +706,12 @@ function uniqueModels(models: string[]) {
     return Array.from(new Set(models.map((model) => model.trim()).filter(Boolean)));
 }
 
-function channelModelFetchErrorMessage(error: unknown) {
+function browserQisiCatalog(channel: ModelChannel) {
+    return isBrowserWorkspace() && channel.apiFormat === "likeai" && isQisiAPI(channel.baseUrl);
+}
+
+function channelModelFetchErrorMessage(error: unknown, channel: ModelChannel) {
+    if (browserQisiCatalog(channel)) return error instanceof Error ? error.message : "qisi API 模型目录读取失败，请稍后再试。";
     if (getTransportFailureKind(error) === "timeout") return "读取模型目录超时，请检查地址和网络后重试；也可以手动添加模型 ID";
     const detail = error instanceof Error ? error.message : "读取模型失败";
     if (detail.includes("不允许访问本机") || detail.includes("不允许访问保留地址")) return `${detail}；可信私网服务需由部署管理员配置 CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS`;

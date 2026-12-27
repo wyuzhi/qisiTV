@@ -1,5 +1,9 @@
 /** 应用内展示用的中文摘要。发布流程继续使用仓库根目录的 CHANGELOG.md。 */
 export const appChangelogZh: { version: string; changes: string[] }[] = [
+    { version: "v2.10.0-web-beta.7", changes: [
+        "读取 qisi API 模型时可查看等待时间，也能点「停止读取」保留已填信息。服务启动较慢时最多等 150 秒。",
+        "拉取全部模型时，可单独停止一条 qisi API 渠道。限流时会显示服务建议的等待时间，请稍后手动重试。",
+    ] },
     { version: "v2.10.0-web-beta.6", changes: [
         "按住 Shift 选中两段视频，点「对比」就能同步播放。可单独听一边的声音，也可以暂停后按左右键微调 0.1 秒。",
         "点视频节点左上角的版本号，进入「同步对比视频」。对比时可以直接标星选定主版本。",

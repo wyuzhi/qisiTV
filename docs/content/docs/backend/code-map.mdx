@@ -15,6 +15,8 @@ BeefTV 是单用户、本地优先的桌面应用。项目、画布、素材、�
 
 ## 运行链路
 
+网页版 qisi API 的模型目录由 `web/src/services/browser-likeai-client.ts` 发起一次只读查询。`web/src/pages/settings/qisi-catalog-progress.tsx` 显示等待时间，编辑器按请求取消，渠道设置页按渠道取消。读取超时只作用于模型目录。`web/src/lib/http-retry-after.ts` 统一解析建议等待时间。
+
 模型服务设置由 `web/src/pages/settings/model-service-editor.tsx` 管理添加和编辑草稿；`web/src/lib/model-service-presets.ts` 依据内置接口填写初始配置，并把接口目录里的 `presets` 列成「更多服务商」。`web/src/lib/model-connection-test.ts` 通过正常后端生成任务验证结果。`internal/workspace/provider_config.go` 持有配置版本、保存冲突和文件读写，`internal/localcrypto` 统一工作区凭据加解密格式。
 
 ```text
