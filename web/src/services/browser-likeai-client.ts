@@ -1,8 +1,9 @@
+import { retryAfterMilliseconds } from "@/lib/http-retry-after";
 import { combineAbortSignals } from "@/lib/abort-signal";
 import { qisiVideoModel } from "@/lib/qisi-video";
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
-import { LIKEAI_SECURE_TRANSPORT_MESSAGE, LIKEAI_SECURE_TRANSPORT_PAUSED, isOfficialLikeAI, isQisiAPI, likeAIService, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_MESSAGE, LIKEAI_SECURE_TRANSPORT_PAUSED, isOfficialLikeAI, isQisiAPI, likeAIService, OFFICIAL_LIKEAI_BASE_URL, QISI_CATALOG_TIMEOUT_MS } from "@/lib/likeai-service";
 
 export const BROWSER_LIKEAI_PREFIX = likeAIService().prefix;
 export type LikeAIMode = "image" | "video" | "audio" | "text";
@@ -145,6 +146,22 @@ function requiredMediaURL(image: LikeAIReference) {
     return value;
 }
 
+function qisiCatalogHTTPError(response: Response) {
+    if (response.status === 403) return "当前密钥没有读取 qisi API 模型目录的权限，请核对服务和密钥。";
+    if (response.status === 429 || response.status === 503) {
+        const delayMs = retryAfterMilliseconds(response.headers);
+        const issue = response.status === 429 ? "qisi API 暂时限流" : "qisi API 服务暂不可用";
+        if (!delayMs || delayMs > 86_400_000) return `${issue}，请稍后再试。`;
+        const now = new Date();
+        const then = new Date(now.getTime() + delayMs);
+        const day = then.toDateString() === now.toDateString() ? "" : "明天 ";
+        const clock = then.toLocaleTimeString("zh-CN", { hour12: false });
+        return `${issue}，建议 ${day}${clock} 后再试（约 ${Math.ceil(delayMs / 1000)} 秒）。`;
+    }
+    if (response.status >= 500) return `qisi API 暂时无法提供模型目录（HTTP ${response.status}），请稍后再试。`;
+    return undefined;
+}
+
 export class LikeAIRequestError extends Error {
     constructor(message: string, public readonly rejected: boolean, public readonly reason?: string) { super(message); }
 }
@@ -163,7 +180,8 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
         if (service.prefix === BROWSER_LIKEAI_PREFIX && response.status === 503 && response.headers.get("X-QisiTV-Relay-Status") === LIKEAI_SECURE_TRANSPORT_PAUSED) {
             throw new LikeAIRequestError(LIKEAI_SECURE_TRANSPORT_MESSAGE, true, LIKEAI_SECURE_TRANSPORT_PAUSED);
         }
-        const message = response.status === 401 ? "API Key 无效或已过期，请在模型配置中检查" : response.status === 402 ? "qisi API 余额或密钥额度不足，请先充值或调整密钥额度" : response.status === 429 ? "请求过于频繁，请稍后再操作" : `${service.name} 请求失败（HTTP ${response.status}）`;
+        const catalogError = path === "/task/models" && isQisiAPI(baseUrl) ? qisiCatalogHTTPError(response) : undefined;
+        const message = catalogError ?? (response.status === 401 ? "API Key 无效或已过期，请在模型配置中检查" : response.status === 402 ? "qisi API 余额或密钥额度不足，请先充值或调整密钥额度" : response.status === 429 ? "请求过于频繁，请稍后再操作" : `${service.name} 请求失败（HTTP ${response.status}）`);
         throw new LikeAIRequestError(message, service.bearer && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status));
     }
     const body = objectRecord(await response.json());
@@ -173,18 +191,31 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
 }
 
 export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIAL_LIKEAI_BASE_URL, signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(isQisiAPI(baseUrl) ? 90_000 : 30_000);
-    const body = await browserLikeAIRequest("/task/models", apiKey, { signal: signal ? combineAbortSignals([signal, timeout]) : timeout }, globalThis.fetch, baseUrl);
-    const models = objectRecord(body.data).models;
-    if (!Array.isArray(models)) throw new Error("LikeAI 模型目录格式无效");
+    const qisi = isQisiAPI(baseUrl);
+    const timeout = AbortSignal.timeout(qisi ? QISI_CATALOG_TIMEOUT_MS : 30_000);
+    const active = signal ? combineAbortSignals([signal, timeout]) : timeout;
+    let models: unknown;
+    try {
+        active.throwIfAborted();
+        const body = await browserLikeAIRequest("/task/models", apiKey, { signal: active }, globalThis.fetch, baseUrl);
+        active.throwIfAborted();
+        models = objectRecord(body.data).models;
+    } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        if (!qisi || !apiKey.trim() || error instanceof LikeAIRequestError) throw error;
+        if (timeout.aborted) throw new Error(`qisi API 在 ${QISI_CATALOG_TIMEOUT_MS / 1000} 秒内未返回模型目录，请稍后再试。`);
+        if (error instanceof TypeError) throw new Error("暂时无法连接 qisi API，请检查网络后重试。");
+        throw new Error("qisi API 未返回有效的模型目录，请稍后再试。");
+    }
+    if (!Array.isArray(models)) throw new Error(qisi ? "qisi API 模型目录格式无效，请稍后再试。" : "LikeAI 模型目录格式无效");
     const catalog = new Map<string, ChannelModelCatalogItem>();
     for (const value of models) {
         const item = objectRecord(value);
         const kind = item.type === "chat" ? "text" : String(item.type);
         const id = typeof item.api_name === "string" ? item.api_name.trim() : "";
         if (!id || !["image", "video", "text", "audio"].includes(kind)) continue;
-        const video = isQisiAPI(baseUrl) ? qisiVideoModel(id) : undefined;
-        if (isQisiAPI(baseUrl) && !(((id === "doubao_seedance_2_5" || video) && kind === "video") || (id === "doubao_seedream_4_5" && kind === "image"))) continue;
+        const video = qisi ? qisiVideoModel(id) : undefined;
+        if (qisi && !(((id === "doubao_seedance_2_5" || video) && kind === "video") || (id === "doubao_seedream_4_5" && kind === "image"))) continue;
         catalog.set(id, { id, displayName: video?.title ?? id, modelType: kind as LikeAIMode, supportedEndpointTypes: [`likeai-${kind}`], ...(kind === "video" ? { defaultParameters: { resolution: video ? "480p" : "720p", durationSeconds: video ? "4" : "5" } } : kind === "image" ? { defaultParameters: { resolution: "1080p" } } : {}) });
     }
     const sorted = [...catalog.values()].sort((a, b) => a.id.localeCompare(b.id));

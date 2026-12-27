@@ -1,4 +1,5 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { retryAfterMilliseconds } from "@/lib/http-retry-after";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { ENGINE_ORIGIN, ENGINE_SESSION_HEADER, getEngineSession, installEngineFetch } from "@/services/engine-session";
 
@@ -144,21 +145,6 @@ function transportFailureMessage(status?: number, fallback?: string) {
 
 function isRetryableStatus(status?: number) {
     return status === 408 || status === 425 || status === 429 || (status !== undefined && status >= 500 && status <= 599);
-}
-
-function retryAfterMilliseconds(headers: unknown) {
-    if (!headers || typeof headers !== "object") return undefined;
-    const headerBag = headers as { get?: (name: string) => unknown; [key: string]: unknown };
-    const rawValue = headerBag.get?.("retry-after") ?? headerBag["retry-after"] ?? headerBag["Retry-After"];
-    const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
-    if (value === undefined || value === null) return undefined;
-    const text = String(value).trim();
-    if (!text) return undefined;
-    const seconds = Number(text);
-    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
-    const retryAt = Date.parse(text);
-    if (!Number.isFinite(retryAt)) return undefined;
-    return Math.max(0, retryAt - Date.now());
 }
 
 export type HttpRequestConfig = Omit<AxiosRequestConfig, "method" | "url" | "data" | "baseURL">;

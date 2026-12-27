@@ -6,6 +6,7 @@ export const OFFICIAL_LIKEAI_BASE_URL = "http://119.91.105.101:18282/api";
 export const LEGACY_LIKEAI_BASE_URL = "https://task.likeai.pro/task-api";
 export const QISI_API_BASE_URL = "https://cheeser.link/api-service/likeai";
 export const QISI_API_CONSOLE_URL = "https://cheeser.link/api-service/";
+export const QISI_CATALOG_TIMEOUT_MS = 150_000;
 export const LIKEAI_SECURE_TRANSPORT_PAUSED = "secure_upstream_unavailable";
 export const LIKEAI_SECURE_TRANSPORT_MESSAGE = "新版 LikeAI 安全线路暂未开通。已有任务编号已保留，线路恢复后可点击「取回原结果」。";
 export function likeAITransportHelp(baseUrl: unknown, directConnection: boolean) {

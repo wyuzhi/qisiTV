@@ -4,6 +4,12 @@ Changes to qisiTV and its inherited release history are documented in this file.
 
 ## Unreleased
 
+## v2.10.0-web-beta.7
+
+- 网页读取 qisi API 模型时显示等待时间，最多等待 150 秒。点击「停止读取」保留草稿和原有模型，迟到的回复不再写入。
+- 拉取全部渠道时，可单独停止一个 qisi API 渠道。限流时显示服务端建议的等待时间，不自动重试。
+- 仅调整网页模型目录。视频生成、费用、本机引擎和 MCP 的版本与流程保持不变。
+
 ## v2.10.0-web-beta.6
 
 - 选中两个视频节点后，点击「对比」可以同时播放、拖动、切换速度和单独试听。短片到片尾时停在最后一帧，长片继续播放。
