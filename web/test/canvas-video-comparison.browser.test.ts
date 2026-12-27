@@ -123,8 +123,25 @@ test("版本列表按需读取两条视频。标星、切换、失败重读和�
             [6, true, true, 0],
             [3, true, true, 0],
         ]);
-        await button("同步播放").click();
+        await page.getByRole("slider", { name: "同步播放进度" }).press("End");
+        await button("重播").waitFor();
+        await tracks.evaluateAll((nodes) => {
+            const pair = nodes as HTMLVideoElement[];
+            for (const video of pair) {
+                const play = video.play.bind(video);
+                video.play = () => {
+                    video.dataset.start = pair.some((v) => v.seeking) ? "seeking" : "ready";
+                    return play();
+                };
+            }
+        });
+        await button("重播").click();
         await button("暂停").waitFor();
+        await page.waitForFunction(() => {
+            const videos = document.querySelectorAll<HTMLVideoElement>("[data-video-comparison] video");
+            return videos.length === 2 && Array.from(videos).every((v) => !v.paused && v.currentTime > 0.1 && v.currentTime < 2);
+        });
+        expect(await tracks.evaluateAll((nodes) => nodes.map((v) => v.getAttribute("data-start")))).toEqual(["ready", "ready"]);
         const last = await tracks.last().elementHandle();
         await page.keyboard.press("Escape");
         await tracks.first().waitFor({ state: "detached" });

@@ -43,7 +43,7 @@ function usePairClock(a: HTMLVideoElement | null, b: HTMLVideoElement | null) {
         let lastTime = clock.time;
         let updateAt = 0;
         const advance = (now: number) => {
-            clock.tick();
+            clock.tick(now - progressAt);
             if (lastTime !== clock.time) {
                 lastTime = clock.time;
                 progressAt = now;
