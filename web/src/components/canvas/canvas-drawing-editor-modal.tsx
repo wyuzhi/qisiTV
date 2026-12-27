@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazyCanvasTool, CanvasToolError } from "./lazy-canvas-tool";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { App } from "antd";
 import { saveAs } from "file-saver";
 import { Check, Maximize2, X } from "lucide-react";
@@ -19,8 +20,9 @@ import {
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
-const CanvasDrawingSketchEditor = lazy(() =>
-    import("@/components/canvas/canvas-drawing-sketch-editor").then((module) => ({ default: module.CanvasDrawingSketchEditor })),
+const CanvasDrawingSketchEditor = lazyCanvasTool(
+    () => import("@/components/canvas/canvas-drawing-sketch-editor").then(module => module.CanvasDrawingSketchEditor),
+    (_, retry) => retry ? <CanvasToolError retry={retry} title="绘图工具" /> : <EditorState title="正在载入绘图工具" />,
 );
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -265,15 +267,13 @@ export function CanvasDrawingEditorModal({ open, projectId, node, onClose, onSav
                             </div>
                         </div>
                     ) : loaded ? (
-                        <Suspense fallback={<EditorState title="正在载入绘图工具" />}>
-                            <CanvasDrawingSketchEditor
-                                ref={editorRef}
-                                snapshot={snapshot}
-                                colorScheme={colorScheme}
-                                onReady={handleReady}
-                                onDirtyChange={handleDirtyChange}
-                            />
-                        </Suspense>
+                        <CanvasDrawingSketchEditor
+                            ref={editorRef}
+                            snapshot={snapshot}
+                            colorScheme={colorScheme}
+                            onReady={handleReady}
+                            onDirtyChange={handleDirtyChange}
+                        />
                     ) : <EditorState title="正在准备绘图画布" />}
                 </div>
             </div>

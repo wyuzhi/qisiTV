@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { Check, Film, Image as ImageIcon, LocateFixed, Play, Sparkles, X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { CanvasVideoPlayer } from "@/components/canvas/canvas-video-player";
+import { useState } from "react";
 
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -8,8 +9,6 @@ import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import type { Asset } from "@/stores/use-asset-store";
 import type { AssistantCompareCandidate, AssistantTurnComparisonGroup } from "./canvas-assistant-version-compare";
 import "./canvas-assistant-version-compare.css";
-
-const Player = lazy(() => import("@/components/video-player").then((module) => ({ default: module.VideoPlayer })));
 
 function videoPreviewAssetForCandidate(candidate: AssistantCompareCandidate): Extract<Asset, { kind: "video" }> | null {
     if (candidate.kind !== "video" || (!candidate.videoStorageKey && !candidate.videoUrl)) return null;
@@ -45,18 +44,16 @@ function CandidateInlineVideoPlayer({ candidate, onClose }: { candidate: Assista
                     <Button size="small" type="text" icon={<X size={13} />} onClick={onClose}>收起</Button>
                 </div>
             ) : playback.url ? (
-                <Suspense fallback={<div className="canvas-assistant-compare-player-status">正在读取播放器…</div>}>
-                    <Player
-                        key={playback.url}
-                        src={playback.url}
-                        title={candidate.title}
-                        mimeType={playback.compatible ? "video/mp4" : candidate.node.metadata?.mimeType || "video/mp4"}
-                        autoPlay
-                        compactControls
-                        className="w-full"
-                        onError={() => { if (!playback.requestCompatible()) playback.fail(); }}
-                    />
-                </Suspense>
+                <CanvasVideoPlayer
+                    key={playback.url}
+                    src={playback.url}
+                    title={candidate.title}
+                    mimeType={playback.compatible ? "video/mp4" : candidate.node.metadata?.mimeType || "video/mp4"}
+                    autoPlay
+                    compactControls
+                    className="w-full"
+                    onError={() => { if (!playback.requestCompatible()) playback.fail(); }}
+                />
             ) : (
                 <div className="canvas-assistant-compare-player-status">正在读取试样视频…</div>
             )}

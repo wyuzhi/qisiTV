@@ -535,9 +535,10 @@ export function useCanvasImageTools({
         const operation = beginMediaOperation();
         if (!operation.isCurrent()) return;
         try {
-            if (!node.metadata?.content) return;
+            const { storageKey, content = "" } = node.metadata ?? {};
             setUpscaleNodeId(null);
-            const source = await operation.wait(resolveImageUrl(node.metadata.storageKey, node.metadata.content, { cacheMiss: true }));
+            const source = await operation.wait(resolveImageUrl(storageKey, content, { cacheMiss: true, renderable: true }));
+            if (!source) throw new Error("无法读取原图");
             const upscaled = await operation.wait(upscaleDataUrl(source, params));
             const image = await operation.wait(uploadImage(upscaled));
             const size = fitNodeSize(image.width, image.height);

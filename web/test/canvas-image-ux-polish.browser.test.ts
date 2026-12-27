@@ -152,6 +152,10 @@ test("image toolbar separates 基础编辑 (裁切/标注/调色), fixes light-m
         expect(await toolsMenu.getByRole("menuitem", { name: "裁切" }).count()).toBe(0);
         expect(await toolsMenu.getByRole("menuitem", { name: "标注" }).count()).toBe(0);
         await maybeShot(page, "toolbar-image-tools-light", page.getByTestId("toolbar-stage"));
+        const resize = toolsMenu.getByRole("menuitem", { name: "调整尺寸" });
+        expect(await resize.count()).toBe(1);
+        await resize.click();
+        expect(await page.evaluate(() => (window as unknown as { __uxEvents: { type: string }[] }).__uxEvents.at(-1)?.type)).toBe("upscale");
 
         // Dark mode toolbar screenshot
         await page.goto(`${server.url}?view=toolbar&theme=dark`);
@@ -171,6 +175,22 @@ test("image toolbar separates 基础编辑 (裁切/标注/调色), fixes light-m
         await page.close();
     }
 }, 45_000);
+
+test("a project image with only a storage key still offers local resize once", async () => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 840 } });
+    try {
+        await page.goto(`${server.url}?view=toolbar&theme=dark&storage=only`);
+        await page.getByRole("button", { name: "图片工具" }).click({ timeout: 8000 });
+        const resize = page.getByRole("menuitem", { name: "调整尺寸" });
+        await resize.waitFor({ timeout: 5000 });
+        expect(await resize.count()).toBe(1);
+        await resize.click();
+        const events = await page.evaluate(() => (window as unknown as { __uxEvents: { type: string }[] }).__uxEvents);
+        expect(events.filter(event => event.type === "upscale").length).toBe(1);
+    } finally {
+        await page.close();
+    }
+}, 20_000);
 
 test("Option A lighting panel resolves desktop preview, drags directly without back-hemisphere inversion, and submits prompt", async () => {
     protectedFileRequests.length = 0;

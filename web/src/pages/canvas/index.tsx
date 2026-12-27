@@ -1,6 +1,7 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { captureBrowserArchiveDestination } from "@/services/browser-canvas-repository";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazyCanvasDialog } from "@/components/canvas/lazy-canvas-tool";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCanvasHydrationHealth, subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { useNavigate, useSearchParams } from "react-router";
 import { Alert, App, Button, Dropdown, Input } from "antd";
@@ -52,7 +53,7 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { previewNodesForWorkspaceProject, resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 
-const CanvasDeleteProjectsDialog = lazy(() => import("@/components/canvas/canvas-delete-projects-dialog").then((module) => ({ default: module.CanvasDeleteProjectsDialog })));
+const CanvasDeleteProjectsDialog = lazyCanvasDialog("删除画布", () => import("@/components/canvas/canvas-delete-projects-dialog").then(module => module.CanvasDeleteProjectsDialog));
 
 export function canAutoOpenCanvasEntry(input: {
     hydrated: boolean;
@@ -730,7 +731,7 @@ export default function CanvasPage() {
                     const { deletedCanvasIds } = await deleteWorkspaceProjectFolder(folderId);
                     message.success(deletedCanvasIds.length ? `已删除项目及其中 ${deletedCanvasIds.length} 张画布` : "项目已删除");
                 }} /> : null}
-            {deleteDialogOpen ? <Suspense fallback={null}><CanvasDeleteProjectsDialog /></Suspense> : null}
+            {deleteDialogOpen ? <CanvasDeleteProjectsDialog onClose={() => setDeleteIds([])} /> : null}
         </WorkspacePage>
     );
 }

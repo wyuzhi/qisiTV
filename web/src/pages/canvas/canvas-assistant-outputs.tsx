@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { Download, Eye, EyeOff, FileText, Play } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
+import { CanvasVideoPlayer } from "@/components/canvas/canvas-video-player";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { getResourceBlob, getResourceVideoPoster, resourceStorageKey } from "@/services/api/resources";
@@ -9,8 +10,6 @@ import type { AssistantTurnOutput } from "@/services/api/agent-assistant";
 import { CanvasAssistantTurnMenu, type AssistantTurnMenuItems } from "./canvas-assistant-turn-menu";
 import { useNearViewport } from "@/components/canvas/use-near-viewport";
 import { canUseSameOriginResourceAsset, resourcePosterAssetUrl } from "@/services/media-asset-url";
-
-const Player = lazy(() => import("@/components/video-player").then(module => ({ default: module.VideoPlayer })));
 
 export function assistantOutputResource(task: GenerationTask | undefined): string | null {
     if (task?.status !== "succeeded" || !task.resultJson) return null;
@@ -337,9 +336,9 @@ function AssistantFilmPreview({ resourceId, title, playback, onPlay }: {
     </button>;
     return <>
         <div ref={previewRef} className="canvas-assistant-film-screen">
-            {url && playback ? <Suspense fallback={cover}>
-                <Player key={url} src={url} title={title} mimeType="video/mp4" autoPlay compactControls onError={() => { if (!playback.requestCompatible()) playback.fail(); }} />
-            </Suspense> : cover}
+            {url && playback ? (
+                <CanvasVideoPlayer key={url} src={url} title={title} mimeType="video/mp4" autoPlay compactControls onError={() => { if (!playback.requestCompatible()) playback.fail(); }} />
+            ) : cover}
         </div>
         {playback?.error ? <span className="canvas-assistant-meta" role="status">暂时无法播放，点击画面重试。</span> : playback?.loading ? <span className="canvas-assistant-meta" role="status">正在读取成片…</span> : null}
     </>;

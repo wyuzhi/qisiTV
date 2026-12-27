@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { CanvasVideoPlayer } from "@/components/canvas/canvas-video-player";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { extractOwnedResourceId } from "@/lib/canvas/canvas-resource-id";
@@ -25,8 +26,6 @@ import {
     isVideoViewerArrowShortcutIgnoredTarget,
 } from "./canvas-video-filmstrip";
 import { MediaExportMenu } from "./media-export-menu";
-
-const VideoPlayer = lazy(() => import("@/components/video-player").then((module) => ({ default: module.VideoPlayer })));
 
 type Props = {
     node: CanvasNodeData;
@@ -191,21 +190,19 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
                             <button type="button" className="mt-2 rounded-[var(--r-md)] border px-3 py-1" onClick={playback.retry}>重试</button>
                         </div>
                     ) : playback.url ? (
-                        <Suspense fallback={loading}>
-                            <div className="media-viewer-video-frame" style={{ aspectRatio: ratio, width: `min(100cqw, ${ratio * 100}cqh)` }}>
-                                <VideoPlayer key={`${node.id}:${playback.url}`} src={playback.url} mimeType={playback.compatible ? "video/mp4" : metadata?.mimeType}
-                                    title={title} className="absolute inset-0 size-full bg-black" hasAudio={metadata?.hasAudio} enableSpaceToggle
-                                    onTimeUpdate={(seconds) => setCurrentTimeMs(Math.max(0, Math.round(seconds * 1000)))}
-                                    onVideoMetadata={({ videoWidth, videoHeight, duration }) => {
-                                        setMetrics({ nodeId: node.id, width: videoWidth, height: videoHeight, durationMs: Number.isFinite(duration) ? duration * 1000 : 0 });
-                                    }}
-                                    onError={() => { if (!playback.requestCompatible()) playback.fail(); }}
-                                />
-                                {activeSubtitleEntry && activeSubtitleEntry.text.trim() ? (
-                                    <CanvasSubtitleOverlay text={activeSubtitleEntry.text} highlight={activeSubtitleHighlight} style={subtitleStyle} />
-                                ) : null}
-                            </div>
-                        </Suspense>
+                        <div className="media-viewer-video-frame" style={{ aspectRatio: ratio, width: `min(100cqw, ${ratio * 100}cqh)` }}>
+                            <CanvasVideoPlayer key={`${node.id}:${playback.url}`} src={playback.url} mimeType={playback.compatible ? "video/mp4" : metadata?.mimeType}
+                                title={title} className="absolute inset-0 size-full bg-black" hasAudio={metadata?.hasAudio} enableSpaceToggle
+                                onTimeUpdate={(seconds) => setCurrentTimeMs(Math.max(0, Math.round(seconds * 1000)))}
+                                onVideoMetadata={({ videoWidth, videoHeight, duration }) => {
+                                    setMetrics({ nodeId: node.id, width: videoWidth, height: videoHeight, durationMs: Number.isFinite(duration) ? duration * 1000 : 0 });
+                                }}
+                                onError={() => { if (!playback.requestCompatible()) playback.fail(); }}
+                            />
+                            {activeSubtitleEntry && activeSubtitleEntry.text.trim() ? (
+                                <CanvasSubtitleOverlay text={activeSubtitleEntry.text} highlight={activeSubtitleHighlight} style={subtitleStyle} />
+                            ) : null}
+                        </div>
                     ) : loading}
                 </div>
 

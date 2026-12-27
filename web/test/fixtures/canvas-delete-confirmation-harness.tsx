@@ -12,6 +12,6 @@ function Harness() {
     const ids = useCanvasUiStore(state => state.deleteProjectIds);
     return <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App><button onClick={() => useCanvasUiStore.getState().setDeleteProjectIds(["c1"])}>删除单个</button>
         <button onClick={() => useCanvasUiStore.getState().setDeleteProjectIds(["c1", "c2"])}>批量删除</button>
-        {ids.length ? <CanvasDeleteProjectsDialog /> : null}</App></ConfigProvider>;
+        {ids.length ? <CanvasDeleteProjectsDialog onClose={() => useCanvasUiStore.getState().setDeleteProjectIds([])} /> : null}</App></ConfigProvider>;
 }
 createRoot(document.getElementById("root")!).render(<Harness />);

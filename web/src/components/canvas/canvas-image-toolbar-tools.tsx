@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Brush, Camera, Copy, FileText, Globe2, Grid2x2, Layers, Lock, LockOpen, Maximize2, Palette, PencilLine, Crop, Scissors, SlidersHorizontal, Smile, Sun, Upload, Scaling } from "lucide-react";
 
+import type { ToolbarTool } from "./canvas-video-toolbar-tools";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { NodeToolbarGroup } from "@/lib/canvas/tool-registry";
 import type { CanvasWorkflowContribution } from "@/lib/canvas/workflow-capability";
@@ -255,4 +256,39 @@ export function listImageWorkflowTools(node: CanvasNodeData) {
 
 function resolveToolText(value: string | ((node: CanvasNodeData) => string), node: CanvasNodeData) {
     return typeof value === "function" ? value(node) : value;
+}
+
+// An imported image can live solely in the project's storage. Only offer tools
+// which know how to resolve a storage key without a loaded preview.
+const storageTools = new Set(["view", "angle", "lighting", "colorGrade", "matting", "layerSplit", "upscale"]);
+
+export function availableImageTools(tools: ToolbarTool[], hasImage: boolean, storageOnly: boolean) {
+    if (hasImage) return tools;
+    return storageOnly ? tools.filter((tool) => storageTools.has(tool.id)) : [];
+}
+
+export function resolveImageToolbarGroups(tools: ToolbarTool[], inGroup: (group: NodeToolbarGroup) => ToolbarTool[], compact: boolean) {
+    const imageBasicEditTools = ["crop", "annotation", "colorGrade"].flatMap((id) => {
+        const tool = tools.find((entry) => entry.id === id);
+        return tool ? [tool] : [];
+    });
+    const imageAdjustmentTools = [
+        { id: "emotion", label: "表情调整" },
+        { id: "angle", label: "角度调整" },
+        { id: "lighting", label: "打光调整" },
+    ].flatMap(({ id, label }) => {
+        const tool = tools.find((entry) => entry.id === id);
+        return tool ? [{ ...tool, label }] : [];
+    });
+    const processTools = compact
+        ? [
+              ...imageBasicEditTools,
+              ...[...inGroup("portrait"), ...inGroup("viewpoint"), ...inGroup("lighting")]
+                  .filter((tool) => !imageAdjustmentTools.some((other) => other.id === tool.id)),
+              ...inGroup("panorama"),
+              ...inGroup("process").filter((tool) => !imageBasicEditTools.some((other) => other.id === tool.id)),
+          ]
+        : inGroup("process").filter((tool) => ["matting", "layerSplit", "split", "upscale"].includes(tool.id));
+    processTools.push(...tools.filter((tool) => tool.id === "reversePrompt"));
+    return { imageBasicEditTools, imageAdjustmentTools, processTools };
 }

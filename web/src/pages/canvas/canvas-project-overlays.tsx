@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazyCanvasDialog } from "@/components/canvas/lazy-canvas-tool";
+import { type ReactNode } from "react";
 import { ArrowLeftRight } from "lucide-react";
 
 import { localAssetToInsertPayload } from "@/lib/canvas/asset-insert-payload";
@@ -10,12 +11,8 @@ import { CanvasNodeGraphContext } from "@/components/canvas/canvas-node-graph-co
 import { UpscaleNodePanel } from "@/components/canvas/nodes/upscale-node";
 import { CanvasNodeToolbar } from "@/components/canvas/canvas-node-toolbar";
 
-const CanvasNodeLightingPanel = lazy(() =>
-    import("@/components/canvas/canvas-node-lighting-dialog").then((module) => ({ default: module.CanvasNodeLightingPanel })),
-);
-const CanvasNodeColorGradePanel = lazy(() =>
-    import("@/components/canvas/canvas-node-color-grade-panel").then((module) => ({ default: module.CanvasNodeColorGradePanel })),
-);
+const CanvasNodeLightingPanel = lazyCanvasDialog("布光", () => import("@/components/canvas/canvas-node-lighting-dialog").then(module => module.CanvasNodeLightingPanel));
+const CanvasNodeColorGradePanel = lazyCanvasDialog("调色", () => import("@/components/canvas/canvas-node-color-grade-panel").then(module => module.CanvasNodeColorGradePanel));
 import { CanvasOverlayLayerContainer } from "@/components/canvas/canvas-overlay-layer";
 import { CANVAS_VIDEO_RETAKE_PANEL_HEIGHT, CanvasVideoInlineTrimOverlay } from "@/components/canvas/canvas-video-inline-trim";
 import { CanvasConnectionCreateMenu, CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
@@ -258,15 +255,13 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     dragOffset={dragPreview?.nodeIds.has(lightingNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(lightingNode.id))}
                 >
-                    <Suspense fallback={null}>
-                        <CanvasNodeLightingPanel
-                            key={lightingNode.id}
-                            dataUrl={lightingNode.metadata?.content || ""}
-                            storageKey={lightingNode.metadata?.storageKey}
-                            onClose={() => setLightingNodeId(null)}
-                            onConfirm={(options, prompt) => generateLightingNode(lightingNode, options, prompt)}
-                        />
-                    </Suspense>
+                    <CanvasNodeLightingPanel
+                        key={lightingNode.id}
+                        dataUrl={lightingNode.metadata?.content || ""}
+                        storageKey={lightingNode.metadata?.storageKey}
+                        onClose={() => setLightingNodeId(null)}
+                        onConfirm={(options, prompt) => generateLightingNode(lightingNode, options, prompt)}
+                    />
                 </CanvasNodePanelOverlay>
             ) : null}
 
@@ -283,15 +278,13 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     dragOffset={dragPreview?.nodeIds.has(colorGradeNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(colorGradeNode.id))}
                 >
-                    <Suspense fallback={null}>
-                        <CanvasNodeColorGradePanel
-                            key={colorGradeNode.id}
-                            nodeId={colorGradeNode.id}
-                            onClose={() => setColorGradeNodeId(null)}
-                            onSaveNewImage={(grade) => saveColorGradedImageNode(colorGradeNode, grade)}
-                            onCreateGradeNode={(grade) => createColorGradeNodeFromImage(colorGradeNode, grade)}
-                        />
-                    </Suspense>
+                    <CanvasNodeColorGradePanel
+                        key={colorGradeNode.id}
+                        nodeId={colorGradeNode.id}
+                        onClose={() => setColorGradeNodeId(null)}
+                        onSaveNewImage={(grade) => saveColorGradedImageNode(colorGradeNode, grade)}
+                        onCreateGradeNode={(grade) => createColorGradeNodeFromImage(colorGradeNode, grade)}
+                    />
                 </CanvasNodePanelOverlay>
             ) : null}
 

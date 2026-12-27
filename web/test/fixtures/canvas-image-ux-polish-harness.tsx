@@ -41,7 +41,7 @@ const sampleImageNode: CanvasNodeData = {
     height: 240,
     metadata: {
         storageKey: "resource:res-portrait-1",
-        content: "/api/resources/res-portrait-1/file",
+        content: params.get("storage") === "only" ? undefined : "/api/resources/res-portrait-1/file",
         mimeType: "image/jpeg",
         status: "success",
         naturalWidth: 1600,
@@ -233,7 +233,7 @@ function ShowcaseApp() {
                                         onSplit={noop}
                                         onMatting={() => recordedEvents.push({ type: "matting" })}
                                         onLayerSplit={() => recordedEvents.push({ type: "layerSplit" })}
-                                        onUpscale={noop}
+                                        onUpscale={() => recordedEvents.push({ type: "upscale" })}
                                         onSuperResolve={noop}
                                         onAngle={noop}
                                         onLighting={() => recordedEvents.push({ type: "lighting" })}
