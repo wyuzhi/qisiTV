@@ -19,7 +19,8 @@ export const AGENT_CLIENTS: readonly AgentClient[] = [
         configure: [
             "检查 Git、Node.js 18+ 和 codex plugin 命令是否可用；缺失时说明需要补充的环境，不要声称已安装。",
             "若 qisitv marketplace 已存在，执行 codex plugin marketplace upgrade qisitv 获取新版，保留现有配置。首次添加时先检查 codex plugin marketplace add --help 是否支持 --sparse。支持时执行下面的命令，缺少该选项时先提示更新 Codex，避免自动下载整个仓库。\ncodex plugin marketplace add https://github.com/wyuzhi/qisiTV.git --ref main --sparse .agents/plugins --sparse plugins/qisitv",
-            "执行 codex plugin add qisitv@qisitv",
+            '仅当旧版市场升级超时且当前 Codex 支持 --sparse 时，核对用户配置中的 [marketplaces.qisitv]。仅处理来源和分支与上方命令完全一致、没有 sparse_paths 的 Git 市场。先备份配置，再只在这一节加入 sparse_paths = [".agents/plugins", "plugins/qisitv"]，保留注释与其他设置。重试一次 codex plugin marketplace upgrade qisitv。仍失败则恢复本次修改，告知原插件保留并停止。若来源不同、配置冲突或无法安全备份，先说明情况并停止，不要移除原市场。不要显示配置内容。',
+            "市场准备好后执行 codex plugin add qisitv@qisitv",
         ],
         verify: "核对插件安装结果；不要重复添加同名独立 MCP。",
         nextStep: "在 Codex 新建一个任务，获取连接链接",

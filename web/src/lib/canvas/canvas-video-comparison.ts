@@ -1,0 +1,128 @@
+import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+
+export function comparisonSources(nodes: readonly CanvasNodeData[]): CanvasNodeData[] {
+    const seen = new Set<string>();
+    return nodes.filter((node) => {
+        if (node.type !== CanvasNodeType.Video || !node.id || seen.has(node.id)) return false;
+        if (!node.metadata?.storageKey?.trim() && !node.metadata?.content?.trim()) return false;
+        seen.add(node.id);
+        return true;
+    });
+}
+
+export function comparisonPair(sources: readonly CanvasNodeData[], selection?: readonly string[]) {
+    if (sources.length < 2) return null;
+    const first = sources.find((node) => node.id === selection?.[0]) ?? sources.find((node) => node.metadata?.versionPrimary) ?? sources[0];
+    const second = sources.find((node) => node.id === selection?.[1] && node.id !== first.id) ?? sources.find((node) => node.id !== first.id);
+    return second ? ([first, second] as const) : null;
+}
+
+export type PlaybackTrack = Pick<HTMLVideoElement, "duration" | "currentTime" | "paused" | "ended" | "seeking" | "playbackRate" | "play" | "pause"> & { readonly readyState?: number };
+
+function clamp(seconds: number, duration: number) {
+    return Math.min(duration, Math.max(0, seconds));
+}
+
+function align(track: PlaybackTrack, seconds: number) {
+    const target = clamp(seconds, track.duration);
+    if (track.currentTime !== target) track.currentTime = target;
+}
+
+// 以长片实际播放进度为准。短片只到自己的末帧，不循环、不拉伸。
+export class VideoPairClock {
+    private readonly leader: PlaybackTrack;
+    private readonly other: PlaybackTrack;
+    private epoch = 0;
+    private starting = false;
+    playing = false;
+    time = 0;
+    notice = "";
+
+    constructor(a: PlaybackTrack, b: PlaybackTrack) {
+        [this.leader, this.other] = a.duration >= b.duration ? [a, b] : [b, a];
+    }
+
+    get duration() {
+        const { duration: long } = this.leader;
+        const { duration: short } = this.other;
+        return Number.isFinite(long) && Number.isFinite(short) && long >= short && short > 0 ? long : 0;
+    }
+
+    setRate(rate: number) {
+        if (![0.5, 1, 2].includes(rate)) return;
+        this.leader.playbackRate = rate;
+        this.other.playbackRate = rate;
+    }
+
+    seek(seconds: number) {
+        if (!Number.isFinite(seconds) || !this.duration) return;
+        this.stop();
+        this.notice = "";
+        this.time = clamp(seconds, this.duration);
+        align(this.leader, this.time);
+        align(this.other, this.time);
+    }
+
+    private stop() {
+        this.epoch++;
+        this.starting = false;
+        this.playing = false;
+        this.leader.pause();
+        this.other.pause();
+    }
+
+    pause(message = "") {
+        const now = this.leader.currentTime;
+        if (this.duration && Number.isFinite(now)) this.seek(now);
+        else this.stop();
+        this.notice = message;
+    }
+
+    async play() {
+        if (this.playing || !this.duration) return;
+        if (this.time >= this.duration) this.seek(0);
+        this.notice = "";
+        this.playing = this.starting = true;
+        const epoch = ++this.epoch;
+        try {
+            // 两次 play 均在同一用户手势中调用，兼容浏览器的媒体播放策略。
+            await Promise.all([this.leader.play(), this.time < this.other.duration ? this.other.play() : undefined]);
+            if (epoch === this.epoch) this.starting = false;
+        } catch {
+            if (epoch === this.epoch) this.pause("播放中断，已同步暂停。请重试或切换为静音播放。");
+        }
+    }
+
+    tick() {
+        if (!this.playing) return;
+        const { leader, other, duration } = this;
+        if (!duration || !Number.isFinite(leader.currentTime)) {
+            this.pause("视频时长不可用，请重新读取。");
+            return;
+        }
+        // 一侧的 play 可能一直等待网络或系统授权。停在两边都到达过的位置，避免丢掉一段动作。
+        const sharedUntil = Math.min(leader.currentTime, other.currentTime);
+        const waiting = this.starting || [leader, other].some((video) => (video.readyState ?? 4) < 3);
+        if (waiting && this.time < other.duration && !other.ended && Math.abs(leader.currentTime - other.currentTime) > 0.2) {
+            this.seek(sharedUntil);
+            this.notice = "一侧视频仍在缓冲，已同步暂停。请稍后继续。";
+            return;
+        }
+        if (this.starting) return;
+        this.time = clamp(leader.currentTime, duration);
+        if (leader.ended || this.time >= duration) {
+            this.seek(duration);
+            return;
+        }
+        if (leader.paused || (other.paused && !other.ended && this.time < other.duration)) {
+            this.pause("一侧视频已暂停。点击播放可同步继续。");
+            return;
+        }
+        if (this.time >= other.duration) {
+            if (!other.paused) other.pause();
+            if (!other.seeking && !other.ended) align(other, other.duration);
+        } else if (!other.seeking && !other.ended && Math.abs(other.currentTime - this.time) > 0.08) {
+            align(other, this.time);
+        }
+    }
+}

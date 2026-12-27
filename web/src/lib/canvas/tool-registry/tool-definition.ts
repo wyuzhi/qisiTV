@@ -70,6 +70,7 @@ export type ToolbarHandlers = {
     onCreateReferenceGroup: () => void;
     onPackToFolder?: () => void;
     onBatchConnect: () => void;
+    onCompareVideos?: () => void;
     onMergeVideos: () => void;
     /** 只有画布页的多选工具栏提供这个入口；主工具栏不装配它。 */
     onAskAssistant?: () => void;
@@ -178,6 +179,8 @@ export type ToolDefinition = {
     toolbar: ToolbarId;
     category: ToolCategory;
     label: string | ((ctx: ToolContext) => string);
+    /** 图标模式允许沿用 Dock 的宽按钮展示精简文字。 */
+    wide?: boolean;
     /** Dock 标签模式下的短文案，缺省用 label */
     displayLabel?: string | ((ctx: ToolContext) => string);
     icon: ReactNode | ((ctx: ToolContext) => ReactNode);
