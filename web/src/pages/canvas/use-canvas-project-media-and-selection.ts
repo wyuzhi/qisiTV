@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, type MutableRefObject } from "react";
 import type { SetURLSearchParams } from "react-router";
 import type { App } from "antd";
 
+import { imageResultView } from "@/lib/canvas/canvas-image-result-layout";
 import { batchSourceRestriction } from "@/lib/canvas/canvas-batch-connection";
 import { resolveRenderedCanvasConnections } from "@/lib/canvas/canvas-connection-policy";
 import { summarizeCanvasContext } from "@/lib/canvas/canvas-context-summary";
@@ -201,8 +202,14 @@ export function useCanvasProjectMediaAndSelection({
         openAssetsAtPosition,
     });
 
+    const { followCanvasNodes } = viewportController;
+    const revealImageResults = useCallback((source: CanvasNodeData, images: CanvasNodeData[]) => {
+        const target = imageResultView(source, images, size, viewportRef.current);
+        if (target) followCanvasNodes(target.nodeIds, target.options);
+    }, [followCanvasNodes, size, viewportRef]);
     const mediaTools = useCanvasMediaTools({
         pageUi,
+        revealImageResults,
         projectId,
         domainProjectId: linkedProjectId,
         nodesRef,

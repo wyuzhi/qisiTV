@@ -15,7 +15,8 @@ const mocks: Record<string, string> = {
     "@/lib/canvas/canvas-image-data": `${step} export const cropDataUrl=async()=>step('cropDataUrl',${JSON.stringify(image)}); export const upscaleDataUrl=async()=>step('upscaleDataUrl',${JSON.stringify(image)}); export const splitDataUrl=async()=>step('splitDataUrl',[{row:0,column:0,dataUrl:${JSON.stringify(image)}},{row:0,column:1,dataUrl:${JSON.stringify(image)}}]);`,
     "@/services/video-resource-derive": `${step} export const NATIVE_FFMPEG_REQUIRED_MESSAGE='native'; export const canUseNativeVideoEditTools=()=>true; export const canDeriveNodeViaBackend=()=>true; export const deriveNodeVideoFramesViaBackend=async()=>null; export const deriveNodeSeparatedAudioViaBackend=async()=>step('deriveNodeSeparatedAudioViaBackend',{audio:${uploaded},mutedVideo:${uploaded},durationMs:1000}); export const deriveNodeCroppedVideoViaBackend=async()=>step('deriveNodeCroppedVideoViaBackend',${uploaded}); export const deriveNodeTrimmedVideosViaBackend=async(_node,ranges)=>step('deriveNodeTrimmedVideosViaBackend',{videos:(ranges||[]).map(()=>(${uploaded})),durationMs:1000}); export const deriveMergedVideosViaBackend=async()=>step('deriveMergedVideosViaBackend',${uploaded});`,
     "@/lib/canvas/canvas-video-frame": `${step} export const captureVideoFrames=async()=>step('captureVideoFrames',{frames:[{timeMs:0,blob:new Blob(['fixture'])}],failures:[]}); export const resolveVideoFramePresetTimeMs=()=>0;`,
-    "@/lib/canvas/canvas-media-persist": "export async function persistOwnedCanvasMediaNodes(){window.__mediaTest.persisted++;return true;}",
+    "@/lib/canvas/canvas-color-grade": `${step} export * from ${JSON.stringify(root + "lib/canvas/canvas-color-grade.ts")}; export const renderColorGradedBlob=async()=>step("renderColorGradedBlob",{blob:new Blob(["fixture"])});`,
+    "@/lib/canvas/canvas-media-persist": "export async function persistOwnedCanvasMediaNodes(payload){window.__mediaTest.saved=payload;window.__mediaTest.persisted++;return true;}",
     "@/lib/canvas/canvas-project-generation": `${step} export * from ${JSON.stringify(root + "lib/canvas/canvas-project-generation.ts")}; export const buildGenerationConfig=(config)=>({...config,...window.__mediaTest?.config}); export const buildImageGenerationMetadata=()=>({}); export const nodeReferenceImage=()=>({id:'source',dataUrl:${JSON.stringify(image)}}); export async function runBackendCanvasGenerationTask(input){window.__mediaTest.requests??=[];window.__mediaTest.requests.push({model:input.config.model,count:input.config.count,referenceCount:input.referenceImages.length,mask:!!input.mask,maskDataUrl:input.mask?.dataUrl,maskStorageKey:input.mask?.storageKey,metadata:input.metadata});const fallback={images:Array.from({length:Number(input.config.count)||1},()=>({dataUrl:${JSON.stringify(image)}}))};const value=await step('createTask',window.__mediaTest?.taskResult||fallback);input.onTaskCreated?.({id:'original-task',inputJson:JSON.stringify({mode:'image',metadata:input.metadata})});return value;}`,
     "@/lib/model-capabilities": `export * from ${JSON.stringify(root + "lib/model-capabilities.ts")}; export const modelCapabilityConfigFor=()=>({image:window.__mediaTest?.profile||{references:{maskSupported:true,maxImages:16},size:{parameter:'size',values:['1024x1024'],default:'1024x1024',allowCustom:true},quality:{supported:true,values:['high'],default:'high'},transparentBackground:{supported:false,default:false},maxOutputs:8}});`,
     "@/lib/model-selection": "export const defaultImageParamsForModel=()=>({size:'1024x1024',quality:'high',transparentBackground:'false'}); export const resolveMaskEditModel=(c,requested)=>requested||c?.imageModel||c?.model||''; export const normalizeMaskEditQuality=(q)=>q||'high'; export const normalizeMaskEditSize=(s)=>s||'1024x1024';",
@@ -324,4 +325,70 @@ for (const tool of ["cropImageNode", "splitImageNode", "upscaleImageNode"]) {
             } finally { await page.close(); }
         });
     }
+}
+
+for (const action of ["upscaleImageNode", "cropImageNode", "saveAnnotatedImageNode", "saveColorGradedImageNode", "splitImageNode"]) {
+    test(`${action} places image results away from existing nodes and saves the same positions and links`, async () => {
+        const page = await browser.newPage();
+        try {
+            await page.goto(server.url.toString());
+            await page.waitForFunction(() => Boolean((window as any).__mediaTest?.start));
+            const before = await page.evaluate(() => (window as any).__mediaTest.snapshot().nodes);
+            await page.evaluate(name => (window as any).__mediaTest.start(name), action);
+            await page.waitForFunction(() => !!(window as any).__mediaTest.release);
+            await page.evaluate(() => (window as any).__mediaTest.release());
+            await page.waitForFunction(() => {
+                const f = (window as any).__mediaTest;
+                return f.done && (f.snapshot().nodes.length > 2 || f.error);
+            }, undefined, { timeout: 4000 });
+            const { after, saved, revealed } = await page.evaluate(() => {
+                const f = (window as any).__mediaTest;
+                return { after: f.snapshot(), saved: f.saved, revealed: f.revealed };
+            });
+            expect(after.error).toBeNull();
+            expect(after.nodes.slice(0, 2)).toEqual(before);
+            const added = after.nodes.slice(2);
+            expect(added).toHaveLength(action === "splitImageNode" ? 2 : 1);
+            for (const n of added) {
+                for (const o of before) {
+                    expect(n.position.x >= o.position.x + o.width || n.position.y >= o.position.y + o.height
+                        || n.position.x + n.width <= o.position.x || n.position.y + n.height <= o.position.y).toBe(true);
+                }
+            }
+            expect(revealed).toEqual(after.ui);
+            expect(after.connections).toHaveLength(added.length);
+            expect(saved.mediaConnections).toEqual(after.connections);
+            expect(saved.mediaNodes).toEqual(added);
+        } finally { await page.close(); }
+    });
+}
+
+for (const change of ["delete", "replace", "select"]) {
+    test(`resize finishing after ${change} respects the live canvas and selection`, async () => {
+        const page = await browser.newPage();
+        try {
+            await page.goto(server.url.toString());
+            await page.waitForFunction(() => Boolean((window as any).__mediaTest?.start));
+            await page.evaluate(() => (window as any).__mediaTest.start("upscaleImageNode", 3));
+            await page.waitForFunction(() => !!(window as any).__mediaTest.release);
+            await page.evaluate(mode => {
+                const f = (window as any).__mediaTest;
+                if (mode === "select") f.selectOther();
+                else f.changeSource(mode);
+            }, change);
+            await page.waitForFunction(mode => {
+                const state = (window as any).__mediaTest.snapshot();
+                if (mode === "select") return state.ui.includes("n1");
+                return mode === "delete" ? state.nodes.length === 1 : state.nodes[0]?.metadata.storageKey === "replacement-source";
+            }, change);
+            await page.evaluate(() => (window as any).__mediaTest.release());
+            await page.waitForFunction(() => (window as any).__mediaTest.done);
+            const state = await page.evaluate(() => (window as any).__mediaTest.snapshot());
+            expect(state.error).toBeNull();
+            expect(state.persisted).toBe(change === "select" ? 1 : 0);
+            if (change === "select") expect(state.ui).toEqual(["n1"]);
+            else expect(state.connections).toHaveLength(0);
+            expect(await page.evaluate(() => (window as any).__mediaTest.revealed)).toBeUndefined();
+        } finally { await page.close(); }
+    });
 }

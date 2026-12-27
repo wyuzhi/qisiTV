@@ -38,6 +38,7 @@ function Harness() {
     connectionsRef.current = connections;
     const tools = useCanvasMediaTools({
         pageUi, projectId, nodesRef, connectionsRef, selectedNodeIdsRef, setNodes, setConnections, setRunningNodeId: setRunning,
+        revealImageResults: (_, results) => { fixture.revealed = results.map(result => result.id); },
         startUploadStatus: (() => ({ update() {}, done() {}, fail() {} })) as any,
         startGenerationRequest: () => new AbortController(),
         finishGenerationRequest: () => undefined,
@@ -57,6 +58,7 @@ function Harness() {
         fixture.snapshot = () => ({ projectId, nodes, connections, running, ui: [...pageUi.getState().selectedNodeIds], calls: [...fixture.calls], persisted: fixture.persisted, bound: fixture.bound, done: fixture.done, error: fixture.error, requests: fixture.requests || [], angleNodeId: tools.angleNodeId, emotionNodeId: tools.emotionNodeId, lastResult: fixture.lastResult });
         fixture.openAngle = (id: string | null) => tools.setAngleNodeId(id);
         fixture.openEmotion = (id: string | null) => tools.setEmotionNodeId(id);
+        fixture.selectOther = () => pageUi.getState().setSelectedNodeIds(new Set(["n1"]));
         fixture.changeSource = (mode: string) => setNodes(current => mode === "delete"
             ? current.filter(node => node.id !== "n0")
             : current.map(node => node.id === "n0" ? { ...node, metadata: { ...node.metadata, storageKey: "replacement-source" } } : node));
@@ -80,6 +82,7 @@ function Harness() {
                 cropImageNode: [picture, { x: 0, y: 0, width: 0.5, height: 0.5 }],
                 cropVideoNode: [video, { x: 0, y: 0, width: 160, height: 90 }, { width: 320, height: 180 }],
                 saveAnnotatedImageNode: [picture, image],
+                saveColorGradedImageNode: [picture, {}],
                 extractVideoFrames: [video, { timesMs: [0] }],
                 confirmInlineVideoTrim: [video, { startMs: 0, endMs: 1000 }],
                 confirmInlineVideoSplit: [video, [{ startMs: 0, endMs: 1000 }, { startMs: 1000, endMs: 2000 }]],
