@@ -66,6 +66,57 @@ describe("同步审片", () => {
         await clock.play();
         expect([a.currentTime, b.currentTime, a.starts, b.starts]).toEqual([0, 0, 2, 2]);
     });
+    test("重播等两侧都完成片头定位，只启动一轮", async () => {
+        const a = track(3),
+            b = track(5);
+        const clock = new VideoPairClock(a, b);
+        clock.seek(5);
+        a.seeking = b.seeking = true;
+        await clock.play();
+        clock.tick();
+        a.seeking = false;
+        clock.tick();
+        await clock.play();
+        expect([a.starts, b.starts, a.currentTime, b.currentTime, clock.playing]).toEqual([0, 0, 0, 0, true]);
+        b.seeking = false;
+        clock.tick();
+        clock.tick();
+        expect([a.starts, b.starts, a.paused, b.paused]).toEqual([1, 1, false, false]);
+    });
+    test("回到片头时暂停或拖动，不因迟到的定位完成而播放", async () => {
+        for (const action of ["pause", "seek"]) {
+            const a = track(),
+                b = track();
+            const clock = new VideoPairClock(a, b);
+            clock.seek(5);
+            b.seeking = true;
+            await clock.play();
+            if (action === "pause") clock.pause();
+            else clock.seek(2);
+            b.seeking = false;
+            clock.tick();
+            expect([a.starts, b.starts, clock.playing, clock.time]).toEqual([0, 0, false, action === "pause" ? 0 : 2]);
+            await clock.play();
+            expect([a.starts, b.starts]).toEqual([1, 1]);
+        }
+    });
+    test("定位结束后重播被拒绝，双侧回到暂停并提示", async () => {
+        const a = track(),
+            b = track();
+        const clock = new VideoPairClock(a, b);
+        clock.seek(5);
+        a.seeking = true;
+        a.play = async () => {
+            throw Error("播放被拒绝");
+        };
+        await clock.play();
+        a.seeking = false;
+        clock.tick();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect([a.paused, b.paused, clock.playing]).toEqual([true, true, false]);
+        expect(clock.notice).toContain("播放中断");
+    });
     test("拖动暂停双侧。过片尾继续时仅播放较长的一侧，向回拖动会恢复双侧", async () => {
         const a = track(6),
             b = track(2);

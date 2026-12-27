@@ -33,13 +33,16 @@ export class VideoPairClock {
     private readonly leader: PlaybackTrack;
     private readonly other: PlaybackTrack;
     private epoch = 0;
-    private starting = false;
-    playing = false;
+    private phase: "paused" | "rewinding" | "starting" | "playing" = "paused";
     time = 0;
     notice = "";
 
     constructor(a: PlaybackTrack, b: PlaybackTrack) {
         [this.leader, this.other] = a.duration >= b.duration ? [a, b] : [b, a];
+    }
+
+    get playing() {
+        return this.phase !== "paused";
     }
 
     get duration() {
@@ -65,14 +68,13 @@ export class VideoPairClock {
 
     private stop() {
         this.epoch++;
-        this.starting = false;
-        this.playing = false;
+        this.phase = "paused";
         this.leader.pause();
         this.other.pause();
     }
 
     pause(message = "") {
-        const now = this.leader.currentTime;
+        const now = this.phase === "rewinding" ? 0 : this.leader.currentTime;
         if (this.duration && Number.isFinite(now)) this.seek(now);
         else this.stop();
         this.notice = message;
@@ -82,12 +84,21 @@ export class VideoPairClock {
         if (this.playing || !this.duration) return;
         if (this.time >= this.duration) this.seek(0);
         this.notice = "";
-        this.playing = this.starting = true;
+        // Firefox 在回到片头的寻址过程中调用 play() 可能一直停在第一帧。
+        // 用已有的同步时钟等待两边完成。暂停、拖动或关闭时 stop() 会直接取消等待。
+        if (this.time === 0 && (this.leader.seeking || this.other.seeking)) {
+            this.phase = "rewinding";
+            return;
+        }
+        return this.start();
+    }
+
+    private async start() {
+        this.phase = "starting";
         const epoch = ++this.epoch;
         try {
-            // 两次 play 均在同一用户手势中调用，兼容浏览器的媒体播放策略。
             await Promise.all([this.leader.play(), this.time < this.other.duration ? this.other.play() : undefined]);
-            if (epoch === this.epoch) this.starting = false;
+            if (epoch === this.epoch) this.phase = "playing";
         } catch {
             if (epoch === this.epoch) this.pause("播放中断，已同步暂停。请重试或切换为静音播放。");
         }
@@ -100,15 +111,19 @@ export class VideoPairClock {
             this.pause("视频时长不可用，请重新读取。");
             return;
         }
+        if (this.phase === "rewinding") {
+            if (!leader.seeking && !other.seeking) void this.start();
+            return;
+        }
         // 一侧的 play 可能一直等待网络或系统授权。停在两边都到达过的位置，避免丢掉一段动作。
         const sharedUntil = Math.min(leader.currentTime, other.currentTime);
-        const waiting = this.starting || [leader, other].some((video) => (video.readyState ?? 4) < 3);
+        const waiting = this.phase === "starting" || [leader, other].some((video) => (video.readyState ?? 4) < 3);
         if (waiting && this.time < other.duration && !other.ended && Math.abs(leader.currentTime - other.currentTime) > 0.2) {
             this.seek(sharedUntil);
             this.notice = "一侧视频仍在缓冲，已同步暂停。请稍后继续。";
             return;
         }
-        if (this.starting) return;
+        if (this.phase === "starting") return;
         this.time = clamp(leader.currentTime, duration);
         if (leader.ended || this.time >= duration) {
             this.seek(duration);
