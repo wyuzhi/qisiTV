@@ -121,6 +121,47 @@ describe("同步审片", () => {
         return { ...track(), currentSrc: "blob:clip", readyState: 4, networkState: 1, buffered: { length: 1, start: () => 0, end: () => 5 } };
     }
 
+    test("两个本机视频即使提前结束定位，也要等片头可稳定重播。暂停或拖动取消等待", async () => {
+        for (const action of ["wait", "pause", "seek"]) {
+            const a = localClip(),
+                b = localClip();
+            const clock = new VideoPairClock(a, b);
+            clock.seek(5);
+            a.seeking = true;
+            await clock.play();
+            a.seeking = false;
+            clock.tick(20);
+            clock.tick(149);
+            expect([a.starts, b.starts, clock.playing]).toEqual([0, 0, true]);
+            if (action === "pause") clock.pause();
+            if (action === "seek") clock.seek(1.5);
+            b.seeking = true;
+            clock.tick(160);
+            expect([a.starts, b.starts]).toEqual([0, 0]);
+            b.seeking = false;
+            clock.tick(180);
+            clock.tick(200);
+            const starts = action === "wait" ? 1 : 0;
+            expect([a.starts, b.starts, clock.time]).toEqual([starts, starts, action === "seek" ? 1.5 : 0]);
+        }
+    });
+
+    test("首次播放、用户手动回到开头和远程视频均不额外等待", async () => {
+        for (const kind of ["first", "seek", "remote"]) {
+            const a = localClip(),
+                b = localClip();
+            const clock = new VideoPairClock(a, b);
+            if (kind !== "first") clock.seek(5);
+            if (kind === "seek") clock.seek(0);
+            if (kind === "remote") b.currentSrc = "https://example.test/video.mp4";
+            a.seeking = true;
+            await clock.play();
+            a.seeking = false;
+            clock.tick(12);
+            expect([a.starts, b.starts, clock.playing]).toEqual([1, 1, true]);
+        }
+    });
+
     test("两段本机视频在重播开头停住，已缓冲时只重新定位一次并保留倍速", async () => {
         const a = localClip(),
             b = localClip();

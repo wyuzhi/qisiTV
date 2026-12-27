@@ -120,9 +120,13 @@ export class VideoPairClock {
         }
     }
 
+    private get localPair() {
+        return this.leader.currentSrc?.startsWith("blob:") && this.other.currentSrc?.startsWith("blob:");
+    }
+
     private restartStalledReplay() {
         const tracks = [this.leader, this.other];
-        if (this.phase !== "playing" || tracks.some((v) => v.paused || v.ended || v.seeking || !v.currentSrc?.startsWith("blob:"))) return false;
+        if (this.phase !== "playing" || !this.localPair || tracks.some((v) => v.paused || v.ended || v.seeking)) return false;
         if (!tracks.some(bufferedButWaiting)) return false;
 
         // seek 会清除 canRestartReplay，重复卡住时仍走正常的缓冲超时提示。
@@ -131,7 +135,7 @@ export class VideoPairClock {
         return true;
     }
 
-    tick(stalledMs = 0) {
+    tick(stalledMs?: number) {
         if (!this.playing) return;
         const { leader, other, duration } = this;
         if (!duration || !Number.isFinite(leader.currentTime)) {
@@ -139,11 +143,14 @@ export class VideoPairClock {
             return;
         }
         if (this.phase === "rewinding") {
+            // 本机视频回到片头时，seeked 可能先于解码器可继续播放到达。
+            // 在原有帧循环内给这次重播留出 150 毫秒，暂停和拖动仍能立即取消。
+            if (this.canRestartReplay && this.localPair && stalledMs != null && stalledMs < 150) return;
             if (!leader.seeking && !other.seeking) void this.start();
             return;
         }
         if (leader.currentTime >= 0.25) this.canRestartReplay = false;
-        if (this.canRestartReplay && stalledMs > 320 && leader.currentTime === this.time && this.restartStalledReplay()) return;
+        if (this.canRestartReplay && (stalledMs ?? 0) > 320 && leader.currentTime === this.time && this.restartStalledReplay()) return;
         // 一侧的 play 可能一直等待网络或系统授权。停在两边都到达过的位置，避免丢掉一段动作。
         const sharedUntil = Math.min(leader.currentTime, other.currentTime);
         const waiting = this.phase === "starting" || [leader, other].some((video) => (video.readyState ?? 4) < 3);
