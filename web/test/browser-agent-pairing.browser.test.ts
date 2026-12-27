@@ -120,16 +120,23 @@ test("连接链接需确认与目录授权；刷新或断线自动恢复，撤�
         await page.getByText(/已忽略新的连接请求/).waitFor();
         expect(page.url()).not.toContain("OTHER123");
         expect(requests).toEqual(["/pair", "/resume", "/resume"]);
-        await page.getByRole("button", { name: "断开连接", exact: true }).click();
+        // The tab forgets the session synchronously. Wait separately for the bridge
+        // to acknowledge the POST before checking the request log or reloading.
+        const [revoked] = await Promise.all([
+            page.waitForResponse((response) => response.url() === "http://127.0.0.1:17372/unpair" && response.request().method() === "POST"),
+            page.getByRole("button", { name: "断开连接", exact: true }).click(),
+        ]);
         await page.getByRole("status").filter({ hasText: "已断开并取消" }).waitFor();
-        expect(requests.at(-1)).toBe("/unpair");
+        expect(revoked.status()).toBe(200);
+        expect(revoked.request().postDataJSON()).toEqual({ token: "browser-test-token-abcdefghijklmnopqrstuvwxyz" });
+        expect(requests).toEqual(["/pair", "/resume", "/resume", "/unpair"]);
         await page.getByText(/已忽略新的连接请求/).waitFor({ state: "detached" });
         expect(await page.getByRole("button", { name: "确认连接", exact: true }).count()).toBe(0);
         await page.getByRole("button", { name: "手动输入配对码" }).click();
         expect(await code.inputValue()).toBe("");
         await page.reload();
         await page.getByRole("status").filter({ hasText: "尚未连接" }).waitFor();
-        expect(requests.filter((path) => path === "/resume").length).toBe(2);
+        expect(requests).toEqual(["/pair", "/resume", "/resume", "/unpair"]);
         // A restarted bridge rejects the stored authorization; the UI must stop
         // retrying and require a fresh user-confirmed link, not auto-pair.
         await page.goto(`${server.url}#/local?pair=TESTCODE`);
